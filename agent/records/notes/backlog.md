@@ -63,7 +63,7 @@ Seen by the executors (`test-plan.md` BH; reports in the desktops' shares), none
 | What | When | Detail |
 |---|---|---|
 | calu parses no code. Left: `calu.checkers.symbols`, `calu.callees`, the parsing parts of `calu.dependents` (`contract_changes` and `import_time_code` have no caller any more), `refindex/search.py` and `HonestyState._definitions`. They serve the word search, the honesty graph and stale marks | 2026-12-22 | Requirement 124, `PLAN.md` D358 |
-| The sweep takes 10 to 28 s for a method with a common name. Not tried: a lower thinking effort, several smaller requests at the same time | 2026-12-22 | `honesty-review-2026-12-22.md`, section 2 |
+| The sweep takes 10 to 28 s for a method with a common name. In Python a type checker settles most of these places first since 2026-12-25 (D372). Not tried: a lower thinking effort, several smaller requests at the same time | 2026-12-22 | `honesty-review-2026-12-22.md`, section 2 |
 | Finding 6 of the honesty review: an undo with git after an edit judged at the gate goes unnoticed | 2026-12-22 | Same note |
 | No edit is applied in a worktree while its honesty review runs: the permitted edits of an agent's response are applied before the review starts, and that agent's edits wait until it ends. Then no review stacks up behind another, and the hold after a failed review can go from 60 s to 3 s, which the owner asked for first | 2026-12-18 | Requirement 113. `change-review-design.md`, section 16, has the intended behaviour and what the assumption of one writing agent per worktree leaves out. Until it is built, `review_runs.REVIEW_RETRY_S` stays 60 s |
 | Human diffs have to work: the owner's own saves in VSCode did not show up as diffs (PLAN D253). "Human diffs will have to work in the end, this needs to be a todo item. Not in this workstream, though." | 2026-12-18 | Requirement 113 (Q27). Not diagnosed. Still unknown: which file, which VSCode folder, and whether a session was attached. An earlier offer: a log line per save that says why a save was not recorded |
@@ -286,6 +286,8 @@ code or work to a central place than the case is worth. They are on the local br
     Making such callbacks units of their own would save most, and changes what a unit is.
   - A file with one import codalu can't link counts as one with a coverage gap and is left out of the name comparison.
   - The sweep on Haiku dismisses few of the unrelated places of a common method name.
+- The search for callers in VSCode and the honesty graph don't use the type oracle yet; both would show fewer unclear places.
+- `refindex/lsp.py` and most of `servers.py` have no use left (about 1,400 lines with tests). The owner said to clean up later.
   - The rows of sessions whose process is gone stay in `calu sessions` for good ("gone, was idle").
   - `/effort` in the line client, and `/model` through ACP or typed into `calu run`, go to Claude Code as text.
   - `calu container join` does not check that Claude Code's sandbox gets its own `/proc`.

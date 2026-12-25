@@ -96,7 +96,8 @@ def main():
     by static answer and list each unexplained caller and line. With --core,
     list only the unexplained calls at a line that Codalu ruled out. The
     others, including those whose impact request failed, are only counted, as
-    "without static site", and don't fail the run.
+    "without static site", and don't fail the run. With --ty, the answers are those
+    codalu gives with the help of a type checker.
 
     Returns:
         Pytest's failure code, 1 on a gap, changed input, empty sample or
@@ -118,10 +119,27 @@ def main():
         action="store_true",
         help="index all of src/calu and trace core Calu orchestration suites",
     )
+    parser.add_argument(
+        "--ty",
+        type=Path,
+        help="also ask this `ty` program about the sites codalu can't decide",
+    )
+    parser.add_argument(
+        "--suites", nargs="+", metavar="NAME", help="with --core: trace tests/unit/test_NAME.py"
+    )
     options = parser.parse_args()
     root = options.root.resolve()
+    asked = {}
+    if options.ty:
+        setup = {
+            "kind": "ty",
+            "program": str(options.ty.resolve()),
+            "source_roots": ["src", "."],
+            "environment": str(root / ".venv"),
+        }
+        asked["type_oracles"] = {"python": setup}
     if options.core:
-        tests = [f"tests/unit/test_{name}.py" for name in CORE_SUITES]
+        tests = [f"tests/unit/test_{name}.py" for name in options.suites or CORE_SUITES]
         analysis = ["src/calu", *tests]
         for path in tests:
             if not (root / path).is_file():
@@ -179,7 +197,7 @@ def main():
         ]
         counts = Counter()
         missed = []
-        for edge, match in compare_observations(worker, view, calls):
+        for edge, match in compare_observations(worker, view, calls, **asked):
             if match is None:
                 missed.append(edge)
             else:
@@ -190,7 +208,7 @@ def main():
             ruled_out = []
             for target in sorted({e["target"] for e in missed}):
                 try:
-                    imp = worker.call("impact", view=view, targets=[target])
+                    imp = worker.call("impact", view=view, targets=[target], **asked)
                 except (RuntimeError, ValueError):
                     continue
                 ruled_keys = {

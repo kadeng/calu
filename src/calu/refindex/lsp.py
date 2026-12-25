@@ -6,9 +6,9 @@ Python.
 
 No session starts a language server at present. Until 2026-12-18 a session asked one for
 the references of a changed unit and for the outline of a file; codalu answers both now
-(`calu.session.codalu_link`). This module stays as the transport of the type lookups that
-`lib/codalu/CALU_INTEGRATION_DESIGN.md` plans in its section 7, and it has what those need:
-a server that is started, known to be ready, and asked about one position.
+(`calu.session.codalu_link`). This module was kept as the transport of the type lookups of
+`lib/codalu/CALU_INTEGRATION_DESIGN.md`, section 7. Since 2026-12-25 codalu makes those itself,
+so nothing uses this module any more.
 
 `LspNavigator` starts the server as a child process and talks to it in the Language Server
 Protocol over its standard input and output:

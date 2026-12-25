@@ -73,6 +73,10 @@ These numbers are an upper bound. A definition in a base class or a protocol can
 lookup alone proves nothing; codalu's rules have to decide with the type. Not measured: memory, the start of a server
 in a session, and whether a lookup would dismiss a call that really happens.
 
+The oracle was built the same day (D372). Its measurements are in `test-plan.md`, section BQ. In bulk and from a cold
+start, with all files opened first, ty answered the 268 places of `Pause.wait` in 1.4 s and pyrefly in 2.8 s. For the
+8,175 places of the 300 units ty needed 2.8 s and 521 MB, pyrefly 46 s and 1.7 GB.
+
 ## What the change leaves
 
 - pyrefly's 64 warnings are not shown (`min-severity`). Most are style (`str()` of a string). One is worth

@@ -178,7 +178,7 @@ async def test_the_log_shows_the_worker_the_opening_and_what_codalu_decided(
     ), opened
     asked = logged.one("codalu: impact")
     assert re.fullmatch(
-        r"codalu: impact view=[0-9a-f]{12} targets=app\.store\.Store\.save: "
+        r"codalu: impact view=[0-9a-f]{12} targets=app\.store\.Store\.save type_oracles=1: "
         r"view [0-9a-f]{12}, 9 sites, .*0 coverage_gaps",
         asked,
     ), asked

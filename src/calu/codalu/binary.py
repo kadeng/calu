@@ -16,7 +16,7 @@ from pathlib import Path
 
 from calu.refindex.launch import Launcher
 
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 """The version of codalu's protocol that `calu.codalu` speaks (`codalu protocol-version`)."""
 
 SHIPPED = Path(__file__).resolve().parent.parent / "_bin" / "codalu"

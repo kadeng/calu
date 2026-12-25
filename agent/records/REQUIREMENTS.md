@@ -1501,6 +1501,21 @@ broken down or extended. Derived requirements and design decisions belong in
     agent/standing-instructions, tell the agent everything in there is mandatory. But still, the
     most important things must remain in AGENTS.md - use good judgement."
 
+140. A type checker as codalu's type oracle (stated 2026-12-25): "Wait, why don't we use a LSP in
+    codalu? Wasn't the design that we use it for type inference point queries as a type oracle?"
+    On what an answer may do: "why not rule it out? It can explain away. Say, we know that a in
+    a.get(key) is a dict, then a is not our database object we're refactoring the get method of,
+    no?" On speed: "Note that speed can beat coverage of raw corner cases here since the overhead
+    pf a few rare calls to an LLM to judge undecided cases might not outweight the summed speedup
+    in common cases. Let's not rely on basedpyright,, no matter if it's best, that project is
+    effectively dead. ty and pyrefly are in the race. Build, benchmark and test in a separate
+    branch." On packaging and layouts: "calu may package ty or pyrefly or ibstall them on demand. We
+    also need to support projects with non-standard directory layouts, so we need to be able to
+    tell ty or pyrefly where to look for sources and libs etc. and this also needs to work with
+    different worktrees". On replacing it: "Whatever the type oracle is, try wrapping the
+    functionality we use in abstractions so it's easy to replace ty with something else in the
+    future or to extend the approach to further languages with other type oracles".
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

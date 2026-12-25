@@ -1,12 +1,13 @@
-"""Compare the word search with codalu's enforce mode on the same contract changes.
+"""Compare the ways of finding the users of a changed unit on the same contract changes.
 
 After a unit's contract changed, a session looks up the code that uses it and records the
 units to judge again (`calu.session.dependents._judge_dependents`). The agent waits
 meanwhile, and every recorded unit costs a reviewer task later. This script measures
-that lookup for a random sample of functions and methods of a checkout, twice:
+that lookup for a random sample of functions and methods of a checkout, three times:
 
     honesty.codalu.mode "off"      word search, then the judge model
-    honesty.codalu.mode "enforce"  codalu, then the sweep's model
+    "enforce", type_oracle "off"   codalu, then the sweep's model
+    "enforce", type_oracle "ty"    codalu, a type checker, then the sweep's model
 
 For each mode it prints the time waited, the model requests and tokens, and the number
 of units recorded, per unit and in total, and writes the rows as JSON. The requests and
@@ -17,6 +18,10 @@ tokens are those of the model calls that succeeded, each counted as one request
     cd lib/codalu && ~/.cargo/bin/cargo build --locked --release && cd ../..
     ANTHROPIC_API_KEY=... uv run python scripts/manual/compare_lookup_modes.py \
         /tmp/calu-clone src/calu anthropic:claude-haiku-5-5 /tmp/modes.json --units 40
+
+`--modes codalu types` leaves the word search out. `--named Pause.wait` measures the named
+units instead of a sample. The type checker finds the installed packages in the environment of
+the repository this script belongs to, since a clone has none.
 
 Give it a clone, not the checkout you work in: it builds sessions on the directory with
 the tests' helper, which is written for throwaway repositories. The model is named as a
@@ -47,7 +52,7 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPOSITORY))
 
 from calu.codalu import sweep as sweep_module
-from calu.config import CodaluConfig, CodaluMode
+from calu.config import CodaluConfig
 from calu.dependents import ContractChange
 from calu.models import resolve_model
 from calu.protocol.messages import Log
@@ -57,6 +62,12 @@ from calu.session import dependents as session_dependents
 from tests.unit.test_honesty_session import session_on
 
 BINARY = REPOSITORY / "lib/codalu/target/release/codalu"
+MODES = {
+    "search": CodaluConfig(mode="off", binary=str(BINARY)),
+    "codalu": CodaluConfig(binary=str(BINARY), type_oracle="off"),
+    "types": CodaluConfig(binary=str(BINARY), python_environment=str(REPOSITORY / ".venv")),
+}
+"""The settings to compare, by the name used in the output."""
 ADDED = " Also appends one line to the audit log."
 """The sentence added to a unit's contract as its contract "now"."""
 RECORDED = re.compile(r"; (\d+) unit\(s\) to judge again(.*)")
@@ -103,7 +114,7 @@ def counting(name: str, real: Callable[..., Awaitable[Any]]) -> Callable[..., Aw
     return run
 
 
-def sample(root: Path, folder: str, count: int) -> list[ContractChange]:
+def sample(root: Path, folder: str, count: int, named: list[str]) -> list[ContractChange]:
     """Draw functions and methods of a folder's Python files, with a fixed seed.
 
     Side effects: reads and parses the Python files below `root / folder`.
@@ -112,6 +123,7 @@ def sample(root: Path, folder: str, count: int) -> list[ContractChange]:
         root: The checkout.
         folder: The folder to draw from, relative to it.
         count: How many units to draw.
+        named: The dotted names of the units to take instead; empty to draw.
 
     Returns:
         A contract change per drawn unit: a top-level function or a method of a top-level
@@ -137,21 +149,23 @@ def sample(root: Path, folder: str, count: int) -> list[ContractChange]:
                 found.append(
                     ContractChange(local, prefix + node.name, node.lineno, before, before + ADDED)
                 )
+    if named:
+        return [change for change in found if change.qualname in named]
     random.Random(20261218).shuffle(found)
     return found[:count]
 
 
 async def looked_up(
-    root: Path, mode: CodaluMode, model: str, changes: list[ContractChange]
+    root: Path, mode: str, model: str, changes: list[ContractChange]
 ) -> list[dict[str, object]]:
     """Let one session look up the users of each changed unit in one mode.
 
     Side effects: builds a session on `root` (`session_on`), which reads the repository;
-    starts codalu in enforce mode; makes model calls; prints one line per unit.
+    starts codalu, but not for "search"; makes model calls; prints one line per unit.
 
     Args:
         root: The checkout, a clone made for this run.
-        mode: `honesty.codalu.mode`.
+        mode: One of `MODES`.
         model: The model of the judge and of the sweep.
         changes: The changed units.
 
@@ -168,7 +182,7 @@ async def looked_up(
         judging="units",
         dependents_judge=True,
         models={"site-sweep": resolved, "reference-judge": resolved},
-        codalu=CodaluConfig(mode=mode, binary=str(BINARY)),
+        codalu=MODES[mode],
     )
     session.checkouts.refresh()
     rows: list[dict[str, object]] = []
@@ -219,7 +233,7 @@ def summary(mode: str, rows: list[dict[str, Any]]) -> str:
 
 
 async def main() -> None:
-    """Run the sample through both modes, print the sums and write the rows.
+    """Run the sample through the modes, print the sums and write the rows.
 
     Side effects: those of `sample` and `looked_up`; replaces the model call of the judge
     and of the sweep in this process by a counting one; writes the report file.
@@ -233,18 +247,20 @@ async def main() -> None:
     parser.add_argument("model", help="the model of the judge and the sweep")
     parser.add_argument("report", type=Path, help="the JSON file to write")
     parser.add_argument("--units", type=int, default=40, help="how many units to draw")
+    parser.add_argument("--named", nargs="+", default=[], help="units to measure, by name")
+    parser.add_argument("--modes", nargs="+", choices=list(MODES), default=list(MODES))
     options = parser.parse_args()
     if not BINARY.is_file():
         raise SystemExit(f"codalu is not built: {BINARY}")
     judge_module.run_bounded = counting("judge", judge_module.run_bounded)
     sweep_module.run_bounded = counting("sweep", sweep_module.run_bounded)
     root = options.checkout.resolve()
-    changes = sample(root, options.folder, options.units)
+    changes = sample(root, options.folder, options.units, options.named)
     rows: list[dict[str, object]] = []
-    for mode in ("off", "enforce"):
+    for mode in options.modes:
         rows += await looked_up(root, mode, options.model, changes)
     options.report.write_text(json.dumps(rows, indent=1), encoding="utf-8")
-    for mode in ("off", "enforce"):
+    for mode in options.modes:
         print(summary(mode, [row for row in rows if row["mode"] == mode]))
 
 

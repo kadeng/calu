@@ -1,6 +1,7 @@
 """Which language server reads which files, and where it is found in a checkout.
 
-No session starts a language server at present (`calu.refindex.lsp` says why this stays).
+No session starts a language server at present, and nothing uses this module but `calu doctor`,
+which reads the languages of `KNOWN`.
 Each language has its own server, and calu installs none: a language server is a
 development dependency of the project a session works in, like a linter (the owner,
 requirements 57 and 58).

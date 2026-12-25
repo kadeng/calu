@@ -1036,100 +1036,68 @@ switch is one setting that can be turned back.
 
 ---
 
-## 7. The pointwise type oracle
+## 7. The type oracle
 
-Codalu deliberately isn't a type checker. Where it can't establish the type of an
-expression it says `unknown`, and on Calu that's about 1,170 sites in our sample for
-untyped or partly typed receivers alone, plus an unknown share of the 2,191 "cannot
-establish destination" sites. A real type checker knows many of these. DESIGN_FINAL.md
-section 8 allows exactly one use of it: ask for the **type of an individual expression**,
-on the same contents as the view, and feed the answer into Codalu's own rules like a
-declared type. Never use the tool's `references` list, and never let the tool decide the
-answer.
-
-An earlier `probe_type` did this by copying the project and cold-starting basedpyright for
-each expression; it was removed from Codalu for that reason. The design here uses one
-long-lived server per checkout and language.
+Codalu deliberately isn't a type checker, so it answers `unknown` for `a.get(key)` when nothing
+says what `a` is. On Calu's own code `Pause.wait` has 268 such places, because everything that
+waits has a `wait`. The sweep's model needs 10 to 28 s for them and leaves about 180. A type
+checker knows that nearly all of them are library calls.
 
 ```
-  unknown site                        TypeOracle (in Calu)                 Codalu
-  ─────────────                       ────────────────────                 ──────
-  path, content_hash,   ──────────►   1. server holds the file with
-  receiver span                          the view's text for that path
-                                      2. hover + typeDefinition at the
-                                         receiver's last token
-                                      3. map each named type to a      ──► unit(view, location)
-                                         Codalu type id                ◄── id, or "not in view"
-                                      4. hint = {path, content_hash,
-                                         start, end, types | external}
-                                                    │
-                                                    ▼
-                                      impact(..., type_hints=[...])    ──► re-classifies those
-                                                                           sites by its own
-                                                                           rules (DESIGN §4.2)
+  impact ─► unknown sites ─► TypeOracle::ask ─► Meaning per site ─► View::settle ─► new answer
+                                  ▲               "a method of the      Codalu's own rules
+                                  │                library class dict"
+                    lsp::LanguageServer  +  Dialect (ty)
 ```
 
-**The component.** `src/calu/codalu/type_oracle.py`. It uses the kept `LspClient` and the
-slimmed `LspNavigator` with two requests: `hover` (already written on `feature/code-index`,
-5 ms on Python) and `typeDefinition` (new, same shape as `definitions`). Server discovery,
-confinement and the dead-server restart are the existing code.
+Codalu asks, not Calu. It has the exact text of every file, the rules, and the sandbox the
+program has to run in. Calu passes the program and the project's layout with the request
+(`type_oracles` of `impact`, built by `calu.codalu.oracle`) and knows nothing else about it.
 
-**Same contents.** The server reads the disk; the view may be an overlay or lag a write.
-So for each file the oracle touches it sends the view's text with `didOpen` (`hold`), asks
-its questions, and releases the file. It asks only for sites whose `content_hash` equals
-the hash of the text it holds. Other files of the project are whatever the server has read
-from disk; if the present view differs from disk in any file (an overlay at the edit gate),
-the oracle doesn't run for that batch.
+**What is asked.** Three point lookups for the last name of each `unknown` site: `hover` says how
+certain the type is, `typeDefinition` where the function or the value's class is defined, and
+`definition` where the name is declared. We never ask for references. Asking about the called
+name instead of its receiver covers `self.make().get(key)` too, where no single word stands
+for the receiver.
 
-**What counts as an answer.** The oracle is strict about what it turns into a hint:
+**What an answer can do.** It counts like a written annotation, and `View::settle` applies the
+rules Codalu has for one:
 
-| Server says | Hint |
-|---|---|
-| A class, or a union of classes, each of which `typeDefinition` locates in the checkout | The Codalu ids of those classes. |
-| A class from a dependency | `external`, with its qualified name. Codalu treats it like any dependency type: it never rules out by itself. |
-| `Any`, `Unknown`, a partially unknown type, a type variable without a bound, a hover with no type, an error, a timeout over 200 ms | No hint. The site stays `unknown`. |
-| The server isn't ready (hasn't reported reading the project) | No hints at all in this batch. |
+| The name is | The target is `Database.get` | So |
+|---|---|---|
+| `Database.get` | | `reaches` |
+| the method of a base class or protocol of `Database` | the call can run it | `covered`, or stays `unknown` |
+| a method of another project class | | `ruled_out` |
+| a method of a library class | no class that supplies `Database.get` is below a library class | `ruled_out`, else stays `unknown` |
+| a method of a library protocol, such as `SupportsRead` | any class can satisfy it unnamed | stays `unknown` |
+| known only in part (`Any`, a union with `Unknown`), or a callable | | stays `unknown` |
 
-**What Codalu does with a hint.** It treats it as the declared type of that expression and
-runs the member rules of DESIGN_FINAL.md section 4.2. So a hint can produce `reaches`,
-`covered` with an obligation, or `ruled_out`, and each answer that rests on a hint carries
-`claim: "type_tool"` with the hint's location, the way unchecked annotations are carried
-today. A hint may confirm and never dismiss: a `ruled_out` that rests on a hint counts as
-`unknown` and goes to the sweep (section 6.5). An annotation is code a reviewer has read;
-a hint is the output of a second tool whose completeness we can't check, so it gets less
-trust, and one rule is simpler than a switch for it. What the oracle buys is `reaches` and `covered` for sites
-that would otherwise sit in the sweep, and a sweep listing where the hinted type can be
-shown next to the site.
+For a constructor a callable is ruled out if its return type can't be an instance of the class.
+For a property the class that declares the name decides, because the type of its value says
+nothing. A name whose definition lies in another copy of the project's own file, for example
+the main checkout's seen from a worktree, stays `unknown`.
 
-**What has to change in Codalu.** `impact` takes no types from outside today. It needs one
-new optional parameter, `type_hints`, a list of `{path, content_hash, start, end, types}`;
-a hint whose hash or span doesn't match a site in the view is rejected with an error, not
-ignored. Codalu's TODO removed an earlier `Impact.type_hints`; this brings back the input
-side only.
+**The same contents.** A file is asked about only if its text on disk is the view's. The files
+that changed since the last round are announced first. Calu asks only for the present view.
 
-**Cost and order.** Sites are grouped by file so each file is held once. A batch is capped
-at 400 sites and 5 s; what's over the cap stays `unknown` and goes on to the sweep.
+**The layout.** Source roots are the ones Codalu gets. The Python environment is the nearest
+`.venv` or `venv` above them, or the main checkout's for a worktree. `honesty.codalu.source_roots`,
+`python_environment` and `python_paths` override this.
 
-**Why not ask the server what the call refers to?** It would be simpler, and it's what
-Calu's removed stage did. But then the server's resolution, not Codalu's rules, decides the
-answer, and we'd be back to trusting a tool whose completeness we can only guess from a
-readiness heuristic. Asking for a type keeps one set of rules, and Codalu's `covered` and
-obligation logic applies to hinted sites too.
+**Cost.** One process per checkout, started with the first `unknown` site and kept: about 500 MB
+for Calu's code. The first round takes 1.6 s for 268 places, later ones 0.3 s. A round ends after
+5 s; what isn't answered by then stays `unknown`.
 
-**When we build it.** Last, and only on data. The sweep costs one model call per target
-whatever the number of sites, so hints save a call only when they clear every `unknown`
-site of a target. The firm share is the 588 "unresolved member on ?" sites, 9% of the
-sample; the 581 "on <type>" sites already have a type. We look again after Codalu's fix
-for `construction through value` (43% of `unknown`) and with the sweep's numbers. If
-untyped receivers then still dominate the targets the sweep can't clear, the oracle is
-worth it for Python; for TypeScript and Rust, where the code is typed, it may never be.
-Until that decision the language-server client stays in the tree, tested but unused.
-That's a cost: about 1,700 lines we'd delete if the answer turns out to be no.
+**Another program or language.** A program with a language server needs a `Dialect`: how to start
+it, how to pass the layout, and how to read its type texts. Any other program implements
+`TypeOracle`. `View::settle` decides Python targets only so far. For TypeScript that would be
+`tsc --lsp` (version 7), for Rust `rust-analyzer`, which has to load the Cargo project first and
+runs its build scripts. Both languages declare more types, so measure their `unknown` sites first.
 
-**Which Python server.** basedpyright is in maintenance mode since November 2026. ty and pyrefly
-answer the same lookups; ty was the fastest (2026-12-25, `agent/records/notes/python-type-checker.md`).
-Neither says when it has read the project, so the client's readiness rule needs an answer for
-them first. Until then the client's table names basedpyright.
+**Not covered.** The implicit `__exit__` of a `with` statement has no name in the text to ask
+about, and neither has `super().__init__()`. The sweep gets them.
+
+The language-server client in `src/calu/refindex/lsp.py` was kept for this and isn't used by it.
 
 ---
 
@@ -1874,7 +1842,7 @@ whole checkout as a session sees it (git's file list, 4,368 functions and method
 | Part of phase 6 | What it acts on | Measured | So |
 |---|---|---|---|
 | Protocol oracle and obligation ledger (6.4, 6.6) | Owners that are in review only because a declaration covers them | 63 of 1,335 owners to review; 84 of the 300 targets have a pending protocol match | Not built. It could spare one owner in twenty at most. |
-| Type oracle (section 7) | `unknown` places whose receiver has no type | 1,786 of 11,111 `unknown` sites | Not built. The sweep reads all `unknown` places of a unit in one model call, and in the live run it dismissed 39 of 45. The oracle would bring a language server per checkout back, which phase 0b removed. It pays only if live sweeps turn out too long or dismiss too little. |
+| Type oracle (section 7) | `unknown` places whose receiver has no type | 1,786 of 11,111 `unknown` sites | Built on 2026-12-25, when live sweeps had turned out long. The decision of 2026-12-18 was: not built. The sweep reads all `unknown` places of a unit in one model call, and in the live run it dismissed 39 of 45. The oracle would bring a language server per checkout back, which phase 0b removed. It pays only if live sweeps turn out too long or dismiss too little. |
 | The reviewer's context and tools (6.7) | The tokens a review task spends on reading files | Not measured: it needs review tasks of live sessions | Not built. |
 | Prebuilt wheels (6.9) | Installations without `cargo` | No project besides this repository enforces | Not built, and no longer needed for that case: `install.sh` gets the compiler itself and builds, and a container gets the host's program. A wheel would still save the minutes of the build. |
 

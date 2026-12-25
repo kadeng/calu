@@ -502,7 +502,7 @@ def _trace_answer(row, sites, declarations):
     return next((a for a in ("reaches", "covered", "unknown") if a in answers), None)
 
 
-def compare_observations(worker, view, rows):
+def compare_observations(worker, view, rows, **params):
     """Compare recorded runtime calls against independent static ``impact`` answers.
 
     Queries the worker's ``impact`` endpoint per distinct target (and, on a
@@ -524,6 +524,8 @@ def compare_observations(worker, view, rows):
         view: ID of the snapshot under test.
         rows: Observations with ``view``, ``owner``, ``target``, ``line``, and
             optional column/end range fields.
+        **params: Further parameters of every ``impact`` request, such as
+            ``type_oracles``.
 
     Yields:
         Pairs of ``(observation, match)`` grouped in sorted target order.
@@ -542,7 +544,7 @@ def compare_observations(worker, view, rows):
     known_owners = {}
     for target, calls in sorted(by_target.items()):
         try:
-            result = worker.call("impact", view=view, targets=[target])
+            result = worker.call("impact", view=view, targets=[target], **params)
         except ValueError:
             for row in calls:
                 yield row, None

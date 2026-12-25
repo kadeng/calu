@@ -39,6 +39,7 @@ from calu.checkouts import Checkout
 from calu.codalu import edits, lookups, moves
 from calu.codalu.binary import SHIPPED, locate
 from calu.codalu.lookups import Impact, Site
+from calu.codalu.oracle import oracles
 from calu.codalu.scope import Scope, scope_of
 from calu.codalu.service import SHARED
 from calu.codalu.sweep import Sweep, Swept, Target
@@ -160,7 +161,8 @@ def _scope(session: Session, checkout: Checkout, also: frozenset[str]) -> Scope:
             return False
         return state.left_out(state.key(os.path.join(above, name)), found.by_git and name in listed)
 
-    return scope_of([*found.names, *also], left_out)
+    named = session.config.honesty.codalu.source_roots
+    return scope_of([*found.names, *also], left_out, named)
 
 
 async def _failed(session: Session, checkout: Checkout, exc: CodaluError) -> None:
@@ -462,6 +464,9 @@ async def _users(
 ) -> tuple[Impact | None, Swept | None]:
     """Ask codalu for the users of a changed unit, and the sweep about its unknown sites.
 
+    codalu asks a type checker first about the places it cannot decide (`calu.codalu.oracle`),
+    so the sweep gets only what neither of them could tell.
+
     The answer is without the undecided places in code of another language
     (`_within_language`), and has calu's own sites for names bound outside function
     bodies added (`_with_carried`).
@@ -501,8 +506,15 @@ async def _users(
         present = await ledger.present()
         impact: Impact | None = None
         read: tuple[list[Site], dict[str, list[str]]] | None = None
+        asked = await anyio.to_thread.run_sync(
+            oracles,
+            session.config.honesty.codalu,
+            checkout.root,
+            session.checkouts.main.root,
+            ledger.source_roots,
+        )
         for _attempt in range(LOOKUPS_TRIED):
-            impact = await lookups.impact(ledger, present, unit)
+            impact = await lookups.impact(ledger, present, unit, asked)
             if impact is not None:
                 impact = _within_language(impact)
                 impact = await anyio.to_thread.run_sync(_with_carried, checkout.root, impact)
@@ -666,7 +678,7 @@ async def _enforced(
         searched("the language calls this unit by a convention, and codalu reports no such use")
         return None
     units = impact.remaining(swept.dismissed if swept else ())
-    notes = ["from codalu", _sweep_note(swept)]
+    notes = ["from codalu", impact.oracle, _sweep_note(swept)]
     if unread:
         units |= await _searched(session, checkout, change, unread)
         notes.append(f"{len(unread)} file(s) with a coverage gap searched by word")

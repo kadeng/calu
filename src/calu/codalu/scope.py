@@ -40,8 +40,8 @@ class Scope:
     judgement: tuple[str, ...]
     """The files of `analysis` in which codalu reports users, sorted."""
     source_roots: tuple[str, ...]
-    """The directories Python imports start from, relative to the checkout's root, sorted;
-    "" is the root itself."""
+    """The directories Python imports start from, relative to the checkout's root; "" is the
+    root itself."""
 
     def open_params(self, root: Path) -> dict[str, Any]:
         """Build the parameters of codalu's `open` request for this scope.
@@ -91,7 +91,9 @@ def import_roots(sources: Iterable[str], files: frozenset[str]) -> tuple[str, ..
     return tuple(sorted(roots))
 
 
-def scope_of(files: Iterable[str], left_out: Callable[[str], bool]) -> Scope:
+def scope_of(
+    files: Iterable[str], left_out: Callable[[str], bool], source_roots: Iterable[str] = ()
+) -> Scope:
     """Build codalu's scope from the files of a checkout.
 
     The import roots come from the judged files only. A checkout often holds copies of
@@ -102,10 +104,14 @@ def scope_of(files: Iterable[str], left_out: Callable[[str], bool]) -> Scope:
     Args:
         files: The checkout's files, relative to its root.
         left_out: Says whether the honesty checks leave a file out.
+        source_roots: The import roots, if the project names them itself
+            (`honesty.codalu.source_roots`); empty to derive them (`import_roots`).
 
     Returns:
         The scope.
     """
     analysis = tuple(sorted({name.replace("\\", "/") for name in files}))
     judgement = tuple(name for name in analysis if not left_out(name))
-    return Scope(analysis, judgement, import_roots(judgement, frozenset(analysis)))
+    given = (posixpath.normpath(root) for root in source_roots)
+    named = tuple(dict.fromkeys("" if root == "." else root for root in given))
+    return Scope(analysis, judgement, named or import_roots(judgement, frozenset(analysis)))

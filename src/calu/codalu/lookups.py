@@ -55,7 +55,8 @@ class Site:
     """The unit that runs the site, by its dotted name in the file; `TOP` for the file's
     top level. The top level also runs a decorator line, the body of a class and a
     default value in a signature, since all of them run when the module is imported;
-    `decorates` then names the unit whose text holds the site."""
+    `decorates` then names the unit whose text holds the site. `TOP` for every site that is
+    "ruled_out": it uses something else, so nobody asks for its unit."""
     answer: Answer
     """What codalu says about the site."""
     kind: str
@@ -150,6 +151,8 @@ class Impact:
     confined: bool = False
     """True for a function inside a function that is only ever called there, so that no code
     outside can reach it (codalu's `confined`)."""
+    oracle: str = ""
+    """What a type checker added, for a log line; "" if none was asked."""
 
     def units(self, *answers: Answer) -> set[tuple[str, str]]:
         """Name the units that own a site with one of some answers.
@@ -547,13 +550,36 @@ async def target_of(outlines: Outlines, unit: Unit) -> str | None:
     return f"{module}.{chosen['name']}"
 
 
-async def impact(ledger: ViewLedger, view: str, unit: Unit) -> Impact | None:
+def _oracle_note(rounds: Sequence[Mapping[str, Any]]) -> str:
+    """Say in a few words what a type checker added to an answer, for a log line.
+
+    Args:
+        rounds: codalu's report about each target it asked for: how many places it asked
+            about and settled, the microseconds this took, and a problem or "".
+
+    Returns:
+        The note; "" if it settled nothing and had no problem.
+    """
+    asked = sum(int(one["asked"]) for one in rounds)
+    settled = sum(int(one["settled"]) for one in rounds)
+    seconds = sum(int(one["us"]) for one in rounds) / 1e6
+    problems = dict.fromkeys(str(one["problem"]) for one in rounds if one["problem"])
+    if not settled and not problems:
+        return ""
+    note = f"the type checker settled {settled} of {asked} undecided place(s) in {seconds:.1f} s"
+    return "; ".join((note, *problems))
+
+
+async def impact(
+    ledger: ViewLedger, view: str, unit: Unit, oracles: Mapping[str, Any] | None = None
+) -> Impact | None:
     """Ask codalu which places of a view may use a unit.
 
     Args:
         ledger: The checkout's ledger.
         view: A view of the ledger.
         unit: The unit, as calu names it.
+        oracles: As `impact_of`.
 
     Returns:
         codalu's answer. None if codalu has no answer for this unit: it does not know the
@@ -563,7 +589,7 @@ async def impact(ledger: ViewLedger, view: str, unit: Unit) -> Impact | None:
         CodaluLost: No reply came.
     """
     target = await target_of(Outlines(ledger, view), unit)
-    return None if target is None else await impact_of(ledger, view, target)
+    return None if target is None else await impact_of(ledger, view, target, oracles)
 
 
 async def definition_of(ledger: ViewLedger, view: str, target: str) -> Mapping[str, Any] | None:
@@ -592,13 +618,18 @@ async def definition_of(ledger: ViewLedger, view: str, target: str) -> Mapping[s
     return found if found and found["id"] == target else None
 
 
-async def impact_of(ledger: ViewLedger, view: str, target: str) -> Impact | None:
+async def impact_of(
+    ledger: ViewLedger, view: str, target: str, oracles: Mapping[str, Any] | None = None
+) -> Impact | None:
     """Ask codalu which places of a view may use the unit with a given id.
 
     Args:
         ledger: The checkout's ledger.
         view: A view of the ledger.
         target: codalu's id of the unit: its module and its dotted name.
+        oracles: The type checkers codalu may ask about the places it cannot decide
+            (`calu.codalu.oracle.oracles`); None for none. Only for the present view, whose
+            files are the ones on disk.
 
     Returns:
         codalu's answer. None if the view has no unit with exactly this id, or codalu
@@ -611,14 +642,18 @@ async def impact_of(ledger: ViewLedger, view: str, target: str) -> Impact | None
         return None
     outlines = Outlines(ledger, view)
     try:
-        reply = await ledger.ask("impact", view=view, targets=[target])
+        asked = {"type_oracles": oracles} if oracles else {}
+        reply = await ledger.ask("impact", view=view, targets=[target], **asked)
     except CodaluRefused:
         return None
     sites: list[Site] = []
     for raw in reply["sites"]:
         path = str(raw["path"])
-        decorated = raw.get("on_definition")
-        owner = await outlines.local(path, str(raw["owner"]))
+        # Naming a unit takes the outline of its file. A common name has places in hundreds
+        # of files, most of them ruled out.
+        out = raw["answer"] == "ruled_out"
+        decorated = None if out else raw.get("on_definition")
+        owner = TOP if out else await outlines.local(path, str(raw["owner"]))
         sites.append(
             Site(
                 path=path,
@@ -628,7 +663,7 @@ async def impact_of(ledger: ViewLedger, view: str, target: str) -> Impact | None
                 kind=str(raw["kind"]),
                 reason=str(raw["reason"]),
                 decorates=await outlines.local(path, str(decorated)) if decorated else "",
-                signature=await outlines.signature(path, owner),
+                signature="" if out else await outlines.signature(path, owner),
                 column=int(raw.get("column") or 0),
                 foreign=bool(raw.get("foreign")),
                 bound=bool(raw.get("bound")),
@@ -651,6 +686,7 @@ async def impact_of(ledger: ViewLedger, view: str, target: str) -> Impact | None
             for witness in obligation.get("witnesses", ())
         ),
         confined=target in reply.get("confined", {}),
+        oracle=_oracle_note(reply.get("type_oracle") or ()),
     )
 
 

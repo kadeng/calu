@@ -84,12 +84,13 @@ jobs:
           cargo test --workspace --locked
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo fmt --check
+      # Before codalu's scenario tests, because some of them ask calu's `ty`.
+      - run: uv sync --locked
       - name: codalu's scenario tests
         working-directory: lib/codalu
         run: python3 -m unittest discover -s tests
       # The other jobs have no codalu program, so there every test that needs it is skipped.
       # Here the program is built, and `-rs` lists a test that was skipped all the same.
-      - run: uv sync --locked
       - name: calu's tests that use codalu
         run: uv run pytest -q -rs -m 'not live' -k 'codalu or unit_review_sound' tests/unit
 

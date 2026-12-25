@@ -36,6 +36,10 @@ dependencies = [
     "textual>=8.2,<9",
     "tree-sitter>=0.26.0",
     "tree-sitter-bash>=0.25.1",
+    # The type checker codalu asks (`calu.codalu.oracle`). Pinned: codalu reads the texts it
+    # writes, and they may change with any version. Raise it together with the tests of
+    # `lib/codalu/tests/test_type_oracle.py`.
+    "ty==1.5.0",
     "uvicorn>=0.54.0",
     "websockets>=17.4",
 ]

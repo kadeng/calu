@@ -3655,3 +3655,50 @@ Seen in the owner's checkout: a conversation of 7 December was resumed, the repo
 with its old task by itself. Three new tests in `tests/unit/test_reporting.py` fail on the code before the change, among them
 the resumed conversation. On the changed code 6236 unit and 401 database tests passed. Not run with a real agent: the note
 takes the way of the settings note, which every harness delivers (scenario CS6 of `02-conversation-settings.md` covers it).
+
+## BQ. codalu asks a type checker (2026-12-25, requirement 140, D372, branch `feature/type-oracle`)
+
+**ty against pyrefly**, 1.5.0 and 1.5.3, the lookups of one round sent in bulk from a cold start on calu's own code: 268
+places 1.4 s and 2.8 s; 8,175 places 2.8 s and 46 s; memory 521 MB and 1.7 GB. So ty is the one that was built in.
+
+**Places codalu can't decide**, `src` and `tests` of calu:
+
+| Changed unit | Undecided before | after | Time with codalu's own query |
+|---|---|---|---|
+| `Pause.wait` | 268 | 12 | 1.6 s for the first question, 0.3 s later |
+| `LspNavigator.close` | 487 | 13 | 1.0 s |
+| `ConversationRow.line` | 56 | 2 | 0.4 s |
+| 300 random units | 8,553 | 4,583 | 0.1 s in the median, 0.9 s at most |
+
+1,815 of the 4,583 belong to one `__exit__`: a `with` statement has no name to ask about.
+
+**Is a call ruled out that happens?** `lib/codalu/tools/check_trace.py --core --ty` records the calls of calu's own unit tests
+and compares them with the answers. 18,946 calls from about 100 test files: none was ruled out because of the
+type checker. The tool names three. One is a local variable `held` on a line that also calls a decorator with an inner
+function of that name; the variable was ruled out, rightly. Two are calls to a stand-in that a test puts in at run time,
+which codalu rules out without the type checker too. In the core suites 601 of the calls that happen were undecided
+before and 21 are now; 554 of the others became "reaches" and 26 "covered".
+
+**With real models** (Haiku), `scripts/manual/compare_lookup_modes.py`, the time an agent waits for one lookup and the units
+that go to the reviewer:
+
+| | Without | With |
+|---|---|---|
+| The four units with common names, 2 runs | 94 and 68 s; 424 and 787 units | 49 and 49 s; 160 and 158 units |
+| `Pause.wait` alone | 12.6 and 14.0 s; 220 units | 5.8 s; 28 units |
+| 40 random units | 145 s; 660 units; 116,561 input tokens | 106 s; 182 units; 34,296 input tokens |
+
+These runs read the whole repository with its test scenarios, which a session on it leaves out. `Pause.wait` alone was
+measured after calu had stopped asking for the outline of files whose places are all ruled out; the other rows with
+common names before that.
+
+`replay_signature_change.py`, 2 runs each: longest wait of a command 11.1 and 4.5 s with, 9.4 and 6.0 s without; 24 requests
+and 5 units each time. The function in it has a rare name, so there was nothing to gain.
+
+**Layouts and worktrees**: scenario tests in `lib/codalu/tests/test_type_oracle.py` (code in `backend/src`, a library outside
+the environment, a worktree with the main checkout's packages, and one whose paths lead to the main checkout's copy) and
+`tests/unit/test_codalu_oracle.py`. By hand in calu's sandbox: calu's repository, a worktree without an environment, and an
+empty read-only home. The last one showed that ty could not unpack its standard library there; fixed.
+
+Automated tests: 6249 unit, 401 database, 85 browser, 560 of codalu in Python and its Rust tests. Not tried: a session in VSCode, calu as root, and a project
+other than calu.

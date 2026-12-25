@@ -26,13 +26,15 @@ mod dependencies;
 mod layout;
 mod rust;
 mod yaml;
+use crate::type_oracle::{self, Question, Setup, TypeOracle};
 use codalu_core::{
     Facts, digest,
-    resolve::{DuckTypeOptions, File, Files, ProtocolConfig, View},
+    resolve::{DuckTypeOptions, File, Files, Meaning, ProtocolConfig, View},
 };
 use rayon::prelude::*;
 use serde_json::{Value as V, json};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap as Map, BTreeSet},
     io::{self, BufRead, Write},
     path::{Component, Path, PathBuf},
@@ -42,6 +44,8 @@ use std::{
 
 /// Request error returned either as a JSON-RPC error message or a CLI diagnostic on stderr.
 type Result<T> = std::result::Result<T, String>;
+/// Type oracles by checkout root and setup, or why one can't be used.
+type Oracles = Map<(PathBuf, Setup), Result<Box<dyn TypeOracle>>>;
 /// Standing analysis caveats attached to every view and query reply, even when all files parse cleanly.
 const LIMITS: &[&str] = &[
     "experimental tracking only",
@@ -1107,8 +1111,87 @@ struct Server {
     views: Map<String, Snapshot>,
     /// Outstanding reference count per live view ID.
     handles: Map<String, usize>,
+    /// The type oracles started so far. They run until the server ends.
+    oracles: RefCell<Oracles>,
 }
 impl Server {
+    /// Decide the `unknown` sites of one target with what a type oracle says (`View::settle`).
+    ///
+    /// Starts the program on first use and keeps it for later queries. A program that can't be
+    /// started is not tried again; one that has ended is started again by the next query.
+    ///
+    /// Args:
+    /// - `setup`: The program and the project's layout.
+    /// - `snap`: The snapshot of the present view.
+    /// - `target`: The queried unit's ID.
+    /// - `sites`: The target's rows from `View::impact`. Rows that get another answer are
+    ///   changed in place and marked with `"type_oracle": true`.
+    ///
+    /// Returns:
+    /// How many sites were asked about and settled, the time taken in microseconds, and the
+    /// problem if there was one.
+    fn settle(&self, setup: &Setup, snap: &Snapshot, target: &str, sites: &mut [V]) -> V {
+        let start = Instant::now();
+        let text = |row: &V, key: &str| row[key].as_str().unwrap_or_default().to_owned();
+        let open: Vec<usize> = (0..sites.len())
+            .filter(|i| sites[*i]["answer"] == "unknown")
+            .collect();
+        let questions: Vec<Question> = open
+            .iter()
+            .map(|i| Question {
+                path: text(&sites[*i], "path"),
+                start: sites[*i]["start"].as_u64().unwrap_or_default() as usize,
+                expression: text(&sites[*i], "expression"),
+            })
+            .collect();
+        let (mut asked_about, mut settled) = (0, 0);
+        let mut problem = String::new();
+        if !open.is_empty() {
+            let key = (snap.root.clone(), setup.clone());
+            let mut oracles = self.oracles.borrow_mut();
+            let oracle = oracles
+                .entry(key.clone())
+                .or_insert_with(|| type_oracle::start(setup, &snap.root));
+            match oracle {
+                Err(why) => problem = why.clone(),
+                Ok(oracle) => {
+                    let answers = oracle.ask(&snap.root, &snap.index, &questions);
+                    asked_about = answers.asked;
+                    let known: Vec<(usize, String, &Meaning)> = answers
+                        .meanings
+                        .iter()
+                        .map(|(n, meaning)| (*n, text(&sites[open[*n]], "kind"), meaning))
+                        .collect();
+                    let asked: Vec<(&str, &str, &Meaning)> = known
+                        .iter()
+                        .map(|(n, kind, meaning)| {
+                            (kind.as_str(), questions[*n].expression.as_str(), *meaning)
+                        })
+                        .collect();
+                    let decided = snap.index.settle(target, &asked);
+                    for ((n, ..), decision) in known.iter().zip(decided) {
+                        let Some((answer, reason)) = decision else {
+                            continue;
+                        };
+                        let row = &mut sites[open[*n]];
+                        row["answer"] = json!(answer);
+                        if answer == "covered" {
+                            row["declaration"] = json!(reason);
+                        }
+                        row["reason"] = json!(reason);
+                        row["type_oracle"] = json!(true);
+                        settled += 1;
+                    }
+                    if answers.ended {
+                        oracles.remove(&key);
+                    }
+                    problem = answers.problem;
+                }
+            }
+        }
+        json!({"asked":asked_about,"settled":settled,"us":start.elapsed().as_micros(),"problem":problem})
+    }
+
     /// Look up a live snapshot by view ID.
     ///
     /// Args:
@@ -1266,6 +1349,10 @@ impl Server {
                 let mut emitted = BTreeSet::new();
                 let mut emitted_matches = BTreeSet::new();
                 let mut confined = Map::new();
+                let mut asked = vec![];
+                let setup: Option<Setup> =
+                    serde_json::from_value(p["type_oracles"]["python"].clone())
+                        .map_err(|e| e.to_string())?;
                 for name in names {
                     let n = name.as_str().ok_or("invalid target")?;
                     let targets = [v, &prev.index]
@@ -1296,7 +1383,13 @@ impl Server {
                             continue;
                         }
                         let other = if key == id { &prev.index } else { v };
-                        for mut s in view.impact(&t, p["selectors"] == true, other) {
+                        let mut found = view.impact(&t, p["selectors"] == true, other);
+                        if key == id
+                            && let Some(setup) = &setup
+                        {
+                            asked.push(self.settle(setup, snap, &t, &mut found));
+                        }
+                        for mut s in found {
                             *counts
                                 .entry(s["answer"].as_str().unwrap().to_owned())
                                 .or_insert(0usize) += 1;
@@ -1347,6 +1440,9 @@ impl Server {
                 // them into the reply instead of serializing them a second time.
                 report["sites"] = V::Array(sites);
                 report["obligations"] = V::Array(bindings);
+                if !asked.is_empty() {
+                    report["type_oracle"] = V::Array(asked);
+                }
                 report["protocol_matches"] = V::Array(proto_matches);
                 report
             }

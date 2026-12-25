@@ -196,8 +196,12 @@ duck-typing scan are in place:
     receiver calls and attribute reads by `(owner, receiver)` and fan-out-ranked `origins`.
   - Cross-references observed member sets against `protocol_roles` (`matching_protocols`)
     and concrete project classes (`matching_classes`), parallelized across files with Rayon.
+- [x] **Type oracle for Python** (`type_oracles` of `impact`, [type_oracle](crates/codalu-cli/src/type_oracle/mod.rs)):
+  point lookups to `ty` for the `unknown` sites, decided by `View::settle`.
+- [ ] **Type oracle, open:** the context manager of a `with` statement (`__exit__`), class targets,
+  `__call__`, and dialects for TypeScript and Rust.
 - [ ] **Stage 4 tools:** negative-only package scan, trace-to-facts, persistent cache, and
-  measured evaluation of `probe_type` / `suggest_none_returns`.
+  measured evaluation of `suggest_none_returns`.
 
 ---
 

@@ -31,6 +31,7 @@ mod transfers;
 mod types;
 use crate::{Access, Facts, Language, LintKind, Site, SiteKind, Unit, join};
 pub use duck_types::DuckTypeOptions;
+pub use impact::{Meaning, Origin};
 pub use protocols::ProtocolConfig;
 use serde_json::{Value, json};
 use std::{
@@ -463,7 +464,7 @@ pub fn indexed_path(
 ///
 /// Returns:
 /// Trimmed unquoted prefix before `[` or `<`.
-fn bare(t: &str) -> &str {
+pub fn bare(t: &str) -> &str {
     t.trim()
         .trim_matches(['\'', '"'])
         .split(['[', '<'])

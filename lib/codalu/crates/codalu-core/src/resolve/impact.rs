@@ -15,6 +15,9 @@ use crate::{Access, Language, LocalKind};
 use rayon::prelude::*;
 use serde_json::{Value, json};
 
+mod settle;
+pub use settle::{Meaning, Origin};
+
 impl View {
     /// Check whether the indexed hierarchy can exclude a member (matching `is_static`).
     /// Dynamic fallbacks, open protocols, Rust external blanket impls, and unresolved

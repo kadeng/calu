@@ -169,6 +169,15 @@ class ViewLedger:
         return self._opened is not None and path in self._files
 
     @property
+    def source_roots(self) -> tuple[str, ...]:
+        """Name the import roots the present view was opened with.
+
+        Returns:
+            As `Scope.source_roots`; () before the first `present`.
+        """
+        return self._opened.source_roots if self._opened is not None else ()
+
+    @property
     def given_up(self) -> bool:
         """Say whether this ledger has stopped asking codalu.
 

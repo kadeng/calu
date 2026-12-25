@@ -3,7 +3,7 @@
 It is started as `python fake_codalu.py CONTROL <arguments of codalu>` and speaks codalu's
 protocol on its standard input and output, with made-up answers:
 
-- `protocol-version` prints the version the control file names, 2 by default.
+- `protocol-version` prints the version the control file names, 3 by default.
 - `serve` answers one JSON-RPC request per line. `open` and `view` make a view and count
   its handles as codalu does: `view` without `files` returns the base view again and adds a
   handle, `view` with `files` makes a new one, `release` frees one handle. A request that
@@ -121,7 +121,7 @@ def main() -> None:
     """
     path, command = Path(sys.argv[1]), sys.argv[2:]
     if command == ["protocol-version"]:
-        print(control(path).get("version", 2))
+        print(control(path).get("version", 3))
     elif command == ["serve"]:
         serve(path)
     else:

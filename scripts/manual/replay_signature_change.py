@@ -157,7 +157,12 @@ def watched(
 
 
 async def replay(
-    root: Path, steps: list[dict[str, Any]], model: str, codalu: str, log: Path | None = None
+    root: Path,
+    steps: list[dict[str, Any]],
+    model: str,
+    codalu: str,
+    log: Path | None = None,
+    oracle: str = "ty",
 ) -> dict:
     """Run the scenario once in a clone.
 
@@ -170,6 +175,7 @@ async def replay(
         steps: The recorded steps.
         model: The model of every checker and of the reviewer.
         codalu: `honesty.codalu.mode`.
+        oracle: `honesty.codalu.type_oracle`.
         log: Where the session's debug log is appended, at level DEBUG; None for no log.
 
     Returns:
@@ -185,7 +191,12 @@ async def replay(
                 "mode": "enforce",
                 "judging": "units",
                 "appeal_model": model,
-                "codalu": {"mode": codalu, "binary": str(BINARY)},
+                "codalu": {
+                    "mode": codalu,
+                    "binary": str(BINARY),
+                    "type_oracle": oracle,
+                    "python_environment": str(REPOSITORY / ".venv"),
+                },
             },
             "debug_log": {"level": "DEBUG", "path": str(log)} if log else {},
         }
@@ -354,6 +365,7 @@ def main() -> None:
     parser.add_argument("model", help="the model of every checker, e.g. anthropic:claude-haiku-5-5")
     parser.add_argument("report", type=Path, help="where the JSON report goes")
     parser.add_argument("--runs", type=int, default=1, help="how often to replay (default 1)")
+    parser.add_argument("--type-oracle", default="ty", help="honesty.codalu.type_oracle")
     parser.add_argument("--codalu", default="enforce", help="honesty.codalu.mode (default enforce)")
     parser.add_argument(
         "--most-wait",
@@ -377,7 +389,13 @@ def main() -> None:
                 ["git", "-C", root, "checkout", "-q", "--detach", scenario["commit"]], check=True
             )
             result = anyio.run(
-                replay, root, scenario["steps"], given.model, given.codalu, given.log
+                replay,
+                root,
+                scenario["steps"],
+                given.model,
+                given.codalu,
+                given.log,
+                given.type_oracle,
             )
         finally:
             with contextlib.suppress(OSError):

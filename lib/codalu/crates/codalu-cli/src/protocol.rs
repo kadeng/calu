@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 /// Raise it with every change to the requests, to the replies, or to the
 /// meaning of either. The schema of `codalu schema` describes requests only,
 /// so a changed reply shape is visible to a caller through this number alone.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// JSON-RPC protocol version accepted by the worker (always `"2.0"`).
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -121,6 +121,14 @@ struct ProtocolBinding {
     protocol: String,
 }
 
+/// Programs that can say what a name stands for, by language.
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct TypeOracles {
+    /// The program for Python code.
+    python: Option<crate::type_oracle::Setup>,
+}
+
 /// Method name and parameters for one worker command.
 ///
 /// Both `open` and `view` acquire one live reference-counted handle to the
@@ -208,6 +216,8 @@ enum Command {
         targets: Vec<String>,
         /// When true, include selector sites that choose an implementation even for documented declarations. Defaults to false.
         selectors: Option<bool>,
+        /// Programs to ask about the `unknown` sites of `view`, by language. The view has to match the checkout on disk; a file that doesn't is not asked about. Codalu starts a program on first use, in the checkout, and keeps it running. Omit to start none.
+        type_oracles: Option<TypeOracles>,
     },
     /// Report file, unit, site, and obligation counts along with stage build timings for a view.
     Stats {

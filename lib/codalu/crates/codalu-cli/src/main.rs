@@ -14,6 +14,7 @@
 
 mod protocol;
 mod service;
+mod type_oracle;
 
 use std::fs;
 use std::panic::{self, AssertUnwindSafe};

@@ -3063,8 +3063,7 @@ have no effect at present.
 
 **Codalu.** [Codalu](lib/codalu/README.md) is a program that reads Python, TypeScript,
 JavaScript and Rust itself. It names the functions, methods and classes of a file, and it
-says which places use one of them. It needs no language server and no model, and it answers
-in milliseconds. In every mode but `off` it also tells the review what a judged function
+says which places use one of them. It needs no model, and it answers in milliseconds. In every mode but `off` it also tells the review what a judged function
 calls: the reviewer gets the signature and documentation of that code with its task and
 does not have to open the files for it. The setting `honesty.codalu.mode` says how far a
 session relies on it:
@@ -3105,7 +3104,26 @@ Codalu parses files that Claude writes, so Calu starts it with as little as it n
   directory that says so and why ("codalu reads … without a sandbox").
 
 Codalu answers "unknown" for a place where it cannot tell what is used, such as a call on a
-value without a type. A changed unit can have hundreds of such places. With
+value without a type. A changed unit can have hundreds of such places. In Python code it then
+asks the type checker [ty](https://docs.astral.sh/ty/), which comes with Calu, what the name
+there stands for. If your `Database.get` changed and the `a` in `a.get(key)` is a `dict`, the place is
+ruled out. This takes a second or two for the first question and a fraction of a second later. `ty`
+runs in Codalu's sandbox and keeps the project's types in memory, about 500 MB for one of the
+size of Calu's own.
+
+`ty` has to find your code and its packages. Calu works out the source directories from the
+`__init__.py` files, and takes the nearest `.venv` or `venv` above them. A git worktree without an
+environment of its own uses the main checkout's, with its own sources. For another layout, say
+where things are:
+
+```bash
+calu config set honesty.codalu.source_roots '["backend/src", "tools"]'
+calu config set honesty.codalu.python_environment envs/py314
+calu config set honesty.codalu.python_paths '["vendor"]'
+calu config set honesty.codalu.type_oracle off     # ask no type checker
+```
+
+What `ty` cannot tell either goes to a model, if you allow that. With
 `honesty.dependents_judge` on, Calu puts them to a model in one listing, as a person skims
 the result of a search: two lines around each place, grouped by file and function. The model
 may dismiss a place only because the shown lines prove that the code there uses something

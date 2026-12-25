@@ -417,8 +417,8 @@ CodaluMode = Literal["off", "outline", "enforce"]
 class CodaluConfig(ConfigModel):
     """codalu, the program that finds the code that uses a changed function or class.
 
-    codalu reads Python, TypeScript, JavaScript and Rust itself, without a language
-    server. Its design is `lib/codalu/CALU_INTEGRATION_DESIGN.md` in calu's repository.
+    codalu reads Python, TypeScript, JavaScript and Rust itself. Its design is
+    `lib/codalu/CALU_INTEGRATION_DESIGN.md` in calu's repository.
     """
 
     mode: CodaluMode = "enforce"
@@ -445,6 +445,26 @@ class CodaluConfig(ConfigModel):
     calu looks nowhere else: not on the `PATH`, not in the project. In a checkout of
     calu's own repository, build the program with `cargo build --locked --release` in
     `lib/codalu` and name `lib/codalu/target/release/codalu` here."""
+    type_oracle: Literal["ty", "off"] = "ty"
+    """The type checker codalu asks about Python code it cannot decide by itself.
+
+    `ty` comes with calu. codalu asks it what a name stands for, such as `a` in `a.get(key)`, and
+    then rules out the places that cannot use the changed code. Without it (`off`) a model
+    reads those places, which takes longer and rules out fewer of them. `ty` keeps the
+    project's types in memory: about 500 MB for a project of the size of calu's own."""
+    source_roots: list[str] = Field(default_factory=list[str])
+    """The directories your Python imports start from, relative to the project, such as
+    `["backend/src", "tools"]`. Empty: calu works them out from the `__init__.py` files.
+
+    Set it if your packages have no `__init__.py` files (namespace packages)."""
+    python_environment: str = ""
+    """The Python environment with your project's packages: its directory or its interpreter.
+    Empty: calu looks for `.venv` or `venv` next to your code and above it.
+
+    A relative path is looked for in a git worktree first and then in the main checkout."""
+    python_paths: list[str] = Field(default_factory=list[str])
+    """More directories to import Python packages from, before the installed ones. A relative
+    path starts at the project, in a git worktree at that worktree."""
 
 
 class HonestyConfig(ConfigModel):
@@ -628,8 +648,8 @@ class HonestyConfig(ConfigModel):
     """Language servers by file extension, such as `{".rs": ["rust-analyzer"]}`.
 
     Not used at present. A session starts no language server since codalu finds the code
-    that uses a changed unit (`honesty.codalu`). The setting is kept for the type lookups
-    planned on a language server."""
+    that uses a changed unit (`honesty.codalu`), and codalu starts its type checker itself
+    (`honesty.codalu.type_oracle`)."""
     unconfined_project_servers: bool = True
     """Use a language server from the project's own folders also where no sandbox can start.
 

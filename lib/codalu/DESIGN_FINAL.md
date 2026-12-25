@@ -651,7 +651,8 @@ cancellations return JSON-RPC errors — never an empty success list.
 
 ## 8. Type tool, linter, and future languages
 
-- **Optional pointwise type tool:** Stage 1 Python runs standalone with no language server.
+- **Optional pointwise type tool** (built 2026-12-25 for Python with `ty`; how it works is
+  section 7 of `CALU_INTEGRATION_DESIGN.md`): Stage 1 Python runs standalone with no language server.
   After Stage 2 measures what causes the remaining `unknown`s, we can plug in an external
   type checker (`basedpyright`, `pyrefly`, `tsserver`) **only** to ask for the type of
   individual `unknown` expressions on the exact same view contents. Its answer feeds into

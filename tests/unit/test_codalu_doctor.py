@@ -47,13 +47,13 @@ def test_the_doctor_says_where_it_looked_when_there_is_no_program(tmp_path: Path
 
 
 def test_the_doctor_reports_another_protocol_version(tmp_path: Path) -> None:
-    """A program that prints protocol version 3 is reported with both versions and is not
+    """A program that prints protocol version 4 is reported with both versions and is not
     started as a worker."""
     control = tmp_path / "control.json"
-    control.write_text(json.dumps({"version": 3}), "utf-8")
+    control.write_text(json.dumps({"version": 4}), "utf-8")
     (finding,) = doctor.codalu_findings(tmp_path, str(FAKE), scripted(control))
     assert not finding.ok
-    assert "speaks protocol version 3; this calu needs version 2" in finding.detail
+    assert "speaks protocol version 4; this calu needs version 3" in finding.detail
     assert sent(control) == []
 
 
