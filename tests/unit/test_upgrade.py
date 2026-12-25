@@ -160,7 +160,7 @@ def test_the_source_comes_from_the_record_then_direct_url_then_the_default(
     tmp_path: Path,
 ) -> None:
     """An installation made before the record existed takes uv's direct_url.json."""
-    old = {
+    old: dict[str, object] = {
         "url": FORK,
         "vcs_info": {"vcs": "git", "commit_id": "a" * 40, "requested_revision": "dev"},
     }

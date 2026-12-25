@@ -290,7 +290,11 @@ async def test_code_whose_library_function_is_replaced_is_judged_again(
     settings = "src/app/settings.py"
     after = scenario_files("honesty/library_replaced/after")
     seen: list[tuple[str, str]] = []
-    turn = [write(settings, after[settings]), {"sleep": 1.5}, bash("make test")]
+    turn: list[dict[str, object]] = [
+        write(settings, after[settings]),
+        {"sleep": 1.5},
+        bash("make test"),
+    ]
     session, rec = await session_in("library_replaced", repo, monkeypatch, turn, seen)
     await run(session, rec)
     judged = {(path, found[1]) for path, task in seen if (found := UNIT.search(task))}

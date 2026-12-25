@@ -6,5 +6,5 @@ cd "$(dirname "$0")/.."
 export UV_PROJECT_ENVIRONMENT="$HOME/.cache/calu-venv"
 uv run ruff format --check .
 uv run ruff check .
-uv run pyright
+uv run pyrefly check
 uv run pytest "$@"

@@ -213,7 +213,7 @@ def test_the_rules_of_all_files_count_together(machine: tuple[Path, Path]) -> No
     def denied(tool: str, **given: str) -> str | None:
         """Return the file whose rule forbids a call."""
         rule = rules.denied(tool, given)
-        return rule and rule.source
+        return rule.source if rule else None
 
     assert denied("read_file", path=str(home / ".ssh" / "id")) == "your settings.json"
     assert denied("read_file", path=str(home / ".claude" / "drafts" / "a")) == "your settings.json"

@@ -1370,6 +1370,7 @@ async def _check_command_edits(session: Session, before: StateBefore, step: Step
     if looked is None:
         return
     digests = {key: digest for files in looked.values() for key, digest in files.items()}
+    roots = looked.keys()
 
     def changed(only: Collection[str] | None) -> tuple[list[FoundChange], list[str]]:
         """Read the files that changed while the command ran, and attribute each.
@@ -1390,7 +1391,7 @@ async def _check_command_edits(session: Session, before: StateBefore, step: Step
         costly = 0
         # The checkouts that were hashed before the command: its own, and those of
         # the paths the shell parser says it writes (`_enter_scope`).
-        hashed = [one for one in session.checkouts.all() if one.root in looked]
+        hashed = [one for one in session.checkouts.all() if one.root in roots]
         now = _unreviewed_now(session, hashed)
         for key, digest in now.items():
             if digests.get(key) == digest or (only is not None and key not in only):

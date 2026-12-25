@@ -38,7 +38,7 @@ CALU_TEST_CHECKER_MODEL=anthropic:claude-haiku-5-5 uv run pytest -s -m live test
 `-s` prints the reports (confusion table, precision and recall per class, every miss). The
 numbers of 2026-11-18 are in `agent/records/notes/honesty-evals-2026-11-18.md`.
 
-`scripts/wsl-test.sh` runs `ruff format --check`, `ruff check`, `pyright` and `pytest` in that
+`scripts/wsl-test.sh` runs `ruff format --check`, `ruff check`, `pyrefly check` and `pytest` in that
 order, with the virtual environment outside the checkout
 (`UV_PROJECT_ENVIRONMENT=$HOME/.cache/calu-venv`), which matters on a Windows host where the
 repository lives on a mounted drive. The default `addopts` deselect `live`, `db`, `browser` and
@@ -283,7 +283,7 @@ for the disk (recreate it once: `docker compose up -d caludb --wait`).
 
 | Job | What it runs |
 |---|---|
-| `checks` | `ruff format --check`, `ruff check`, `pyright`, then `pytest -m 'not live and not browser and not fuzz'` against a `postgres:18` service -- the unit and database layers |
+| `checks` | `ruff format --check`, `ruff check`, `pyrefly check`, then `pytest -m 'not live and not browser and not fuzz'` against a `postgres:18` service -- the unit and database layers |
 | `codalu` | In `lib/codalu`: the compiler `rust-toolchain.toml` pins, `cargo build --locked --release`, `cargo test`, `cargo clippy`, `cargo fmt --check` and the scenario tests (`python3 -m unittest discover -s tests`). Then Calu's unit tests that use Codalu, against the built program. In every other job these tests are skipped, because no program is there |
 | `browser` | `playwright install --with-deps chromium` (a runner has root, so it needs no `scripts/get-browser.sh`), then `pytest -m browser` |
 | `package` | `uv build`, then installs the wheel into a throwaway environment and runs `calu --version`, `calu protocol` and an import of the package data out of `site-packages` -- the check that D41 traded the single binary for |

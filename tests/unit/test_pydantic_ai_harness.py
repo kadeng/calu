@@ -653,7 +653,7 @@ async def running(
     """
     runner = PydanticAiRunner(
         project,
-        PydanticAiConfig(**{"sandbox": False, **settings}),
+        PydanticAiConfig.model_validate({"sandbox": False, **settings}),
         FunctionModel(model),
         storage_root=project / ".store",
     )

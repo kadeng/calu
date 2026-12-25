@@ -57,12 +57,11 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "anyio>=4.16.0",
-    "basedpyright>=1.40.2",
     "dirty-equals>=0.11",
     "httpx>=0.28.1",
     "inline-snapshot>=0.36.2",
     "playwright>=1.65.0",
-    "pyright>=1.1.414",
+    "pyrefly>=1.5.3",
     "pytest>=9.2.0",
     "pytest-xdist>=3.8.0",
     "ruff>=0.17.4",
@@ -106,16 +105,18 @@ markers = [
     "fuzz: randomized load on calu.locking, about a minute (run with `-m fuzz -s`); never in CI",
 ]
 
-[tool.pyright]
-include = ["src", "tests"]
-pythonVersion = "3.14"
-typeCheckingMode = "standard"
-
-# basedpyright, the language server an editor uses on this repository (a development
-# dependency, like the linter), reads the table above as well. A calu session starts no
-# language server any more: codalu finds the code that uses a changed unit. Do not add a
-# [tool.basedpyright] table next to it: basedpyright 1.40 refuses a pyproject.toml that has
-# both and then runs without any of these settings.
+# The type check (`uv run pyrefly check`), and the language server of an editor on this
+# repository (.vscode/settings.json). calu itself starts neither.
+[tool.pyrefly]
+project-includes = ["src", "tests"]
+search-path = ["src", "."]
+python-version = "3.14.0"
+# Shows errors only. `uv run pyrefly check --min-severity=warn` shows the warnings too.
+min-severity = "error"
+# A variable's type is not guessed from its first use, as in pyright, which checked this code
+# until December 2026. The comments `# pyright: ignore` of that time still count.
+infer-with-first-use = false
+enabled-ignores = ["type", "pyright", "pyrefly"]
 
 [tool.uv]
 # Only packages uploaded at least three days ago (D279): a compromised release is usually found

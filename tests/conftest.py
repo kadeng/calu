@@ -73,7 +73,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     fuzz tests unless it selects them (`-m fuzz`), also when a `-m` given on the command line
     replaces the default one (as in CI)."""
     markexpr = config.getoption("markexpr") or ""
-    models.ALLOW_MODEL_REQUESTS = _selects_live(config)
+    models.ALLOW_MODEL_REQUESTS = _selects_live(config)  # pyrefly: ignore[bad-assignment]
     if "fuzz" not in markexpr or "not fuzz" in markexpr:
         skip = pytest.mark.skip(reason="randomized load; run with `-m fuzz`")
         for item in items:

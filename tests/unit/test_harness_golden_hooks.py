@@ -212,14 +212,14 @@ async def _collect_exchanges(tmp_path: Path) -> dict[str, Any]:
         assert opts.hooks is not None
         hook = opts.hooks["PreToolUse"][0].hooks[0]
         out = await hook(
-            {
+            {  # pyrefly: ignore[bad-argument-type]
                 "tool_name": tool_name,
                 "tool_input": tool_input,
                 "permission_mode": "auto",
                 "cwd": str(ws_blocked),
             },
             "tu-sb",
-            None,
+            None,  # pyrefly: ignore[bad-argument-type]
         )
         results[f"pre_sandbox_blocker_{tool_name.lower()}"] = {
             "gate_calls": gate.calls,

@@ -52,7 +52,7 @@ or runnable unit tests:
   `unittest discover -s tests` nor `pytest` discovers fixture files as tests.
 - **Ruff:** [`ruff.toml`](ruff.toml) excludes `**`, so repo-wide
   `ruff check .` and `ruff format --check .` skip every file here.
-- **Pyright / basedpyright:** the parent project's `[tool.pyright]` only
+- **Pyrefly:** the parent project's `[tool.pyrefly]` only
   includes `src` and `tests`, ignoring `lib/codalu/test-scenarios/`.
 - **Cargo / rust-analyzer:** `lib/codalu/Cargo.toml` lists workspace members
   explicitly and does not include `test-scenarios/`.

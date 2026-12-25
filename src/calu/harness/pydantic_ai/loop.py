@@ -401,7 +401,6 @@ class CodingAgent:
         if given.effort is not None:
             capabilities.append(Thinking(given.effort))
         agent: Agent[Caller, str] = Agent(
-            deps_type=Caller,
             instructions=build_system_prompt(self._workspace, self._system_append),
             capabilities=capabilities,
             model_settings=cache_keys(self.session_id or ""),

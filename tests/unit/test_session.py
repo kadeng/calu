@@ -375,6 +375,7 @@ async def test_an_interrupt_of_a_background_subagent_alone_leaves_the_session_us
         async def interrupt() -> None:
             """Play Claude Code: the subagent ends, and its call is reported after that."""
             ended = helper.model_copy(update={"status": "stopped"})
+            assert runner is not None
             runner.agents["a1"] = ended
             await events._on_runner_event(session, AgentsUpdate(agents=[ended]))
             await events._on_runner_event(

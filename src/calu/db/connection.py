@@ -254,7 +254,7 @@ async def connect(url: str | bytes | bytearray) -> psycopg.AsyncConnection:
     """
     conninfo = url if isinstance(url, str) else bytes(url).decode()
     try:
-        params = {**LIVENESS, **conninfo_to_dict(conninfo)}
+        params: dict[str, Any] = {**LIVENESS, **conninfo_to_dict(conninfo)}
     except psycopg.ProgrammingError as exc:
         raise psycopg.OperationalError(f"invalid connection string: {exc}") from exc
     return await psycopg.AsyncConnection.connect(autocommit=True, **params)

@@ -20,7 +20,7 @@ a denial, the reason of an escalation, the answer to a question.
 import io
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, ClassVar
 
@@ -955,7 +955,7 @@ def step_details(step: StepBlock, model: SessionModel, view: View) -> list[Text]
         Its result is shown only if it failed, because `write_todos` answers with the list.
     """
     palette = view.palette
-    inner = View(**{**view.__dict__, "width": view.width - 6})
+    inner = replace(view, width=view.width - 6)
     todos = todo_lines(step, inner)
     body: list[Text] = todos or input_lines(step, inner)
     for check in step.checks:
@@ -2609,9 +2609,7 @@ def side_lines(model: SessionModel, view: View) -> list[Text]:
         )
     for exchange in model.side:
         lines.append(Text(""))
-        lines += user_lines(
-            UserBlock(id=-1, text=exchange.question), View(**{**view.__dict__, "width": width})
-        )
+        lines += user_lines(UserBlock(id=-1, text=exchange.question), replace(view, width=width))
         if exchange.pending:
             lines.append(Text("  asking…", f"italic {palette.accent}"))
         elif exchange.error:

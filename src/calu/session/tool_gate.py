@@ -1570,6 +1570,7 @@ async def _emit_found_diff(
         before: Its text before the change.
         after: Its text now.
     """
+    lines = changed_lines(before, after)
     await events._emit_safely(
         session,
         EditDiff(
@@ -1580,7 +1581,8 @@ async def _emit_found_diff(
             after=after,
             origin="command",
             checkout=await _checkout_name(session, path),
-            **dict(zip(("start_line", "end_line"), changed_lines(before, after), strict=False)),
+            start_line=lines[0] if lines else None,
+            end_line=lines[1] if lines else None,
         ),
     )
 
@@ -1602,6 +1604,7 @@ async def _emit_edit_diff(session: Session, step: Step) -> None:
     if edited is None:
         return
     path, before, after = edited
+    lines = changed_lines(before, after)
     await events._emit_safely(
         session,
         EditDiff(
@@ -1611,7 +1614,8 @@ async def _emit_edit_diff(session: Session, step: Step) -> None:
             before=before,
             after=after,
             checkout=await _checkout_name(session, path),
-            **dict(zip(("start_line", "end_line"), changed_lines(before, after), strict=False)),
+            start_line=lines[0] if lines else None,
+            end_line=lines[1] if lines else None,
         ),
     )
 

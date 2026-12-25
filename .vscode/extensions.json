@@ -4,15 +4,15 @@
     "ms-python.python",
     // The debugger; it brings its own debugpy (debugpy is not in .venv).
     "ms-python.debugpy",
-    // The language server (reads [tool.pyright] in pyproject.toml).
-    "detachhead.basedpyright",
+    // The language server and type check (reads [tool.pyrefly] in pyproject.toml).
+    "meta.pyrefly",
     // Formatter and linter.
     "charliermarsh.ruff",
     // pyproject.toml.
     "tamasfe.even-better-toml"
   ],
   "unwantedRecommendations": [
-    // basedpyright is the language server here; two servers would analyse every file twice.
+    // pyrefly is the language server here; two servers would analyse every file twice.
     "ms-python.vscode-pylance"
   ]
 }

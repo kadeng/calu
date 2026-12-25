@@ -199,7 +199,7 @@ def test_the_limit_of_concurrent_subagents_reaches_claude_code(tmp_path: Path):
     assert env(ClaudeConfig(max_concurrent_subagents=7))[MAX_SUBAGENTS_ENV] == "7"
     assert MAX_SUBAGENTS_ENV not in env(ClaudeConfig(max_concurrent_subagents=None))
     with pytest.raises(ValidationError):
-        ClaudeConfig(max_concurrent_subagents=0)
+        ClaudeConfig(max_concurrent_subagents=0)  # pyrefly: ignore[bad-argument-type]
 
 
 class FixedVerdict(AllowAll):

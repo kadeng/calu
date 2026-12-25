@@ -232,7 +232,7 @@ def test_the_setting_is_off_by_default_and_keeps_two_weeks():
         with pytest.raises(ValidationError):
             HumanDiffsConfig(directory=bad)
     with pytest.raises(ValidationError):
-        HumanDiffsConfig(keep_days=-1)
+        HumanDiffsConfig(keep_days=-1)  # pyrefly: ignore[bad-argument-type]
     assert "human_diffs" in SECTION_PANES
 
 

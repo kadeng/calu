@@ -629,7 +629,7 @@ def test_the_trace_directory_must_stay_inside_the_project():
     with pytest.raises(ValidationError):
         TracesConfig(content="verbatim")  # type: ignore[arg-type]
     with pytest.raises(ValidationError):
-        TracesConfig(queue_blocks=0)
+        TracesConfig(queue_blocks=0)  # pyrefly: ignore[bad-argument-type]
 
 
 def test_one_model_for_every_role_covers_the_redaction_agent():

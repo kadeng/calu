@@ -30,24 +30,22 @@
       }
     },
     {
-      "label": "pyright: type check",
+      "label": "pyrefly: type check",
       "type": "process",
-      "command": "${workspaceFolder}/.venv/bin/pyright",
+      "command": "${workspaceFolder}/.venv/bin/pyrefly",
+      "args": ["check", "--output-format", "min-text"],
       "options": { "cwd": "${workspaceFolder}" },
       "problemMatcher": {
-        "owner": "pyright",
-        "fileLocation": "absolute",
-        "pattern": [
-          { "regexp": "^(/.*\\.pyi?)$", "file": 1 },
-          {
-            "regexp": "^\\s+(\\d+):(\\d+) - (error|warning|information): (.*)$",
-            "line": 1,
-            "column": 2,
-            "severity": 3,
-            "message": 4,
-            "loop": true
-          }
-        ]
+        "owner": "pyrefly",
+        "fileLocation": ["relative", "${workspaceFolder}"],
+        "pattern": {
+          "regexp": "^\\s*(ERROR|WARN) (.*?):(\\d+):(\\d+)\\S*: (.*)$",
+          "severity": 1,
+          "file": 2,
+          "line": 3,
+          "column": 4,
+          "message": 5
+        }
       }
     },
     {
@@ -62,7 +60,7 @@
     {
       "label": "checks: format, lint, types, unit tests",
       "dependsOrder": "sequence",
-      "dependsOn": ["ruff: format", "ruff: check", "pyright: type check", "pytest: unit layer"],
+      "dependsOn": ["ruff: format", "ruff: check", "pyrefly: type check", "pytest: unit layer"],
       "problemMatcher": []
     },
     {

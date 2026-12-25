@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -34,7 +35,12 @@ def own(claude: str = "/usr/bin/env", **changes) -> LaunchSpec:
     Returns:
         The record.
     """
-    fields = {"uid": os.getuid(), "gid": os.getgid(), "home": "/state", "claude": claude}
+    fields: dict[str, Any] = {
+        "uid": os.getuid(),
+        "gid": os.getgid(),
+        "home": "/state",
+        "claude": claude,
+    }
     return LaunchSpec(**(fields | changes))
 
 

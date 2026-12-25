@@ -577,7 +577,7 @@ class FakeSession:
             The params with `seq`.
         """
         self.seq += 1
-        stamped = {**params, "seq": self.seq}
+        stamped: dict[str, Any] = {**params, "seq": self.seq}
         self.events.append((method, stamped))
         match method:
             case "session.state":

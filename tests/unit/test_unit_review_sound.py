@@ -330,7 +330,10 @@ async def test_a_file_back_at_a_verified_content_has_its_users_judged_again(repo
     Save 3 needs no honesty judgement and still a contract question: main was last judged
     against the greeting. Without the settled content no review ran and the command passed."""
     seen: list[tuple[str, str]] = []
-    start = {PRINTER_LIB_PATH: PRINTER_LIB_SAYS_SO, PRINTER_EXAMPLE_PATH: PRINTER_EXAMPLE_SAYS}
+    start: dict[str, str] = {
+        PRINTER_LIB_PATH: PRINTER_LIB_SAYS_SO,
+        PRINTER_EXAMPLE_PATH: PRINTER_EXAMPLE_SAYS,
+    }
     session, rec = await unit_session(repo, start, seen=seen)
     async with anyio.create_task_group() as tg:
         await session.start(tg)

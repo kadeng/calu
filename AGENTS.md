@@ -97,11 +97,10 @@ outside the Windows checkout: `UV_PROJECT_ENVIRONMENT=$HOME/.cache/calu-venv`).
 - A new configuration field needs a docstring **under** it (`ConfigModel` turns those into
   descriptions, which the reference, the web settings form and the JSON schema read) and a
   regenerated `docs/CONFIGURATION.md`; `tests/unit/test_configdoc.py` says how.
-- `uv run ruff format .`, `uv run ruff check .`, `uv run pyright`
-- basedpyright is a development dependency for an editor's language server
-  (`.venv/bin/basedpyright-langserver`, settings in `[tool.pyright]`, which basedpyright
-  reads too). A calu session starts no language server: codalu names the units of a file
-  and finds the code that uses a changed unit. The type check stays `uv run pyright`.
+- `uv run ruff format .`, `uv run ruff check .`, `uv run pyrefly check`
+- pyrefly is the type check and an editor's language server (`.venv/bin/pyrefly lsp`), with one
+  set of settings (`[tool.pyrefly]`). A calu session starts no language server: codalu names
+  the units of a file and finds the code that uses a changed unit.
 - `scripts/wsl-test.sh [pytest args]`: all of the above
 - Sync with `uv sync`. calu is one package without optional extras: the web interface and the full-screen terminal client are ordinary dependencies.
 - CI runs the same checks on every push and pull request, plus the browser layer, the installed wheel and codalu's build and tests (`.github/workflows/checks.yml`). The live layer never runs in CI.

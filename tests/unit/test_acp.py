@@ -1809,7 +1809,7 @@ async def test_an_escalation_resolved_in_a_gap_of_the_events_is_not_asked_again(
 
     async def body(h: Harness) -> None:
         await handshake(h.editor, h.calu)
-        dialogs: dict[str, Any] = {}
+        dialogs: dict[Any, Any] = {}
         for request in (ended, still_open, newer):
             await h.adapter.on_event("escalation.request", request)
             question = await h.editor.expect("session/request_permission")

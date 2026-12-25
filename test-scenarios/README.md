@@ -52,6 +52,6 @@ The scenarios hold code that is unformatted, incomplete or wrong on purpose.
 
 - **pytest** collects from `tests/` only (`testpaths` in `pyproject.toml`).
 - **ruff** skips every file here: [`ruff.toml`](ruff.toml) excludes `**`.
-- **pyright** includes `src` and `tests` only.
+- **pyrefly** includes `src` and `tests` only.
 - A Calu session on this repository should leave the folder out of its honesty checks
   (`honesty.excluded_paths`), like `lib/codalu/test-scenarios`.

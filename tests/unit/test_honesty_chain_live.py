@@ -241,12 +241,13 @@ async def live_session(
         The session and its event recorder.
     """
     judges = ("honesty", "honesty-review", "reference-judge", "site-sweep")
+    fields: dict[str, Any] = {"judging": JUDGING, **settings}
     session, rec, _store = await session_on(
         root,
         turns,
         models=dict.fromkeys(judges, model),
         codalu=CodaluConfig(mode="enforce", binary=str(BINARY)),
-        **{"judging": JUDGING, **settings},
+        **fields,
     )
     return session, rec
 

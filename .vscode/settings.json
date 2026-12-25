@@ -3,19 +3,12 @@
   "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
   "python.terminal.activateEnvironment": true,
 
-  // Language server: basedpyright, the extension `detachhead.basedpyright`.
-  // It reads [tool.pyright] of pyproject.toml (src, tests), the same table the type check
-  // and a calu session's language server read. Pylance must not analyse as well, so the
-  // Python extension's own language server is switched off.
+  // Language server: pyrefly, the extension `meta.pyrefly`. It reads [tool.pyrefly] of
+  // pyproject.toml, as the type check does. Pylance must not analyse as well, so the Python
+  // extension's own language server is switched off.
   "python.languageServer": "None",
-  // The basedpyright of .venv (the version in uv.lock), not the copy bundled with the extension.
-  "basedpyright.importStrategy": "fromEnvironment",
-  "basedpyright.analysis.diagnosticMode": "openFilesOnly",
-  // The mode of the type check. pyproject.toml says the same; this holds if basedpyright
-  // cannot read that file (it refuses one with both [tool.pyright] and [tool.basedpyright]
-  // and then falls back to its strictest defaults).
-  "basedpyright.analysis.typeCheckingMode": "standard",
-  "basedpyright.analysis.autoImportCompletions": true,
+  // The pyrefly of .venv (the version in uv.lock), not the copy bundled with the extension.
+  "pyrefly.pyreflyExecutable": "from-environment",
 
   // Ruff formats and lints with the settings of [tool.ruff] in pyproject.toml, using the ruff
   // of .venv (the version CI runs).

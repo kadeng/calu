@@ -309,7 +309,7 @@ async def test_attach_takes_the_running_session_before_the_stopped_ones_that_sti
         """Look for a session from `directory` as `calu attach` does; return its address."""
         monkeypatch.chdir(directory)
         found = await anyio.to_thread.run_sync(cli._local_socket_endpoint, hint)
-        return found and found.address
+        return found.address if found else None
 
     async with (
         served(outer, insecure=True) as first,

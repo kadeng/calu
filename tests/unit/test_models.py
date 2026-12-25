@@ -206,7 +206,7 @@ def test_a_checker_passes_its_effort_to_the_provider() -> None:
     assert off.settings().get("thinking") is False
 
     # The cache routing key of the model family is still there (one per checker and run).
-    assert thinking.settings().get("mistral_prompt_cache_key", "").endswith("-command")
+    assert str(thinking.settings().get("mistral_prompt_cache_key")).endswith("-command")
 
 
 def test_importing_the_models_module_switches_the_banner_of_pydantic_ai_off() -> None:
