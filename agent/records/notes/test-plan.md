@@ -3821,7 +3821,7 @@ A hundred files open at once took 10 GB in ThunderKittens, so `clangd` gets as m
 
 Not tried: a live session, a project with a `compile_commands.json`, an installed CUDA SDK, an older `clangd`, and arm64.
 
-## BU. Java (2026-12-25, requirement 143, D376 and D377, branch `feature/java`)
+## BU. Java (2026-12-25, requirement 143, D376 and D377)
 
 **Against the compiler.** A small program had `javac` (JDK 25) write down which declaration each call, constructor and method reference means, and which
 method overrides which. codalu's answers for all methods and constructors of six projects were compared with that:

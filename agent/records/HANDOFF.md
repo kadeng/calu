@@ -28,8 +28,8 @@ channel `#calu`.
 
 ## NOW (2026-12-25): type checkers and further languages for codalu
 
-The branch `feature/java` (worktree `calu3-java`) has Java (requirement 143, D376) and a fix for overloads in every language (D377; `test-plan.md`,
-section BU). It waits for the owner.
+codalu reads Java (requirement 143, D376), and the users of each overload are looked up apart in every language (D377; `test-plan.md`,
+section BU). This is merged. A live session on a Java project has not been tried.
 
 codalu reads C, C++ and CUDA (requirement 142, D375; `test-plan.md`, section BT). This is merged. A live session, a project with a
 `compile_commands.json`, an installed CUDA SDK and an older `clangd` have not been tried.
