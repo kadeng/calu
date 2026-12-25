@@ -143,11 +143,11 @@ async def test_claude_and_antigravity_sessions_exchange_arc_messages(tmp_path: P
         assert agy_snap.conversation_id == "agy-conv-42"
         assert agy_snap.claude_session_id == "agy-conv-42"
         assert agy_snap.capabilities is not None
-        assert agy_snap.capabilities.side_questions is False
+        assert agy_snap.capabilities.side_questions is True
         assert agy_snap.capabilities.modes == []
 
         agy_tui_caps = tui_caps.capabilities(agy_snap.model_dump())
-        assert not agy_tui_caps.has("side_question")
+        assert agy_tui_caps.has("side_question")
         assert not agy_tui_caps.has("permission_mode")
         assert agy_tui_caps.has("live_model_change")
 

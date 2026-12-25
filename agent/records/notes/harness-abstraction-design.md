@@ -210,14 +210,13 @@ and Antigravity load the `code-honesty` skill directory from it.
 
 ### 3.3 `Capabilities`: what a harness can't do
 
-Neither `agy` nor our own loop has a side question, and only Claude Code has permission
-modes with these names. A harness states what it has. A runner states it again for its run,
+Only Claude Code has permission modes with these names. A harness states what it has. A runner states it again for its run,
 because in our own harness some of it depends on the model (no token counting on a
 ChatGPT plan, for one).
 
 | Capability | Claude Code | Used by |
 |---|---|---|
-| `side_questions` | yes | `/btw`, the status bar |
+| `side_questions` | yes, as on the other two | `/btw`, the status bar |
 | `usage_report`, `context_usage`, `rate_limits` | yes | `/usage`, the context meter |
 | `model_switch`; the models and efforts on offer | yes; the aliases and "low" to "max" that `serve.py`, the TUI and the web hard-code today | `/model`, `/effort`, the start dialogs |
 | `modes` | `default`, `acceptEdits`, `auto`, with the refused ones and why | `/mode`, the ACP adapter's mode option |
@@ -548,7 +547,7 @@ against `agy` 1.6.1 showed it, "docs" that it's documented and wasn't run.
 | 19 | Resume a conversation | `session/load` (replays the history), `session/resume` | docs | as is |
 | 20 | Fork, also before a given turn | `session/fork` for the whole conversation; after a given message through `_meta` | probe for the whole; docs for the rest | `fork_at_turn` off at first |
 | 21 | Session id known before the first turn | `session/new` returns it; the caller can't choose it | probe | the runner sets `session_id` from it |
-| 22 | Side question beside the running work | `/btw` in the terminal UI; nothing over ACP was found | | capability off |
+| 22 | Side question beside the running work | `/btw` in the terminal UI only: over ACP it is a prompt that steers the turn. `session/fork` works while a turn runs, and the fork answers beside it | probe (1.6.4) | a fork without tools, closed and deleted after the answer |
 | 23 | Context usage | `usage_update` with `used` and `size`, and the turn's token counts | probe | as is |
 | 24 | Usage of the account, rate limits | `agy usage --json` | docs | a subprocess call |
 | 25 | Change the model during the session | `session/set_model` | probe | as is |
@@ -559,8 +558,8 @@ against `agy` 1.6.1 showed it, "docs" that it's documented and wasn't run.
 | 30 | Code questions: a read-only session with calu's own lookup tools (in-process MCP) | `mcpServers` in `session/new`, also over HTTP | docs | not planned |
 | 31 | One `turn.result` per turn with usage | The answer to `session/prompt` has `stopReason` and `usage` | probe | as is |
 
-Only the side question (22) has no counterpart at all. `PreCompact` (9) and
-`SubagentStop` (8) are missing as events, and for the second there's another place to stand.
+`PreCompact` (9) and `SubagentStop` (8) are missing as events, and for the second there's another
+place to stand.
 
 ### 10.2 How the wire protocols compare
 
@@ -694,7 +693,7 @@ so `fork_at_turn` starts as off. The system prompt append goes into `session/new
 `_meta.antigravity.systemPrompt.append`, which works and isn't documented; the fallback is
 a `SessionStart` hook that injects a system message.
 
-**What we don't get:** side questions, `PreCompact`, permission modes in the first version,
+**What we don't get:** `PreCompact`, permission modes in the first version,
 conversations started outside calu.
 
 **What could bite us:**

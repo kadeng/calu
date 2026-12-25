@@ -3858,3 +3858,20 @@ language, and a class of the Java or Kotlin library counted as a possible subcla
 **D377** was found because the comparison script asked for `value#6` and got nothing. `test_the_changed_one_of_several_overloads_is_looked_up` covers both places.
 
 Not tried: a live session on a Java project, Lombok, Java 25's new syntax beyond the gap it gives, and a project with several modules set up as codalu projects.
+
+## BV. Side questions with Antigravity CLI (2026-12-25, requirement 144, D378)
+
+With `agy` 1.6.4, Gemini Hydrogen (Low) and Neon (High), over ACP:
+
+| Case | Result |
+|---|---|
+| `/btw` as a prompt while a turn runs | No side question: it ends the first prompt's wait, is answered in the turn and stays in the conversation |
+| `session/fork` while a command runs | Answers in 40 to 700 ms. The fork knows the conversation and the running command |
+| A question to the fork | About 2 s with Hydrogen, 5 s with Neon. The turn goes on and ends as usual, the agent knows nothing of the question |
+| Two questions at once | Both answered |
+| A question that asks for a command | The hook refuses the call, and the model answers without it. calu's gate is not asked |
+| The fork of a conversation without a message | Works |
+| Files afterwards | Only the session's own conversation is left |
+| Tokens | 12,400 to 12,900 for a conversation of 12,800, none of them from the cache |
+
+Run through `AntigravityRunner` in a script. Not tried: the clients with a real `agy`, and a long conversation.

@@ -21,7 +21,11 @@ from calu.harness import registry as harness_registry
 from calu.harness.adapters.antigravity import acp_runner
 from calu.harness.adapters.antigravity.acp_runner import AntigravityRunner
 from calu.harness.adapters.antigravity.config import AntigravityConfig
-from calu.harness.adapters.antigravity.gemini_dir import TOKEN_FILES, prepare_gemini_dir
+from calu.harness.adapters.antigravity.gemini_dir import (
+    TOKEN_FILES,
+    delete_conversation,
+    prepare_gemini_dir,
+)
 from calu.harness.adapters.antigravity.harness import ANTIGRAVITY_HARNESS as HARNESS
 from calu.harness.adapters.antigravity.install import agy_cli_path
 from calu.harness.api import (
@@ -34,6 +38,7 @@ from calu.harness.api import (
     SideQuestionFailed,
     StartRefused,
 )
+from calu.harness.api.runner import SIDE_QUESTION
 from calu.launch import RunAs
 from calu.protocol.messages import (
     AgentsUpdate,
@@ -390,10 +395,92 @@ async def test_the_settings_reach_the_program(tmp_path: Path) -> None:
         await runner.set_model("low")
         with pytest.raises(ModelChangeFailed, match="unknown model"):
             await runner.set_model("other")
-        with pytest.raises(SideQuestionFailed):
-            await runner.side_question("status?")
         with pytest.raises(PermissionModeChangeFailed):
             await runner.set_mode("auto")
+
+
+async def test_a_side_question_is_answered_beside_the_turn(tmp_path: Path) -> None:
+    """A question comes while the agent works. The answer is there before the turn ends, and the
+    session hears nothing of it: no message, no text, no result, and the agent's own prompts and
+    notes are the same. Earlier questions go along, and the fork is closed."""
+    runner = play(
+        tmp_path,
+        [{"until": "answered"}, {"text": "$PROMPTS / $NOTES"}, {"text": "$PROMPTS"}],
+        side=[[{"text": "Reading "}, {"text": "a.py."}], [{"text": "$ASKED"}]],
+    )
+    async with started(runner) as session:
+        await runner.send("work", "later")
+        await runner.send_note("a note")
+        while not session.of(UserInput):
+            await anyio.sleep(0.005)
+        assert await runner.side_question("What now?") == "Reading a.py."
+        asked = await runner.side_question("And then?", [("What now?", "Reading a.py.")])
+        assert not session.of(TurnResult)
+        (tmp_path / "answered").touch()
+        await session.turns(1)
+    assert asked.startswith(SIDE_QUESTION)
+    assert asked.endswith("Asked before: What now?\nYour answer: Reading a.py.\n\nAnd then?")
+    assert said(session)[0].endswith("work")
+    assert "What now?" not in str(session.events)
+    assert (tmp_path / "closed.txt").read_text().split() == ["side-1", "side-2"]
+
+
+@pytest.mark.parametrize("skip_hook", [False, True])
+async def test_a_side_question_gets_no_tool(tmp_path: Path, skip_hook: bool) -> None:
+    """The model calls a tool in the fork. The hook refuses it, and if the hook failed, the
+    permission request is refused. The session's gate is asked nothing and sees no subagent."""
+    call = {"tool": "run_command", "skip_hook": skip_hook}
+    runner = play(tmp_path, side=[[call, {"text": "No idea."}], [call]])
+    gate = Gate()
+    async with started(runner, gate) as session:
+        answer = await runner.side_question("What does a.py say?")
+        assert answer == ("" if skip_hook else f"[{acp_runner.NO_SIDE_TOOLS}]") + "No idea."
+        if skip_hook:
+            with pytest.raises(SideQuestionFailed, match="wanted to use a tool"):
+                await runner.side_question("And b.py?")
+    assert gate.steps == [] and session.of(AgentsUpdate) == []
+    assert not (tmp_path / "side-ran").exists()
+
+
+async def test_a_side_question_that_fails_says_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An error of `agy`, a fork that never answers, and a session that is not open. The fork is
+    closed in the first two cases, and the session goes on."""
+    monkeypatch.setattr(acp_runner, "SIDE_QUESTION_TIMEOUT_S", 0.5)
+    runner = play(
+        tmp_path, [{"text": "fine"}], side=[[{"fail": "quota used up"}], [{"until": "never"}]]
+    )
+    with pytest.raises(SideQuestionFailed, match="No Antigravity session"):
+        await runner.side_question("Anybody there?")
+    async with started(runner) as session:
+        with pytest.raises(SideQuestionFailed, match="quota used up"):
+            await runner.side_question("First?")
+        with pytest.raises(SideQuestionFailed, match="in time"):
+            await runner.side_question("Second?")
+        await runner.send("work", "later")
+        await session.turns(1)
+    assert said(session) == ["fine"]
+    assert (tmp_path / "closed.txt").read_text().split() == ["side-1", "side-2"]
+
+
+def test_a_deleted_conversation_leaves_the_others(tmp_path: Path) -> None:
+    """The files of one conversation go. The other one stays, and an id that is no id reaches
+    nothing outside."""
+    mine, other = "bae4f59b-7735-4e85-8427-4313b438ea00", "29b6fadc-ef48-4563-a103-a0d89c673df4"
+    cli_dir = tmp_path / "antigravity-cli"
+    for name in (mine, other):
+        for path in (f"conversations/{name}.db", f"conversations/{name}.db-wal"):
+            (cli_dir / path).parent.mkdir(parents=True, exist_ok=True)
+            (cli_dir / path).touch()
+        (cli_dir / "brain" / name / "scratch").mkdir(parents=True)
+    delete_conversation(tmp_path, "../..")
+    delete_conversation(tmp_path, mine)
+    left = {path.relative_to(cli_dir).as_posix() for path in cli_dir.rglob("*")}
+    assert left == {
+        *("brain", f"brain/{other}", f"brain/{other}/scratch"),
+        *("conversations", f"conversations/{other}.db", f"conversations/{other}.db-wal"),
+    }
 
 
 async def test_a_blank_line_on_stderr_does_not_stop_the_reading(tmp_path: Path) -> None:

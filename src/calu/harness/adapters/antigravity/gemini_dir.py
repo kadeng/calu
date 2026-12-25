@@ -15,11 +15,14 @@ directory (`agent/records/notes/harness-abstraction-design.md` §10.3 and §13 Q
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import secrets
 import shlex
+import shutil
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -127,6 +130,31 @@ def _link(link: Path, target: Path) -> None:
     new = link.with_name(f".{link.name}.{secrets.token_hex(6)}.tmp")
     new.symlink_to(target)
     new.replace(link)
+
+
+def delete_conversation(directory: Path, conversation: str) -> None:
+    """Delete a closed conversation of `agy` that nobody will open again.
+
+    `agy conversations clean` reads the user's own directory only, and `agy acp` has no request
+    for it. Side effects: removes the conversation's files and folders below `directory`. The
+    name stays in `agy`'s list of summaries. A file that cannot be removed is left.
+
+    Args:
+        directory: The directory `agy` runs with (`prepare_gemini_dir`).
+        conversation: The conversation's id. One that is no UUID is left alone, because it
+            becomes a part of a path.
+    """
+    try:
+        name = str(uuid.UUID(conversation))
+    except ValueError:
+        return
+    cli_dir = directory / "antigravity-cli"
+    for suffix in (".db", ".db-wal", ".db-shm"):
+        with contextlib.suppress(OSError):
+            (cli_dir / "conversations" / f"{name}{suffix}").unlink()
+    with contextlib.suppress(OSError):
+        (cli_dir / "annotations" / f"{name}.pbtxt").unlink()
+    shutil.rmtree(cli_dir / "brain" / name, ignore_errors=True)
 
 
 def prepare_gemini_dir(

@@ -28,6 +28,9 @@ channel `#calu`.
 
 ## NOW (2026-12-25): type checkers and further languages for codalu
 
+The branch `feature/agy-side-questions` (worktree `calu3-agybtw`) has `/btw` for Antigravity CLI (requirement 144, D378; `test-plan.md`, section
+BV). It waits for the owner.
+
 codalu reads Java (requirement 143, D376), and the users of each overload are looked up apart in every language (D377; `test-plan.md`,
 section BU). This is merged. A live session on a Java project has not been tried.
 

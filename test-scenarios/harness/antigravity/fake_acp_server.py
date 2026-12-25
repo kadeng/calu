@@ -23,6 +23,10 @@ is how calu starts `agy`, the hook command is the one in `DIR/config/hooks.json`
      "writes_opening": false,              true: the parameters of session/new and the like are
                                            added to the file "opened.jsonl" in the project
      "answers_at_end": false,              true: the held request is answered when stdin ends
+     "side": [[ACTION, ...], ...],         one list per side question. A session/fork while a
+                                           session is open makes a conversation of its own
+                                           ("side-1", "side-2", ...) that plays the next list;
+                                           "text", "until", "fail" and "tool" are known there
      "turns": [[ACTION, ...], ...]}        one list per turn that a prompt starts
 
 An action is one of:
@@ -78,6 +82,9 @@ class Server:
         self.writes_opening = bool(script.get("writes_opening", False))
         self.answers_at_end = bool(script.get("answers_at_end", False))
         self.turns = list(script.get("turns", []))
+        self.side = list(script.get("side", []))
+        self.is_open = False
+        self.forks = 0
         self.cwd = os.getcwd()
         self.lock = threading.RLock()
         self.running: Any = None  # the id of the prompt that the end of the turn answers
@@ -234,6 +241,48 @@ class Server:
         self.hook("PostToolUse", conversation, toolCall=call, result=result, **failed)
         end("failed" if failed else "completed", result)
 
+    # ---------------------------------------------------------------- A side question
+
+    def side_turn(self, number: Any, params: dict[str, Any]) -> None:
+        """Play the next list of `side` in the fork that a prompt names, and answer the prompt.
+
+        A tool call runs only if both gates let it. Then it writes the file "side-ran".
+        """
+        fork = params["sessionId"]
+        asked = params["prompt"][0]["text"]
+
+        def say(text: str) -> None:
+            """Send a text of the fork."""
+            update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text"}}
+            update["content"]["text"] = text
+            self.send({"method": "session/update", "params": {"sessionId": fork, "update": update}})
+
+        for action in self.side.pop(0):
+            if "fail" in action:
+                self.send({"id": number, "error": {"code": -32000, "message": action["fail"]}})
+                return
+            if "until" in action:
+                while not Path(self.cwd, action["until"]).exists():
+                    time.sleep(0.01)
+            elif "tool" in action:
+                call = {"id": "side-call", "name": action["tool"], "args": {}}
+                ids = {"conversationId": fork, "rootConversationId": fork}
+                refusal = self.hook("PreToolUse", fork, toolCall=call, **ids)
+                if refusal.get("decision") == "deny" and not action.get("skip_hook"):
+                    say(f"[{refusal['reason']}]")
+                    continue
+                options = [
+                    {"optionId": f"{kind}_once", "kind": f"{kind}_once"}
+                    for kind in ("allow", "reject")
+                ]
+                gate = {"sessionId": fork, "toolCall": {"toolCallId": "x"}, "options": options}
+                answer = self.ask("session/request_permission", gate) or {}
+                if answer.get("outcome", {}).get("optionId") == "allow_once":
+                    Path(self.cwd, "side-ran").touch()
+            else:
+                say(asked if action["text"] == "$ASKED" else action["text"])
+        self.send({"id": number, "result": {"stopReason": "end_turn"}})
+
     # ---------------------------------------------------------------- Requests of calu
 
     def opened(self) -> dict[str, Any]:
@@ -265,7 +314,14 @@ class Server:
         """
         if method == "initialize":
             return {"protocolVersion": 1, "agentInfo": {"name": "agy", "version": self.version}}
+        if method == "session/fork" and self.is_open:
+            self.forks += 1
+            return {"sessionId": f"side-{self.forks}"}
+        if method == "session/close":
+            with open("closed.txt", "a", encoding="utf-8") as log:
+                log.write(params["sessionId"] + "\n")
         if method in ("session/new", "session/load", "session/resume", "session/fork"):
+            self.is_open = True
             self.cwd = params["cwd"]
             if self.writes_opening:
                 with open("opened.jsonl", "a", encoding="utf-8") as log:
@@ -295,6 +351,10 @@ class Server:
                 done.set()
             elif method == "session/cancel":
                 self.cancelled.set()
+            elif method == "session/prompt" and message["params"]["sessionId"].startswith("side-"):
+                threading.Thread(
+                    target=self.side_turn, args=(number, message["params"]), daemon=True
+                ).start()
             elif method == "session/prompt":
                 self.prompt(number, message["params"])
             elif method == self.holds:

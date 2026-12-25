@@ -92,6 +92,28 @@ class SideQuestionFailed(Exception):
     """A side question got no answer; the message says why, for the client that asked."""
 
 
+SIDE_QUESTION = (
+    "The user asks you something beside your work. Answer from this conversation, in this one "
+    "reply. No tool will run, so do not call one. Neither the question nor your answer stays in "
+    "the conversation, and your work goes on as if nobody had asked."
+)
+"""What stands before a side question that an adapter puts to the model itself."""
+
+
+def side_prompt(question: str, history: Sequence[tuple[str, str]] = ()) -> str:
+    """Write the prompt of a side question.
+
+    Args:
+        question: The question.
+        history: Earlier side questions of the same asker with their answers, oldest first.
+
+    Returns:
+        `SIDE_QUESTION`, the earlier questions and answers, and the question.
+    """
+    earlier = "".join(f"Asked before: {q}\nYour answer: {a}\n\n" for q, a in history)
+    return f"{SIDE_QUESTION}\n\n{earlier}{question}"
+
+
 class ModelChangeFailed(Exception):
     """The model of the running session was not changed; the message says why."""
 

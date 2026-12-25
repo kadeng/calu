@@ -241,7 +241,7 @@ Calu ships three coding harnesses behind one abstract interface (`calu.harness.a
 | Harness | `--harness` | How it runs | Strengths & caveats |
 |---|---|---|---|
 | **Claude Code** (default) | `claude` | Runs the real headless `claude` CLI | Keeps your Claude models, skills, subagents, MCP servers, `CLAUDE.md`, auto mode, and Bash sandbox. Supports `/btw` side questions and IDE code questions. |
-| **Antigravity CLI (`agy`)** | `antigravity` | Runs `agy acp`. A hook asks Calu before each tool call, and `agy`'s own permission request asks a second time, so a hook that fails lets nothing through. | Uses your `agy` login, but settings of its own, so your `~/.gemini` stays as it is. You can switch models live and watch subagents. Runs `agy` 1.6.x only. No `/btw` side questions yet. |
+| **Antigravity CLI (`agy`)** | `antigravity` | Runs `agy acp`. A hook asks Calu before each tool call, and `agy`'s own permission request asks a second time, so a hook that fails lets nothing through. | Uses your `agy` login, but settings of its own, so your `~/.gemini` stays as it is. You can switch models live and watch subagents. Runs `agy` 1.6.x only. Answers `/btw` side questions. |
 | **Calu's own agent** | `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | Works with models of `anthropic:`, `openai:`, `mistral:`, `bedrock:`, `fireworks:`, and a local `ollama:`. Its shell commands run in a bubblewrap sandbox without network, and you can fork a conversation at any turn. If you like, it takes over the MCP servers and the `deny` and `ask` rules from your Claude Code. Keeps a todo list, starts subagents that work side by side, works towards a `/goal`, and answers `/btw` side questions. |
 
 Only Claude Code is enabled at first; `calu config set antigravity.enabled true` and
@@ -325,7 +325,7 @@ active turn:
 | What you do | What happens |
 |---|---|
 | Click **Pause** in VSCode or web chat | Interrupts nothing; the next approved edit, command, commit, or subagent waits until you resume (auto-resumes after 10 minutes). |
-| Type `/btw <question>` (Claude Code and Calu's own agent) | Answers in parallel without altering the conversation or checker history. |
+| Type `/btw <question>` | Answers in parallel without altering the conversation or checker history. |
 | Select lines in VSCode → **Ask Claude About This** (`Ctrl+Alt+A`, Claude Code) | Opens a read-only Q&A thread anchored to those lines. |
 | Right-click a function in VSCode → **Show Callers and Callees (Codalu)** | Lists who uses it and what it uses, in Python, TypeScript, JavaScript, Rust, Kotlin, Java, C, C++ and CUDA; each caller opens to its own callers. |
 | Select lines in a diff or file → **Add Comment** (`Ctrl+Alt+K`) | Sends your comment with path and line range straight into the session. |

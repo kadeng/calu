@@ -59,6 +59,7 @@ from calu.harness.api import (
     ToolKind,
     Verdict,
 )
+from calu.harness.api.runner import SIDE_QUESTION
 from calu.harness.pydantic_ai import loop, tools
 from calu.harness.pydantic_ai.compaction import GO_ON
 from calu.harness.pydantic_ai.sandbox import (
@@ -1112,7 +1113,7 @@ async def test_a_side_question_is_answered_beside_a_running_tool_call(tmp_path: 
     def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
         """Read a file and finish; answer whatever is asked beside that."""
         requests.append((list(messages), info))
-        if loop.SIDE_QUESTION in str(messages[-1].parts[-1]):
+        if SIDE_QUESTION in str(messages[-1].parts[-1]):
             return ModelResponse(parts=[ThinkingPart("A question."), TextPart("I am reading.")])
         if parts_of(messages, ToolReturnPart):
             return ModelResponse(parts=[TextPart("Done.")])

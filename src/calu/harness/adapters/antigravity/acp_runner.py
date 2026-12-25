@@ -18,6 +18,9 @@ Architecture (`agent/records/notes/harness-abstraction-design.md` §10.3):
   and learns the conversation id of a subagent that was started.
 - The `PreInvocation` hook, which runs before every model call, hands over calu's notes, each
   once. A note that arrives after the last model call of a turn starts a turn of its own.
+- A side question goes to a fork of the conversation in the same process, beside the running
+  turn. ACP does not know `agy`'s own `/btw`: as a prompt it steers the turn. The fork gets no
+  tool, its messages carry its own `sessionId`, and it is closed and deleted afterwards.
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ from collections import deque
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Literal, NoReturn
+from typing import Any, Literal
 
 import anyio
 from anyio import BrokenResourceError, ClosedResourceError
@@ -45,6 +48,7 @@ from calu.harness.adapters.antigravity.config import AntigravityConfig
 from calu.harness.adapters.antigravity.gemini_dir import (
     PRE_TOOL_TIMEOUT_S,
     default_gemini_dir,
+    delete_conversation,
     prepare_gemini_dir,
 )
 from calu.harness.adapters.antigravity.hook_server import HookServer
@@ -64,6 +68,7 @@ from calu.harness.api.runner import (
     UsageReport,
     Verdict,
     refuse_hidden_names,
+    side_prompt,
 )
 from calu.harness.api.tools import ToolKind
 from calu.harness.stdio import StdioChild
@@ -96,11 +101,21 @@ ANTIGRAVITY_CAPABILITIES = Capabilities(
     images=True,
     partial_text=True,
     thinking=True,
+    side_questions=True,
 )
 """Baseline capabilities of `AntigravityRunner`. The models are known once a session is open."""
 
 GATE_MARGIN_S = 3600
 """Seconds of the `PreToolUse` hook's time that calu leaves unused (`gate_budget_s`)."""
+
+SIDE_QUESTION_TIMEOUT_S = 180.0
+"""How long a side question may take."""
+
+SIDE_CLOSE_TIMEOUT_S = 10.0
+"""How long the end of a side question waits for `agy` to close the fork."""
+
+NO_SIDE_TOOLS = "This is a side question, and no tool runs for it. Answer from the conversation."
+"""What a tool call in the fork of a side question gets as its reason."""
 
 CHECKER_KEY = "ANTHROPIC_API_KEY"
 """The checkers' key, hidden from `agy` also when it comes from calu's own environment."""
@@ -225,6 +240,7 @@ class AntigravityRunner:
         self._peer: Peer
         self._tasks: anyio.abc.TaskGroup
         self._child: StdioChild | None = None
+        self._directory: Path | None = None  # what `--gemini-dir` names
 
         self._turns: deque[tuple[str, Literal["user", "system"], Sequence[ChatImage]]] = deque()
         self._notes: dict[str, list[tuple[str, bool]]] = {}
@@ -235,6 +251,8 @@ class AntigravityRunner:
         self._children: dict[str, str] = {}
         """Conversation id of a subagent -> its protocol id, the id of the call that started
         it (the key in `agents`)."""
+        self._side: dict[str, list[str]] = {}
+        """Conversation id of each fork that answers or answered a side question -> its text."""
         self._updates_in, self._updates = anyio.create_memory_object_stream[
             dict[str, Any] | UserInput | anyio.Event
         ](math.inf)
@@ -364,6 +382,7 @@ class AntigravityRunner:
                 prepare_gemini_dir, Path(own) if own else None
             )
             program = await anyio.to_thread.run_sync(agy_cli_path, self._config.cli_path)
+            self._directory = directory
             argv = [program, "acp", "--gemini-dir", str(directory)]
             if self._config.sandbox:
                 argv.append("--sandbox")
@@ -782,6 +801,9 @@ class AntigravityRunner:
         """
         event = payload.get("hookEventName")
         conversation = str(payload.get("conversationId") or "")
+        if conversation in self._side or payload.get("rootConversationId") in self._side:
+            refusal = {"decision": "deny", "reason": NO_SIDE_TOOLS}
+            return refusal if event == "PreToolUse" else {}
         if event == "PreInvocation":
             await self._subagent_is("running", conversation)
             notes = self._notes.pop(conversation, [])
@@ -833,7 +855,12 @@ class AntigravityRunner:
         if method == "session/request_permission":
             return await self._on_permission_request(params)
         if method == "session/update" and isinstance(params.get("update"), dict):
-            self._updates_in.send_nowait(params["update"])
+            update = params["update"]
+            side = self._side.get(str(params.get("sessionId") or ""))
+            if side is None:
+                self._updates_in.send_nowait(update)
+            elif update.get("sessionUpdate") == "agent_message_chunk":
+                side.append(str((update.get("content") or {}).get("text") or ""))
         return None
 
     async def _on_permission_request(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -848,7 +875,9 @@ class AntigravityRunner:
         """
         call = params.get("toolCall") or {}
         acp_id = str(call.get("toolCallId") or "")
-        if acp_id in self._approved:
+        if params.get("sessionId") in self._side:
+            allowed = False
+        elif acp_id in self._approved:
             self._approved.discard(acp_id)
             allowed = True
         elif self._cancelled or acp_id in self._refused:
@@ -926,20 +955,70 @@ class AntigravityRunner:
         if self._child is not None:
             await self._child.end()
 
-    async def side_question(
-        self, question: str, history: Sequence[tuple[str, str]] = ()
-    ) -> NoReturn:
-        """Raise `SideQuestionFailed` (`agy acp` does not support side questions).
+    async def side_question(self, question: str, history: Sequence[tuple[str, str]] = ()) -> str:
+        """Ask a fork of the conversation, also while a turn runs, and delete the fork.
+
+        The fork has the session's model and knows the conversation up to now, a running call
+        included. No tool runs in it. The session's own conversation, its turn and its notes
+        stay as they are, and no event is emitted. The provider reads the whole conversation
+        for each question, and in the measurements not from its cache.
 
         Args:
-            question: Unused.
-            history: Unused.
+            question: The question.
+            history: Earlier side questions with their answers, oldest first.
+
+        Returns:
+            The answer.
 
         Raises:
-            SideQuestionFailed: Always.
+            SideQuestionFailed: If no conversation is open, `agy` answers with an error, not
+                within `SIDE_QUESTION_TIMEOUT_S`, or without a text.
         """
-        _ = (question, history)
-        raise SideQuestionFailed("Antigravity CLI does not support side questions.")
+        if not self._ready.is_set() or self._stopped:
+            raise SideQuestionFailed("No Antigravity session is running.")
+        forked = ""
+        try:
+            with anyio.fail_after(SIDE_QUESTION_TIMEOUT_S):
+                opened = await self._peer.request(
+                    "session/fork",
+                    {"sessionId": self.session_id, "cwd": str(self._workspace), "mcpServers": []},
+                )
+                forked = str(opened["sessionId"])
+                self._side[forked] = []
+                prompt = _blocks(side_prompt(question, history), ())
+                await self._peer.request("session/prompt", {"sessionId": forked, "prompt": prompt})
+        except TimeoutError as exc:
+            raise SideQuestionFailed("Antigravity CLI did not answer in time.") from exc
+        except Exception as exc:
+            raise SideQuestionFailed(
+                f"Antigravity CLI did not answer the side question: {exc}"
+            ) from exc
+        finally:
+            if forked:
+                await self._end_fork(forked)
+        answer = "".join(self._side[forked]).strip()
+        if not answer:
+            raise SideQuestionFailed(
+                "Antigravity CLI gave no answer. The model may have wanted to use a tool."
+            )
+        return answer
+
+    async def _end_fork(self, conversation: str) -> None:
+        """Close and delete the fork of a side question, also when the asker was cancelled.
+
+        A failure is logged: the fork then stays in calu's directory for `agy`.
+
+        Args:
+            conversation: The fork's conversation id.
+        """
+        with anyio.move_on_after(SIDE_CLOSE_TIMEOUT_S, shield=True):
+            try:
+                await self._peer.request("session/close", {"sessionId": conversation})
+            except Exception:
+                log.debug("closing the fork of a side question failed", exc_info=True)
+                return
+            if self._directory is not None:
+                await anyio.to_thread.run_sync(delete_conversation, self._directory, conversation)
 
     async def context_usage(self) -> ContextUsage | None:
         """Return the last context usage reported by `usage_update`, or None.

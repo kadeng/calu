@@ -103,7 +103,8 @@ at tag `rust-v0.179.0`.
 | 30 | Code questions: a read-only session with calu's own lookup tools (in-process MCP) | Read-only sandbox, and MCP servers from the configuration. Client-executed tools (`dynamicTools`) are experimental. docs | `mcpServers` in `session/new`, also over HTTP. docs |
 | 31 | One `turn.result` per turn with usage | `turn/completed`; usage from the token notification. probe | The answer to `session/prompt` has `stopReason` and `usage`. probe |
 
-What neither has: the side question (22). What only one lacks: PreCompact and SubagentStop
+What neither has: the side question (22). Since 2026-12-25 calu asks a fork of agy's
+conversation (PLAN D378). What only one lacks: PreCompact and SubagentStop
 in agy (8, 9), "ask" from a hook in Codex (4).
 
 ## 4. How similar the wire protocols are

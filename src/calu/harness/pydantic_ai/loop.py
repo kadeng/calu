@@ -52,6 +52,7 @@ from calu.harness.api.runner import (
     Priority,
     SideQuestionFailed,
     ToolGate,
+    side_prompt,
 )
 from calu.harness.pydantic_ai.claude_rules import ClaudeRules
 from calu.harness.pydantic_ai.claude_settings import ClaudeSettings, read_claude_settings
@@ -159,13 +160,6 @@ def without_foreign_thinking(messages: list[ModelMessage], model: Model) -> list
 
 SIDE_QUESTION_TIMEOUT_S = 120.0
 """How long a side question may take."""
-
-SIDE_QUESTION = (
-    "The user asks you something beside your work. Answer from this conversation, in this one "
-    "reply. No tool will run, so do not call one. Neither the question nor your answer stays in "
-    "the conversation, and your work goes on as if nobody had asked."
-)
-"""What stands before a side question."""
 
 
 @dataclass(frozen=True)
@@ -962,8 +956,7 @@ class CodingAgent:
             SideQuestionFailed: If the session has not started, the request fails or takes
                 longer than `SIDE_QUESTION_TIMEOUT_S`, or the model answers without text.
         """
-        earlier = "".join(f"Asked before: {q}\nYour answer: {a}\n\n" for q, a in history)
-        return await self._ask(f"{SIDE_QUESTION}\n\n{earlier}{question}")
+        return await self._ask(side_prompt(question, history))
 
     async def _ask(self, prompt: str) -> str:
         """Put a question to the model at the end of the conversation, and leave no trace of it.
