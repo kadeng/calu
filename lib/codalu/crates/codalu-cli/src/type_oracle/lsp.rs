@@ -104,6 +104,12 @@ pub trait Dialect {
     fn is_open(&self, facts: &Facts, class: usize) -> bool;
 }
 
+/// What is asked about every name.
+const LOOKUPS: [&str; 3] = [
+    "textDocument/hover",
+    "textDocument/typeDefinition",
+    "textDocument/definition",
+];
 /// Longest time one round waits for the server's answers. What has arrived by then counts.
 const DEADLINE: Duration = Duration::from_secs(5);
 /// Longest time to wait for the server's answer to `initialize`.
@@ -390,16 +396,9 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
             if asked.contains_key(&(path, offset)) {
                 continue;
             }
-            let (line, column) = position(&view.files[path].facts, offset);
-            let params = json!({"textDocument":{"uri":uri_of(&root.join(path))},
-                "position":{"line":line,"character":column}});
             let mut ids = [0; 3];
-            for (id, method) in ids.iter_mut().zip([
-                "textDocument/hover",
-                "textDocument/typeDefinition",
-                "textDocument/definition",
-            ]) {
-                *id = self.request(method, params.clone())?;
+            for (id, method) in ids.iter_mut().zip(LOOKUPS) {
+                *id = self.request(method, whereabouts(root, view, path, offset))?;
             }
             asked.insert((path, offset), ids);
         }
@@ -407,8 +406,28 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
         let wanted: BTreeSet<u64> = asked.values().flatten().copied().collect();
         let count = wanted.len();
         let mut replies = self.collect(wanted, until);
-        if replies.len() < count && Instant::now() >= until {
-            answers.problem = format!("{} of {count} lookups answered in time", replies.len());
+        let mut missing = count - replies.len();
+        // `ty` unpacks a file of the standard library when an answer names it first. If two
+        // answers do so at once, one of them comes back without a place. The file is there now.
+        let mut again = BTreeSet::new();
+        for ((path, offset), ids) in &mut asked {
+            if replies.get(&ids[0]).is_none_or(V::is_null) {
+                continue;
+            }
+            for (id, method) in ids.iter_mut().zip(LOOKUPS).skip(1) {
+                if replies.get(id).is_some_and(|r| locations(r).is_empty()) {
+                    *id = self.request(method, whereabouts(root, view, path, *offset))?;
+                    again.insert(*id);
+                }
+            }
+        }
+        missing += again.len();
+        for (id, reply) in self.collect(again, until) {
+            replies.insert(id, reply);
+            missing -= 1;
+        }
+        if missing > 0 && Instant::now() >= until {
+            answers.problem = format!("{missing} lookups were not answered in time");
         }
         for (path, text) in &texts {
             if text.is_some() {
@@ -655,6 +674,22 @@ fn name_at(text: &str, question: &Question) -> Option<usize> {
         .last()?
         .0;
     Some(question.start + name)
+}
+
+/// Word a place of the view as the parameters of a lookup.
+///
+/// Args:
+/// - `root`: Canonical checkout root.
+/// - `view`: The present view.
+/// - `path`: Checkout-relative path of a file of the view.
+/// - `offset`: Byte offset in it.
+///
+/// Returns:
+/// The protocol's document and position.
+fn whereabouts(root: &Path, view: &View, path: &str, offset: usize) -> V {
+    let (line, column) = position(&view.files[path].facts, offset);
+    json!({"textDocument":{"uri":uri_of(&root.join(path))},
+        "position":{"line":line,"character":column}})
 }
 
 /// Give the line and column of an offset.

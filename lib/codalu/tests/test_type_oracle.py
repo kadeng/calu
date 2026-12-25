@@ -14,6 +14,7 @@ import re
 import shutil
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from codalu import Worker
@@ -120,6 +121,21 @@ class TypeOracle(unittest.TestCase):
             self.answers("Database.read", setup=self.setup),
             {"source.read(1)": "unknown", "files[0].read(1)": "ruled_out"},
         )
+
+    def test_the_first_answer_about_a_library_is_complete(self):
+        """``ty`` unpacks its library files on first use, for several answers at the same time.
+
+        Whether it drops one of them is chance, so this starts from an empty cache a few times.
+        """
+        for _ in range(4):
+            cache = tempfile.TemporaryDirectory()
+            self.addCleanup(cache.cleanup)
+            with (
+                unittest.mock.patch.dict(os.environ, {"XDG_CACHE_HOME": cache.name}),
+                Worker(BINARY) as self.worker,
+            ):
+                found = self.answers("Database.read", self.open(self.root), self.setup)
+            self.assertEqual(found["files[0].read(1)"], "ruled_out")
 
     def test_a_property_is_decided_by_the_class_that_declares_the_name(self):
         """Both sizes are an ``int``; only one of them runs ``Row.size``."""
