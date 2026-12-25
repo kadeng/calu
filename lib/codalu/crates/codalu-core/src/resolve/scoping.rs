@@ -13,11 +13,12 @@
 //! `types::scoping` finds what an expression in such a file means, and `impact::scoping`
 //! decides the sites.
 
+use super::types::{generic, parts};
 use super::{
     File, Files, Map, Obligations, Set, Unit, View, Witness, bare, calls, join, last, parent,
 };
 use crate::jvm::property_accessors;
-use crate::{CallShape, Language};
+use crate::{Access, CallShape, Language, Site, SiteKind, Visibility};
 use std::sync::Arc;
 
 /// Lookup tables over all files of a view that have [`crate::Facts::scoping`].
@@ -32,6 +33,25 @@ pub(super) struct Tables {
     pub values: Set<String>,
     /// Bare names of everything that is declared in a class.
     pub members: Set<String>,
+    /// Name of an extension method in the package of the static class that holds it, to the
+    /// methods: `shop.Format` for `Format` of the class `shop.Texts` in C#.
+    pub extension_methods: Map<String, Vec<String>>,
+    /// Class with several parts to all its parts, itself included, in path order.
+    pub parts: Map<String, Vec<String>>,
+}
+
+/// Check whether every object is of a type.
+///
+/// Args:
+/// - `ty`: Resolved name of a type.
+///
+/// Returns:
+/// True for Kotlin's `Any`, Java's `Object` and C#'s `object`.
+pub(super) fn is_top_type(ty: &str) -> bool {
+    matches!(
+        ty,
+        "Any" | "kotlin.Any" | "java.lang.Object" | "object" | "System.Object"
+    )
 }
 
 /// Put a name into a package.
@@ -63,6 +83,58 @@ impl File {
             None => package.clone(),
         })
     }
+
+    /// List the packages that a place in the file sees without naming them.
+    ///
+    /// Args:
+    /// - `scope`: Scope of the place.
+    ///
+    /// Returns:
+    /// The entries of [`File::namespaces`], the nearest first. A C# file can have several
+    /// namespaces side by side. Those that are not around the place are left out.
+    pub(super) fn tiers(&self, scope: &str) -> impl Iterator<Item = &Vec<String>> {
+        let scoping = self.facts.scoping.as_ref();
+        let inner = scoping.map(|s| (&s.package, &s.inner_packages));
+        let count = inner.map_or(0, |(_, inner)| inner.len());
+        self.namespaces
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, tier)| {
+                let is_elsewhere = i < count
+                    && inner.is_some_and(|(package, inner)| {
+                        let space = tier[0].rsplit("::").next().unwrap_or(&tier[0]);
+                        let own = space.strip_prefix(package.as_str());
+                        let own = own.map(|rest| rest.trim_start_matches('.'));
+                        own.is_some_and(|own| {
+                            let is_around = scope
+                                .strip_prefix(own)
+                                .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+                            inner.contains(own) && !is_around
+                        })
+                    });
+                (!is_elsewhere).then_some(tier)
+            })
+    }
+
+    /// Check whether the file belongs to a package, without building its name.
+    ///
+    /// Args:
+    /// - `space`: Package in the view's namespace.
+    ///
+    /// Returns:
+    /// True if [`File::package`] is this one.
+    fn is_in_package(&self, space: &str) -> bool {
+        let Some(scoping) = &self.facts.scoping else {
+            return false;
+        };
+        let own = match self.module.split_once("::") {
+            Some((project, _)) => space
+                .strip_prefix(project)
+                .and_then(|rest| rest.strip_prefix("::")),
+            None => Some(space),
+        };
+        own == Some(&scoping.package)
+    }
 }
 
 /// Build the tables and give every public top-level declaration an alias under its qualified
@@ -88,6 +160,8 @@ pub(super) fn index(
     let mut tables = Tables::default();
     let mut classes: Map<String, Vec<String>> = Map::new();
     let mut expected: Map<String, Vec<String>> = Map::new();
+    let mut partial: Map<String, Vec<String>> = Map::new();
+    let mut arities: Map<String, usize> = Map::new();
     for file in files.values() {
         let Some(package) = file.package() else {
             continue;
@@ -100,9 +174,31 @@ pub(super) fn index(
             .map(|u| u.name.as_str())
             .collect();
         let is_class = |name: &str| local.contains(name);
+        let inner = file.facts.scoping.as_ref().map(|s| &s.inner_packages);
+        let is_top = |name: &str| {
+            let around = parent(name);
+            around.is_empty() || inner.is_some_and(|inner| inner.contains(around))
+        };
         for unit in &file.facts.units {
             let id = join(&file.module, &unit.name);
             let name = last(&unit.name);
+            if file.language == Language::CSharp && unit.kind == "class" {
+                arities.insert(id.clone(), unit.declared.arity);
+            }
+            if unit.declared.is_partial {
+                let full = qualify(&package, &join(parent(&unit.name), name));
+                let full = format!("{full}`{}", unit.declared.arity);
+                partial.entry(full).or_default().push(id.clone());
+            }
+            if file.language == Language::CSharp
+                && unit.declared.receiver.is_some()
+                && is_top(parent(&unit.name))
+            {
+                let space = parent(parent(&unit.name));
+                let public = qualify(&qualify(&package, space), name);
+                let methods = tables.extension_methods.entry(public).or_default();
+                methods.push(id.clone());
+            }
             if matches!(unit.kind, "function" | "method") && !unit.params.is_empty() {
                 tables
                     .callables
@@ -116,10 +212,10 @@ pub(super) fn index(
             if unit.kind == "get" {
                 tables.values.insert(name.to_owned());
             }
-            if unit.name.is_empty() || unit.name.contains('.') || unit.declared.file_private {
+            if unit.name.is_empty() || !is_top(&unit.name) || unit.declared.file_private {
                 continue;
             }
-            let public = qualify(&package, name);
+            let public = qualify(&package, &join(parent(&unit.name), name));
             if matches!(unit.kind, "class" | "alias") {
                 classes.entry(public.clone()).or_default().push(id.clone());
             }
@@ -135,6 +231,7 @@ pub(super) fn index(
             }
         }
     }
+    let is_csharp = |id: &String| arities.contains_key(id);
     for (public, ids) in &tables.packages {
         // Without a package the name would be one any other language could use.
         if !public.contains('.') || aliases.contains_key(public) {
@@ -146,6 +243,12 @@ pub(super) fn index(
         };
         let target = match ids.as_slice() {
             [only] => only.clone(),
+            // Parts of one class, or classes with several numbers of type parameters. The first
+            // part stands for all, and the class with the fewest parameters for a bare name.
+            [first, ..] if classes.get(public) == Some(ids) && is_csharp(first) => {
+                let arity = |id: &&String| arities.get(*id).copied().unwrap_or(0);
+                ids.iter().min_by_key(arity).unwrap_or(first).clone()
+            }
             // A name for several platforms stands for the declaration they share.
             _ if let Some(only) = one(&expected).or_else(|| one(&classes)) => only,
             _ => {
@@ -154,6 +257,11 @@ pub(super) fn index(
             }
         };
         aliases.insert(public.clone(), target);
+    }
+    for ids in partial.into_values().filter(|ids| ids.len() > 1) {
+        for id in &ids {
+            tables.parts.insert(id.clone(), ids.clone());
+        }
     }
     tables
 }
@@ -192,6 +300,32 @@ pub(super) fn fits<'a>(
     spread || count >= shape.min_pos && shape.max_pos.is_none_or(|most| count <= most)
 }
 
+/// Check whether a call can mean a function, by its arguments and its written type arguments.
+///
+/// Args:
+/// - `f`: File of the call.
+/// - `s`: The call.
+/// - `unit`: The function.
+/// - `args`: The arguments that are given for its parameters.
+///
+/// Returns:
+/// False if [`fits`] is false, or if a C# call writes another number of type arguments than the
+/// function has type parameters: `Query<Item>(sql)` never means `Query(string sql)`, and
+/// `Query(sql)` never means `Query<T>(string sql)`.
+pub(super) fn accepts<'a>(
+    f: &File,
+    s: &Site,
+    unit: &Unit,
+    args: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    let written = s.qualifier.as_ref().filter(|_| s.access != Access::Path);
+    let written = written.and_then(|count| count.parse::<usize>().ok());
+    let is_inferred = f.language == Language::CSharp && s.kind == SiteKind::Call;
+    written.map_or(!is_inferred || !unit.declared.needs_types, |count| {
+        count == unit.declared.arity
+    }) && fits(f.language, unit.call_shape.as_ref(), args)
+}
+
 /// Check whether two members of the same name can be the same operation, so that one can
 /// override the other.
 ///
@@ -201,12 +335,13 @@ pub(super) fn fits<'a>(
 ///
 /// Returns:
 /// True if both are the same kind of accessor or both are no accessor, they take the same
-/// number of parameters, and both or neither extend another type.
+/// number of parameters and C# type parameters, and both or neither extend another type.
 fn same_operation(a: &Unit, b: &Unit) -> bool {
     let accessor = |u: &Unit| matches!(u.kind, "get" | "set").then_some(u.kind);
     accessor(a) == accessor(b)
         && (a.kind == "class") == (b.kind == "class")
         && a.params.len() == b.params.len()
+        && a.declared.arity == b.declared.arity
         && a.declared.receiver.is_some() == b.declared.receiver.is_some()
 }
 
@@ -220,10 +355,53 @@ fn same_operation(a: &Unit, b: &Unit) -> bool {
 /// True if each pair of parameters names the same type or an array of it, packages and type
 /// arguments aside.
 fn same_parameters(a: &Unit, b: &Unit) -> bool {
-    a.params.iter().zip(&b.params).all(|((_, x), (_, y))| {
-        let arrays = |ty: &str| ty.matches("[]").count();
-        last(bare(x)) == last(bare(y)) && arrays(x) == arrays(y)
-    })
+    let same = |((_, x), (_, y)): (&(String, String), &(String, String))| is_same_type(x, y);
+    a.params.iter().zip(&b.params).all(same)
+}
+
+/// Check whether a written type is another one with something put in for type parameters.
+///
+/// Args:
+/// - `x`: The type, `List[Order]`.
+/// - `y`: The one with type parameters, `List[T]`.
+/// - `is_type_parameter`: Says whether a name is one of them.
+///
+/// Returns:
+/// True if they differ only where `y` has a type parameter.
+fn fills(x: &str, y: &str, is_type_parameter: &dyn Fn(&str) -> bool) -> bool {
+    if is_type_parameter(y) {
+        return true;
+    }
+    if let (Some(x), Some(y)) = (x.strip_suffix("[]"), y.strip_suffix("[]")) {
+        return fills(x, y, is_type_parameter);
+    }
+    let (Some((_, xs)), Some((_, ys))) = (generic(x), generic(y)) else {
+        return is_same_type(x, y);
+    };
+    let (xs, ys) = (parts(xs, ','), parts(ys, ','));
+    last(bare(x)) == last(bare(y))
+        && xs.len() == ys.len()
+        && xs
+            .iter()
+            .zip(ys)
+            .all(|(x, y)| fills(x, y, is_type_parameter))
+}
+
+/// Check whether two written types have the same name.
+///
+/// Args:
+/// - `x`: One type.
+/// - `y`: The other one.
+///
+/// Returns:
+/// True for the same type or an array of it, packages and type arguments aside. `int?` in C# is
+/// another type than `int` and than `long?`.
+fn is_same_type(x: &str, y: &str) -> bool {
+    let arrays = |ty: &str| ty.matches("[]").count();
+    if let (Some(("Nullable", x)), Some(("Nullable", y))) = (generic(x), generic(y)) {
+        return is_same_type(x, y);
+    }
+    last(bare(x)) == last(bare(y)) && arrays(x) == arrays(y)
 }
 
 impl View {
@@ -259,13 +437,20 @@ impl View {
     ///
     /// Returns:
     /// Own and inherited members, nearest class first, without those another one in the list
-    /// overrides.
+    /// overrides, and without C# members that only an interface shows.
     pub(super) fn members(&self, class: &str, name: &str) -> Vec<String> {
         let mut out: Vec<String> = vec![];
+        if !self.members.contains(name) {
+            return out;
+        }
         for owner in self.ancestors(class).iter() {
             let own = self.variants(&join(owner, name));
             let new: Vec<_> = own
                 .into_iter()
+                .filter(|id| {
+                    let is_hidden = |u: &Unit| u.declared.visibility == Visibility::Interface;
+                    !self.unit(id).is_some_and(is_hidden)
+                })
                 .filter(|id| {
                     !out.iter().any(|nearer| {
                         matches!((self.unit(nearer), self.unit(id)), (Some(a), Some(b))
@@ -370,7 +555,13 @@ impl View {
         if home == other {
             return true;
         }
+        if self.is_same_class(home, other) {
+            return same_parameters(a, b);
+        }
         if a.declared.is_fixed || b.declared.is_fixed {
+            return false;
+        }
+        if self.hides(id, target) || self.hides(target, id) {
             return false;
         }
         if same_parameters(a, b) {
@@ -384,7 +575,7 @@ impl View {
         } else {
             return true;
         };
-        lower.declared.overrides
+        (lower.declared.overrides || self.fills_types(lower, upper))
             && !self
                 .variants(&join(parent(upper), last(upper)))
                 .iter()
@@ -392,6 +583,120 @@ impl View {
                     self.unit(sibling)
                         .is_some_and(|u| same_operation(u, lower) && same_parameters(u, lower))
                 })
+    }
+
+    /// Check whether a C# method can implement one of a generic interface.
+    ///
+    /// Args:
+    /// - `lower`: Method of a class below the interface.
+    /// - `upper`: Qualified ID of a method with as many parameters.
+    ///
+    /// Returns:
+    /// True if `upper` is in an interface and its parameters have the same types, once something
+    /// is put in for its type parameters: `Handle(Order order)` for `Handle(T message)`.
+    fn fills_types(&self, lower: &Unit, upper: &str) -> bool {
+        let Some((path, i)) = self.defs.get(upper) else {
+            return false;
+        };
+        let file = &self.files[path];
+        let unit = &file.facts.units[*i];
+        let is_type_parameter = |word: &str| {
+            [parent(&unit.name), unit.name.as_str()]
+                .iter()
+                .any(|scope| file.facts.type_bounds.contains_key(&join(scope, word)))
+        };
+        file.language == Language::CSharp
+            && self
+                .unit(parent(upper))
+                .is_some_and(|u| u.declared.is_interface)
+            && lower
+                .params
+                .iter()
+                .zip(&unit.params)
+                .all(|((_, x), (_, y))| fills(x, y, &is_type_parameter))
+    }
+
+    /// Check whether code can name a member of a class.
+    ///
+    /// Args:
+    /// - `f`: File of the code.
+    /// - `scope`: Scope of the code.
+    /// - `id`: The member.
+    ///
+    /// Returns:
+    /// False if the member's [`Visibility`] excludes it. For a C# member of its assembly true only
+    /// in the same namespace, because the view doesn't know the assemblies.
+    pub(super) fn can_name(&self, f: &File, scope: &str, id: &str) -> bool {
+        let Some((path, i)) = self.defs.get(id) else {
+            return false;
+        };
+        let file = &self.files[path];
+        let is_near = || file.package() == f.package();
+        let class = parent(id);
+        let mut around = vec![];
+        let mut at = scope;
+        while !at.is_empty() {
+            let id = join(&f.module, at);
+            if self.bases.contains_key(&id) {
+                around.push(id);
+            }
+            at = parent(at);
+        }
+        match file.facts.units[*i].declared.visibility {
+            Visibility::Anywhere => true,
+            Visibility::Package => is_near(),
+            Visibility::Subclasses => {
+                file.language.is_jvm() && is_near()
+                    || around
+                        .iter()
+                        .any(|c| self.ancestors(c).iter().any(|c| c == class))
+            }
+            Visibility::Class => {
+                file.language.is_jvm() && file.module == f.module
+                    || around.iter().any(|c| self.is_same_class(c, class))
+            }
+            Visibility::Interface => false,
+        }
+    }
+
+    /// Check whether two class IDs are the same class or two parts of it.
+    ///
+    /// Args:
+    /// - `a`: Qualified class ID.
+    /// - `b`: Another one.
+    ///
+    /// Returns:
+    /// True for the same ID and for two parts of a `partial` class.
+    pub(super) fn is_same_class(&self, a: &str, b: &str) -> bool {
+        a == b
+            || self
+                .parts
+                .get(a)
+                .is_some_and(|parts| parts.iter().any(|id| id == b))
+    }
+
+    /// Check whether a member only has the name of one in a base class and does not override it.
+    ///
+    /// In C# a method overrides another one only if it says so. A method that an interface asks
+    /// for needs no such word.
+    ///
+    /// Args:
+    /// - `lower`: Qualified member ID.
+    /// - `upper`: Member of the same name in another class.
+    ///
+    /// Returns:
+    /// True for a C# member without `override`, if the other one is in a class above its own.
+    fn hides(&self, lower: &str, upper: &str) -> bool {
+        let class = parent(upper);
+        let is_csharp = |id: &str| {
+            self.defs
+                .get(id)
+                .is_some_and(|(path, _)| self.files[path].language == Language::CSharp)
+        };
+        is_csharp(lower)
+            && self.unit(lower).is_some_and(|u| !u.declared.overrides)
+            && self.unit(class).is_some_and(|u| !u.declared.is_interface)
+            && self.ancestors(parent(lower)).iter().any(|c| c == class)
     }
 
     /// Find a member that takes a call before `target` and that no other class overrides.
@@ -407,11 +712,14 @@ impl View {
         let wanted = self.unit(target)?;
         self.ancestors(class)
             .iter()
-            .take_while(|owner| *owner != parent(target))
+            .take_while(|owner| !self.is_same_class(owner, parent(target)))
             .flat_map(|owner| self.variants(&join(owner, last(target))))
             .find(|id| {
                 self.unit(id).is_some_and(|u| {
-                    u.declared.is_fixed && same_operation(u, wanted) && same_parameters(u, wanted)
+                    u.declared.visibility != Visibility::Interface
+                        && (u.declared.is_fixed || self.hides(target, id) || self.hides(id, target))
+                        && same_operation(u, wanted)
+                        && same_parameters(u, wanted)
                 })
             })
     }
@@ -450,6 +758,65 @@ impl View {
         self.members(parent(&id), last(&id))
     }
 
+    /// List the C# extension methods of a name that a file can use.
+    ///
+    /// They are in static classes. A file opens such a class with its namespace, or alone with
+    /// `using static`.
+    ///
+    /// Args:
+    /// - `f`: The file.
+    /// - `name`: Bare name.
+    ///
+    /// Returns:
+    /// Their IDs, those of the nearest namespace first.
+    pub(super) fn extension_methods_in(&self, f: &File, name: &str) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        if !self.members.contains(name) {
+            return out;
+        }
+        for space in f.namespaces.iter().flatten() {
+            let class = self
+                .opened_classes
+                .contains(space)
+                .then(|| self.expand(space));
+            let package = if class.is_some() {
+                parent(space)
+            } else {
+                space
+            };
+            let methods = self.extension_methods.get(&qualify(package, name));
+            for id in methods.into_iter().flatten() {
+                let is_open = class
+                    .as_ref()
+                    .is_none_or(|class| self.is_same_class(class, parent(id)));
+                if is_open && !out.contains(id) {
+                    out.push(id.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// Note which of the opened names are classes and not packages.
+    ///
+    /// Everything in a package is in [`View::packages`], so most lookups there are one step. The
+    /// bare names of all that end most of them before that.
+    pub(super) fn index_opened_classes(&mut self) {
+        let opened: Set<&String> = self
+            .files
+            .values()
+            .flat_map(|f| f.namespaces.iter().flatten())
+            .collect();
+        let classes = opened
+            .into_iter()
+            .filter(|space| self.unit_kind(&self.expand(space)) == Some("class"))
+            .cloned()
+            .collect();
+        self.opened_classes = Arc::new(classes);
+        let public = self.packages.keys().map(|name| last(name).to_owned());
+        self.public_names = Arc::new(public.collect());
+    }
+
     /// Find the units a name means in one package or class that a file has opened.
     ///
     /// Args:
@@ -460,8 +827,16 @@ impl View {
     /// Returns:
     /// Every declaration of the name.
     pub(super) fn in_namespace(&self, f: &File, space: &str, name: &str) -> Vec<String> {
-        let mut found = self.qualified(&qualify(space, name));
-        if f.package().as_deref() == Some(space) {
+        let mut found = if self.opened_classes.contains(space) {
+            // Members of an opened class can come from its base classes.
+            self.qualified(&qualify(space, name))
+        } else if self.public_names.contains(name) {
+            let ids = self.packages.get(&qualify(space, name));
+            ids.cloned().unwrap_or_default()
+        } else {
+            vec![]
+        };
+        if f.is_in_package(space) {
             for id in self.variants(&join(&f.module, name)) {
                 if !found.contains(&id) {
                     found.push(id);
@@ -488,8 +863,67 @@ impl View {
     /// A unit ID, or the qualified spelling of an unindexed name. For a local value, the value's
     /// scoped name, which is no unit.
     pub(super) fn scoped_name(&self, f: &File, scope: &str, n: &str) -> String {
+        self.name_in(f, scope, n, None)
+    }
+
+    /// Resolve the name of a type, where a language keeps types apart by the number of their type
+    /// arguments.
+    ///
+    /// In C# `Rule`, `Rule<T>` and `Rule<T, P>` are three types, and a member named like its
+    /// type (`Color Color`) does not hide it where a type is meant.
+    ///
+    /// Args:
+    /// - `f`: File in which the name occurs.
+    /// - `scope`: Starting scope, relative to the file.
+    /// - `n`: Name without type arguments, possibly dotted.
+    /// - `count`: Number of the type arguments that are written.
+    ///
+    /// Returns:
+    /// As [`View::scoped_name`]. A type with another number of parameters only if there is none
+    /// with this one.
+    pub(super) fn type_name(&self, f: &File, scope: &str, n: &str, count: usize) -> String {
+        if f.language != Language::CSharp {
+            return self.resolve(f, scope, n);
+        }
+        let found = self.name_in(f, scope, n, Some(count));
+        if self.defs.contains_key(&found) {
+            return found;
+        }
+        let other = self.name_in(f, scope, n, None);
+        if self
+            .unit(&other)
+            .is_some_and(|u| matches!(u.kind, "class" | "alias"))
+        {
+            return other;
+        }
+        found
+    }
+
+    /// Do the work of [`View::scoped_name`] and [`View::type_name`].
+    ///
+    /// Args:
+    /// - `f`: File in which the name occurs.
+    /// - `scope`: Starting scope, relative to the file.
+    /// - `n`: Name, possibly dotted.
+    /// - `count`: Number of type arguments, if a type is meant.
+    ///
+    /// Returns:
+    /// As [`View::scoped_name`].
+    fn name_in(&self, f: &File, scope: &str, n: &str, count: Option<usize>) -> String {
         let (first, rest) = n.split_once('.').unwrap_or((n, ""));
-        let prefer_class = |ids: Vec<String>| {
+        // The type arguments belong to the last name.
+        let has_count = |id: &String| {
+            let wanted = count.filter(|_| rest.is_empty());
+            wanted.is_none_or(|count| self.unit(id).is_some_and(|u| u.declared.arity == count))
+        };
+        let prefer_class = |mut ids: Vec<String>| {
+            if count.is_some() {
+                ids.retain(|id| {
+                    self.unit(id)
+                        .is_some_and(|u| matches!(u.kind, "class" | "alias"))
+                        && has_count(id)
+                });
+            }
             let is = |id: &String, shared: bool| {
                 self.unit(id).is_some_and(|u| {
                     matches!(u.kind, "class" | "alias") && (u.declared.expected || !shared)
@@ -499,22 +933,41 @@ impl View {
             let class = class.or_else(|| ids.iter().find(|id| is(id, false)));
             class.or(ids.first()).cloned()
         };
+        // A nested name can be declared in a base class or in another part of the class.
+        let nested = |found: &str| -> String {
+            let mut at = found.to_owned();
+            for part in rest.split('.').filter(|part| !part.is_empty()) {
+                let own = join(&at, part);
+                let owners = self.ancestors(&at);
+                let named = owners.iter().flat_map(|c| self.variants(&join(c, part)));
+                let mut named: Vec<String> = named.collect();
+                if let Some(count) = count {
+                    let fits =
+                        |id: &String| self.unit(id).is_some_and(|u| u.declared.arity == count);
+                    named.sort_by_key(|id| !fits(id));
+                }
+                at = named.into_iter().next().unwrap_or(own);
+            }
+            at
+        };
         let mut at = scope;
         while !at.is_empty() {
             let id = join(&f.module, at);
-            let owners = if self.bases.contains_key(&id) {
+            let owners = if !self.bases.contains_key(&id) {
+                vec![id]
+            } else if self.members.contains(first) {
                 self.ancestors(&id).into_owned()
             } else {
-                vec![id]
+                vec![]
             };
             let own = owners
                 .iter()
                 .flat_map(|owner| self.variants(&join(owner, first)))
                 .collect();
             if let Some(found) = prefer_class(own) {
-                return self.behind_alias(&join(&found, rest));
+                return self.behind_alias(&nested(&found));
             }
-            if f.facts.types.contains_key(&join(at, first)) {
+            if count.is_none() && f.facts.types.contains_key(&join(at, first)) {
                 return join(&f.module, &join(at, n));
             }
             at = parent(at);
@@ -523,13 +976,22 @@ impl View {
         if self.aliases.contains_key(&key) {
             return self.behind_alias(&self.expand_from(Some(&f.module), &join(&f.module, n)));
         }
-        for tier in &f.namespaces {
+        for tier in f.tiers(scope) {
             let found = tier
                 .iter()
                 .flat_map(|space| self.in_namespace(f, space, first))
                 .collect();
             if let Some(found) = prefer_class(found) {
-                return self.behind_alias(&join(&found, rest));
+                return self.behind_alias(&nested(&found));
+            }
+        }
+        if f.language == Language::CSharp && !rest.is_empty() {
+            // `Data.Store` in the namespace `Shop` can mean `Shop.Data.Store`.
+            for space in f.tiers(scope).flatten() {
+                let id = self.expand(&qualify(space, n));
+                if self.defs.contains_key(&id) {
+                    return self.behind_alias(&id);
+                }
             }
         }
         let package = f

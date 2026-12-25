@@ -417,7 +417,7 @@ CodaluMode = Literal["off", "outline", "enforce"]
 class CodaluConfig(ConfigModel):
     """codalu, the program that finds the code that uses a changed function or class.
 
-    codalu reads Python, TypeScript, JavaScript, Rust, Kotlin, Java, C, C++ and CUDA itself. Its
+    codalu reads Python, TypeScript, JavaScript, Rust, Kotlin, Java, C#, C, C++ and CUDA itself. Its
     design is `lib/codalu/CALU_INTEGRATION_DESIGN.md` in calu's repository.
     """
 
@@ -665,7 +665,7 @@ class HonestyConfig(ConfigModel):
 
     A promise is a unit's name, parameters and documentation. The model that judges a change
     says whether a promise changed, in any language. codalu finds the functions and classes
-    that use the unit in Python, TypeScript, JavaScript, Rust, Kotlin, Java, C, C++ and CUDA. In
+    that use the unit in Python, TypeScript, JavaScript, Rust, Kotlin, Java, C#, C, C++ and CUDA. In
     other languages each file that uses the unit is re-checked as a whole. On by default."""
     dependents_judge: bool = True
     """Let a model drop the search hits that do not really use the changed code.

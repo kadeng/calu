@@ -207,6 +207,10 @@ duck-typing scan are in place:
   `clangd` for what they mean. Macros and templates are left to the reader on purpose.
 - [x] **Java ([codalu-java](crates/codalu-java)):** Kotlin's rules, with overloads by argument types. The answers
   were compared with `javac` on six open-source projects.
+- [x] **C# ([codalu-csharp](crates/codalu-csharp/src/lib.rs)):** the same rules, with parts of classes, extension
+  methods and all branches of `#if`. The answers were compared with the C# compiler on six open-source projects.
+- [ ] **C#, open:** the namespaces that a `.csproj` file opens, the assemblies of a checkout with several projects, and
+  the result of a generic method from its arguments.
 - [ ] **Kotlin, open:** a type oracle for the `unknown` sites, and overloads that differ only in
   the types of their parameters (`overloads.rs` does it for Java).
 - [ ] **Java, open:** the result of `T find(Class<T> type)` from its argument, and record patterns as uses of the accessors.

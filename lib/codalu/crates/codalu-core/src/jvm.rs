@@ -23,17 +23,6 @@ pub fn is_platform_type(ty: &str) -> bool {
     )
 }
 
-/// Check whether every object is of a type.
-///
-/// Args:
-/// - `ty`: Resolved name of a type.
-///
-/// Returns:
-/// True for Kotlin's `Any` and Java's `Object`.
-pub fn is_top_type(ty: &str) -> bool {
-    matches!(ty, "Any" | "kotlin.Any" | "java.lang.Object")
-}
-
 /// Find the property name for a method that is named like a getter or setter.
 ///
 /// Args:

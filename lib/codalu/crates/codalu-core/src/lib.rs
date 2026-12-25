@@ -38,6 +38,8 @@ pub enum Language {
     Kotlin,
     /// Java source (`.java`).
     Java,
+    /// C# source (`.cs`).
+    CSharp,
     /// C, C++ or CUDA source or header. The three call each other and share headers.
     CFamily,
     /// Structured configuration file (YAML, JSON, TOML, XML, `.ini`, `.cfg`, etc.).
@@ -76,6 +78,8 @@ impl Language {
             Self::Kotlin
         } else if path.ends_with(".java") {
             Self::Java
+        } else if path.ends_with(".cs") {
+            Self::CSharp
         } else if path.rsplit_once('.').is_some_and(|(_, ending)| {
             matches!(
                 ending,
@@ -161,17 +165,27 @@ impl Language {
         matches!(self, Self::Kotlin | Self::Java)
     }
 
+    /// Check whether the files of this language name the package that their declarations are in,
+    /// and see the others of the package without an import.
+    ///
+    /// Returns:
+    /// `true` for [`Language::Kotlin`], [`Language::Java`] and [`Language::CSharp`], whose
+    /// namespaces are such packages.
+    pub fn has_packages(self) -> bool {
+        self.is_jvm() || self == Self::CSharp
+    }
+
     /// Check whether a type of this language belongs to a contract only if it names it.
     ///
     /// A Python class or a TypeScript object can satisfy a protocol it has never heard of,
-    /// because it has the right members. A Rust type implements a trait and a Kotlin or Java
-    /// class an interface only where the source says so.
+    /// because it has the right members. A Rust type implements a trait and a Kotlin, Java or
+    /// C# class an interface only where the source says so.
     ///
     /// Returns:
-    /// `true` for [`Language::Rust`], [`Language::Kotlin`], [`Language::Java`] and
-    /// [`Language::CFamily`].
+    /// `true` for [`Language::Rust`], [`Language::Kotlin`], [`Language::Java`],
+    /// [`Language::CSharp`] and [`Language::CFamily`].
     pub fn is_nominal(self) -> bool {
-        self.is_rust() || self.is_jvm() || self.is_c_family()
+        self.is_rust() || self.is_jvm() || self == Self::CSharp || self.is_c_family()
     }
 
     /// Check whether this file is C, C++ or CUDA source.
@@ -730,7 +744,7 @@ pub struct Declared {
     /// True for an entry of an enum. For the compiler its value has the enum's type.
     pub is_entry: bool,
     /// True for an interface whose nested classes are not inherited by those that implement it.
-    /// That is so in Kotlin, and not in Java.
+    /// That is so in Kotlin and C#, and not in Java.
     pub is_interface: bool,
     /// True for a declaration that another one of the same qualified name implements, in a
     /// file for another platform (`expect`).
@@ -742,13 +756,40 @@ pub struct Declared {
     /// True for a top-level declaration that only its own file can use.
     pub file_private: bool,
     /// True for a member that no subclass overrides, although it can have one of the same name:
-    /// a Java method that is `private` or `static`.
+    /// a Java or C# method that is `private` or `static`.
     pub is_fixed: bool,
+    /// Which code can name the member, in a language where that decides between overloads.
+    pub visibility: Visibility,
+    /// Number of type parameters of a class or method, in a language where two that differ only
+    /// in it are different ones (C#).
+    pub arity: usize,
+    /// True for a generic method whose call has to write the type arguments, because no parameter
+    /// shows them: `T Load<T>(string name)` in C#.
+    pub needs_types: bool,
+    /// True for one part of a class that can have others, also in other files (`partial` in C#).
+    pub is_partial: bool,
     /// Name under which Kotlin code reads or writes this method like a property: `title` for
     /// the `getTitle()` of a Java class.
     pub property: Option<String>,
     /// True if calling an instance like a function runs this method.
     pub runs_on_call: bool,
+}
+
+/// Which code can name a member of a class.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Visibility {
+    /// Any code. Also the value of everything for which an adapter does not say more.
+    #[default]
+    Anywhere,
+    /// Code of the same Java package or C# assembly.
+    Package,
+    /// The class and its subclasses. In Java the package too.
+    Subclasses,
+    /// The class, with the classes around it in Java.
+    Class,
+    /// Nobody through the class, only through the interface that the C# member names:
+    /// `IEnumerator IEnumerable.GetEnumerator()`.
+    Interface,
 }
 
 /// What a function of the standard library does with a function literal and what it returns.
@@ -803,6 +844,11 @@ pub struct Scoping {
     /// Package of the file's top-level names; empty for the unnamed package. Several files
     /// can share it and see each other's names without an import.
     pub package: String,
+    /// Packages inside `package` that the file declares names in, relative to it. A unit of such a
+    /// package has the package at the start of its file-local name.
+    pub inner_packages: BTreeSet<String>,
+    /// Imports that every file of the project gets (`global using` in C#), as raw destinations.
+    pub shared_imports: Vec<String>,
     /// File-local class name to the file-local name of the object whose members the class's
     /// name gives access to (a companion object).
     pub companions: BTreeMap<String, String>,
@@ -820,9 +866,10 @@ pub struct Scoping {
     /// Looks up the type of a property of the standard library, with the words of
     /// [`LibraryCall`].
     pub library_property: fn(&str) -> Option<&'static str>,
-    /// Looks up a library interface whose only method a function literal can be, by its bare
-    /// name. Gives the function type, in which `$0` is the interface's first type argument.
-    pub function_type: fn(&str) -> Option<&'static str>,
+    /// Looks up a library type that a function literal can be given for, by its bare name and the
+    /// number of its type arguments: an interface with one method, or a delegate. Gives the
+    /// function type, in which `$0` is the first type argument.
+    pub function_type: fn(&str, usize) -> Option<String>,
     /// Looks up the package of a library type that every file sees without an import.
     pub implicit_package: fn(&str) -> Option<&'static str>,
     /// Lists the bare names of everything that a library type derives from. `None` for a type
@@ -830,10 +877,15 @@ pub struct Scoping {
     pub supertypes: fn(&str) -> Option<&'static [&'static str]>,
     /// Says whether a library type is one that no class can derive from, such as a number.
     pub is_final: fn(&str) -> bool,
+    /// Says whether a library type belongs to the platform, which knows nothing of any project, so
+    /// that nothing in it derives from a class of the project.
+    pub is_platform_type: fn(&str) -> bool,
+    /// True if a call means the nearest function of its name whatever its arguments are, as in Java
+    /// and C#. A function literal then has no `this` of its own. In Kotlin a call whose arguments
+    /// don't fit goes on outwards.
+    pub nearest_call: bool,
     /// True if functions and variables have separate names, as in Java: `save()` never calls a
-    /// variable, and it means the nearest function of that name whatever its arguments are. A
-    /// function literal then has no `this` of its own. In Kotlin a variable can be called, and
-    /// a call whose arguments don't fit goes on outwards.
+    /// variable.
     pub separate_names: bool,
 }
 
@@ -851,6 +903,8 @@ impl Scoping {
             && self.companions == other.companions
             && self.delegates == other.delegates
             && self.generated == other.generated
+            && self.inner_packages == other.inner_packages
+            && self.shared_imports == other.shared_imports
     }
 }
 
@@ -1008,7 +1062,8 @@ pub struct Site {
     /// - `NameInText` / `Lookup` / `SourcePath`: optional `args[0]` is the configuration
     ///   `key_path`, and `args[1..]` are any associated arguments.
     pub args: ThinVec<CompactString>,
-    /// Explicit trait path for Rust UFCS calls (`<Type as Trait>::method`).
+    /// Explicit trait path for Rust UFCS calls (`<Type as Trait>::method`). For C# the number of
+    /// type arguments that are written, `2` for `Load<Key, Item>(key)`.
     pub qualifier: Option<CompactString>,
 }
 

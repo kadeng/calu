@@ -3875,3 +3875,34 @@ With `agy` 1.6.4, Gemini Hydrogen (Low) and Neon (High), over ACP:
 | Tokens | 12,400 to 12,900 for a conversation of 12,800, none of them from the cache |
 
 Run through `AntigravityRunner` in a script. Not tried: the clients with a real `agy`, and a long conversation.
+
+## BW. C# (2026-12-25, requirement 145, D379)
+
+**Against the C# compiler.** A small program with Roslyn, from the .NET SDK 10.0.405, wrote down for six open-source projects what each call, constructor, property,
+operator and name of a method means. Then codalu was asked about every function, method and property of these projects.
+
+| Project | Uses | Missed or ruled out | Left open | Listed too many |
+|---|---|---|---|---|
+| MediatR | 185 | 0 | 129 | 8 of 318 |
+| FluentValidation | 1,213 | 0 | 532 | 499 of 7,769 |
+| serilog | 1,412 | 0 | 548 | 173 of 14,505 |
+| Dapper | 966 | 0 | 2,081 | 68 of 1,870 |
+| Polly.Core | 849 | 0 | 623 | 137 of 1,672 |
+| Newtonsoft.Json | 13,152 | 0 | 10,348 | 7,184 of 101,852 |
+
+"Left open" is much more than for Java. Most of it are calls on library types that a project class implements (`IDictionary`, `IEnumerable`, `IDisposable`), and values that a
+library returns. MediatR, Polly.Core and FluentValidation were compiled without their packages (134, 221 and 11 errors), so the compiler named nothing at some places. Only the symbols
+of one build were set, and what codalu found in the other branches of `#if` was not judged. Where a name means a class, codalu ruled out none of the places the compiler names either.
+
+The comparison and the scenarios found these mistakes among others, all fixed: a private overload took calls from other classes away; `int?` counted as `int`; `char[]?` counted as a nullable
+number; an `#if` in a parameter list counted the parameters of both branches; the size in `new Item[store.Count]` and attributes of accessors were not read; a class in several
+files had its uses on one of them. Reading the answers showed what the comparison could not: no unit had its documentation, and implicit conversions had no callers without a word about it.
+
+**Speed.** The first version took 19 s for 40 single questions about serilog, now 0.5 s. The questions about every unit of Newtonsoft.Json take 317 s, with six
+comparisons at a time on the machine. Opening it takes 1.6 s.
+
+**Other languages.** The answers for gson, okio, moshi, click, zustand and codalu's own Rust code are the same as those of the merged version.
+
+**Checks.** 679 Python tests of codalu (23 new), its Rust tests, 6,266 unit tests of Calu, 741 of the extension.
+
+Not tried: a live session on a C# project, the comparison with a real model as for Java, Unity or ASP.NET projects, a solution set up as several codalu projects, and the callers' menu in a real VSCode.

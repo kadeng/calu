@@ -107,7 +107,7 @@ impl View {
     /// | Python | built-in types with their containers, and instances of project classes whose bases are all known and no protocol (`python_instance`) |
     /// | TypeScript, JavaScript | `string`, `number`, `boolean`, `bigint` |
     /// | Rust | numbers, `bool`, `char`, `str`, `String` |
-    /// | Kotlin, Java | the library types nothing can derive from (`Scoping::is_final`) |
+    /// | Kotlin, Java, C# | the library types nothing can derive from (`Scoping::is_final`) |
     ///
     /// A container is a plain value even if functions are inside it: reading the field
     /// gives the container.
@@ -144,7 +144,9 @@ impl View {
                     | "str"
                     | "String"
             ),
-            Language::Kotlin | Language::Java => types::scoping::is_final(file, ty),
+            Language::Kotlin | Language::Java | Language::CSharp => {
+                types::scoping::is_final(file, ty)
+            }
             Language::CFamily | Language::Config | Language::Other => false,
         }
     }
@@ -908,6 +910,15 @@ impl View {
         if unit.kind == "class" && target_view.is_scoped(target) {
             // `super(1)` builds the base class without naming it.
             names.insert("super");
+        }
+        if (ctor || unit.kind == "class")
+            && target_view
+                .defs
+                .get(target)
+                .is_some_and(|(path, _)| target_view.files[path].language == Language::CSharp)
+        {
+            // `Store store = new(1)` doesn't name the class either.
+            names.insert("new");
         }
         let mut classes = Set::new();
         let mut decorated_callables = Set::new();

@@ -1,0 +1,14 @@
+[package]
+name = "codalu-csharp"
+description = "C# definitions and uses for codalu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+codalu-core.workspace = true
+codalu-tree.workspace = true
+tree-sitter = "=0.27.3"
+tree-sitter-c-sharp = "=0.25.1"

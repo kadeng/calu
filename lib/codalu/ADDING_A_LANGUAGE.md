@@ -161,6 +161,14 @@ and functions have separate names (`separate_names`), a lambda can stand for an 
 (`function_type`), and overloads differ by the types of their parameters
 ([`overloads.rs`](crates/codalu-core/src/resolve/overloads.rs)).
 
+**C#** shows what it costs when a language nearly fits. [Its crate](crates/codalu-csharp/src/lib.rs) has
+about 3,500 lines, and the shared rules grew by 1,500. A class can have parts in several files (`View::parts`), its
+name counts together with the number of its type parameters (`Declared::arity`), a method overrides only with a word
+for it, and extension methods come from classes. Text that a preprocessor switches off needs care too: the grammar takes
+everything after `#else` for one token, so [`branches.rs`](crates/codalu-csharp/src/branches.rs) blanks out the
+directives and reads all branches. Java and C# share the small frame around tree-sitter in
+[`codalu-tree`](crates/codalu-tree/src/lib.rs); use it for the next grammar.
+
 **C, C++ and CUDA** are the example of doing little.
 [The crate](crates/codalu-cfamily/src/lib.rs) lists the functions and classes, and then records every
 word outside comments and strings as a possible use, as `rg -w` would find it. The rules in
@@ -246,7 +254,7 @@ several files share a package, add the file: Kotlin's `Store.kt` in `package sho
 
 Think about who else can call this code. Scala can call Java and Kotlin, and Codalu doesn't read Scala. A
 file like that would be a silent miss, so `Snapshot::read` reports each one as a gap
-(`calls_jvm`), and Calu searches it by word.
+(`unread_caller_of`), and Calu searches it by word.
 
 When decoding or parsing fails, return `Facts::broken(text, reason)` with the
 best decoded text from the current buffer and an error message. That records a
@@ -534,7 +542,7 @@ another package, a class below a library class.
 Then check a few hundred units of two real projects, one of them not ours, against the server's
 own list of references for each unit. No place on that list may be `ruled_out` unless you can say why.
 If the language has a compiler with an interface for programs, let it write down what each call means, and compare
-all of them. For Java that took a program of 90 lines, and it found mistakes in large projects that no
+all of them. For Java and C# that took a program of less than 100 lines each, and it found mistakes in large projects that no
 scenario of ours had shown.
 
 This found wrong rules that all small tests had passed:

@@ -1409,8 +1409,8 @@ impl<'a> Lookup<'a> {
             )];
         }
         if let Some((base, args)) = generic(ty) {
-            let name = self.view.resolve(f, scope, base);
             let items = parts(args, ',');
+            let name = self.view.type_name(f, scope, base, items.len());
             if let Some((declaring, alias, value)) = self.view.alias_unit(&name) {
                 return self.annotation(declaring, alias, value, depth + 1);
             }
@@ -1502,7 +1502,7 @@ impl<'a> Lookup<'a> {
             }
             at = parent(at);
         }
-        let resolved = self.view.resolve(f, scope, bare(ty));
+        let resolved = self.view.type_name(f, scope, bare(ty), 0);
         if let Some((declaring, alias, value)) = self.view.alias_unit(&resolved) {
             return self.annotation(declaring, alias, value, depth + 1);
         }

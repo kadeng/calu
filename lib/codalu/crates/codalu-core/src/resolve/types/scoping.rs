@@ -25,9 +25,8 @@
 use super::{
     BUDGET, Lookup, UNKNOWN, element, generic, parts, rfind_outer_dot, suffix, ungroup, unknown,
 };
-use crate::Access;
-use crate::jvm::{is_platform_type, is_top_type};
 use crate::resolve::{File, Site, SiteKind, View, bare, join, last, parent, scoping};
+use crate::{Access, Language, Visibility};
 
 /// Type of an object that only a library declares, so that its name is not known.
 const LIBRARY: &str = "?library";
@@ -233,12 +232,46 @@ fn container(name: &str) -> &str {
         | "PriorityQueue"
         | "SortedSet"
         | "NavigableSet"
+        | "IEnumerable"
+        | "IAsyncEnumerable"
+        | "IEnumerator"
+        | "ICollection"
+        | "IList"
+        | "ISet"
+        | "IReadOnlyCollection"
+        | "IReadOnlyList"
+        | "IQueryable"
+        | "IOrderedEnumerable"
+        | "ReadOnlyCollection"
+        | "ObservableCollection"
+        | "ImmutableArray"
+        | "ImmutableList"
+        | "ImmutableHashSet"
+        | "ConcurrentBag"
+        | "ConcurrentQueue"
+        | "ConcurrentStack"
+        | "Stack"
+        | "Span"
+        | "ReadOnlySpan"
         | "MutableStateFlow"
         | "MutableSharedFlow"
         | "Channel" => "List",
-        "MutableMap" | "HashMap" | "LinkedHashMap" | "ConcurrentHashMap" | "TreeMap"
-        | "SortedMap" | "NavigableMap" | "ConcurrentMap" | "WeakHashMap" => "Map",
-        "Pair" | "Triple" | "Entry" => "tuple",
+        "MutableMap"
+        | "HashMap"
+        | "LinkedHashMap"
+        | "ConcurrentHashMap"
+        | "TreeMap"
+        | "SortedMap"
+        | "NavigableMap"
+        | "ConcurrentMap"
+        | "WeakHashMap"
+        | "Dictionary"
+        | "IDictionary"
+        | "IReadOnlyDictionary"
+        | "ConcurrentDictionary"
+        | "SortedDictionary"
+        | "ImmutableDictionary" => "Map",
+        "Pair" | "Triple" | "Entry" | "KeyValuePair" | "Tuple" | "ValueTuple" => "tuple",
         _ => name,
     }
 }
@@ -274,6 +307,33 @@ fn items(ty: &str) -> Vec<String> {
         return vec![format!("tuple[{args}]")];
     }
     part(ty, None, false)
+}
+
+/// Read what a nullable C# value holds.
+///
+/// Args:
+/// - `ty`: Resolved type.
+///
+/// Returns:
+/// `int` for `System.Nullable[int]`, `None` for another type.
+fn nullable(ty: &str) -> Option<&str> {
+    let (name, content) = generic(ty)?;
+    (last(name) == "Nullable").then_some(content)
+}
+
+/// Give the type that waiting for a value yields.
+///
+/// Args:
+/// - `ty`: Resolved type of the value.
+///
+/// Returns:
+/// The content of a task; `void` for a task without one, and `"?"` for every other type.
+fn awaited(ty: &str) -> Vec<String> {
+    let name = last(bare(ty));
+    if !matches!(name, "Task" | "ValueTask") {
+        return unknown();
+    }
+    generic(ty).map_or_else(|| vec!["void".into()], |(_, content)| arms(content))
 }
 
 /// The parts of a call of a library function.
@@ -345,7 +405,23 @@ impl<'a> Lookup<'a> {
             }
             if slot == "iter" {
                 let types = self.infer(f, scope, inner, depth + 1);
+                if f.language == Language::CSharp {
+                    return types.iter().flat_map(|ty| self.walked(ty, depth)).collect();
+                }
                 return types.iter().flat_map(|ty| items(ty)).collect();
+            }
+            if slot == "value" {
+                // The left side of `count ?? 0`.
+                let types = self.infer(f, scope, inner, depth + 1);
+                let value = |ty: String| match nullable(&ty) {
+                    Some(content) => arms(content),
+                    None => vec![ty],
+                };
+                return types.into_iter().flat_map(value).collect();
+            }
+            if slot == "await" {
+                let types = self.infer(f, scope, inner, depth + 1);
+                return types.iter().flat_map(|ty| awaited(ty)).collect();
             }
             if let Ok(index) = slot.parse::<usize>() {
                 return self.component(f, scope, inner, index, depth);
@@ -365,6 +441,7 @@ impl<'a> Lookup<'a> {
         if let Some((head, inner)) = suffix(e, '[', ']') {
             return match head {
                 "as" => self.annotation(f, scope, inner, depth + 1),
+                "parameter" => self.parameter_type(f, scope, inner, depth),
                 "literal" => {
                     let result = literal(f, inner).map_or(UNKNOWN, |l| l.result.as_str());
                     let types = self.infer(f, inner, result, depth + 1);
@@ -418,6 +495,10 @@ impl<'a> Lookup<'a> {
                 out.extend(part(&ty, Some(index), false));
                 continue;
             }
+            if f.language == Language::CSharp {
+                out.extend(self.deconstructed(&ty, index, depth));
+                continue;
+            }
             let name = format!("component{}", index + 1);
             let own = self.view.members(&ty, &name);
             if !own.is_empty() {
@@ -434,6 +515,72 @@ impl<'a> Lookup<'a> {
         out
     }
 
+    /// Find the types of one part of a C# object that is taken apart.
+    ///
+    /// Args:
+    /// - `class`: Class of the project.
+    /// - `index`: Position, counted from 0.
+    /// - `depth`: Current recursion depth.
+    ///
+    /// Returns:
+    /// The type of the parameter of `Deconstruct`, or of the record's header. Else `["?"]`.
+    fn deconstructed(&mut self, class: &str, index: usize, depth: u8) -> Vec<String> {
+        let view = self.view;
+        let mut ids = view.members(class, "Deconstruct");
+        if ids.is_empty()
+            && let Some((path, i)) = view.defs.get(class)
+        {
+            let facts = &view.files[path].facts;
+            let name = join(&facts.units[*i].name, "Deconstruct");
+            let made = facts.scoping.as_ref().and_then(|s| s.generated.get(&name));
+            ids.extend(made.map(|source| join(&view.files[path].module, source)));
+        }
+        let mut out = vec![];
+        for id in ids {
+            if let Some((path, i)) = view.defs.get(&id) {
+                let file: &'a File = &view.files[path];
+                let unit = &file.facts.units[*i];
+                let part = unit.params.get(index);
+                out.extend(part.map_or_else(unknown, |(_, ty)| {
+                    self.annotation(file, &unit.name, ty, depth + 1)
+                }));
+            }
+        }
+        if out.is_empty() { unknown() } else { out }
+    }
+
+    /// Find the types of the items that a C# `foreach` takes from a value.
+    ///
+    /// Args:
+    /// - `ty`: Resolved type of the value.
+    /// - `depth`: Current recursion depth.
+    ///
+    /// Returns:
+    /// What the enumerator of a project class yields, and the items of a library container.
+    fn walked(&mut self, ty: &str, depth: u8) -> Vec<String> {
+        let view = self.view;
+        if !view.bases.contains_key(ty) {
+            return items(ty);
+        }
+        let mut starts = view.members(ty, "GetEnumerator");
+        starts.extend(view.members(ty, "GetAsyncEnumerator"));
+        // `IEnumerable.GetEnumerator` is only for those who don't know the class.
+        starts.retain(|id| {
+            view.unit(id)
+                .is_some_and(|u| u.declared.visibility != Visibility::Interface)
+        });
+        let mut out = vec![];
+        for enumerator in self.results(&starts, &[], depth) {
+            let own = self.property(&enumerator, "Current", depth);
+            out.extend(if own.is_empty() {
+                items(&enumerator)
+            } else {
+                own
+            });
+        }
+        if out.is_empty() { unknown() } else { out }
+    }
+
     /// Find the types of `value[index]`.
     ///
     /// Args:
@@ -445,10 +592,86 @@ impl<'a> Lookup<'a> {
     /// The item of a list, the value of a mapping, or what the class's `get` returns.
     fn indexed(&mut self, ty: &str, index: &str, depth: u8) -> Vec<String> {
         if self.view.bases.contains_key(ty) {
-            let own = self.view.members(ty, "get");
+            // An indexer is the function `get` in Kotlin and the property `Item` in C#.
+            let mut own = self.view.members(ty, "get");
+            own.extend(self.view.members(ty, "Item"));
             return self.results(&own, &arguments(index), depth);
         }
         part(ty, None, true)
+    }
+
+    /// Find the declared type of the parameter that an argument is given for.
+    ///
+    /// Args:
+    /// - `f`: File containing the call.
+    /// - `scope`: Scope of the call.
+    /// - `place`: Position or name of the argument, a comma, and the call.
+    /// - `depth`: Current recursion depth.
+    ///
+    /// Returns:
+    /// The types in every function that the call can mean. For a library function that takes an
+    /// item of a container, the type of its items, else `["?"]`.
+    fn parameter_type(&mut self, f: &'a File, scope: &str, place: &str, depth: u8) -> Vec<String> {
+        let Some((slot, call)) = place.split_once(',') else {
+            return unknown();
+        };
+        let Some((callee, args)) = suffix(call, '(', ')') else {
+            return unknown();
+        };
+        let literal = crate::FunctionLiteral {
+            callee: callee.to_owned(),
+            args: arguments(args).into_iter().map(str::to_owned).collect(),
+            expected: String::new(),
+            parameters: 0,
+            result: String::new(),
+        };
+        let callees = self.literal_callees(f, scope, &literal, depth);
+        let index = slot.parse::<usize>().ok();
+        let mut out = vec![];
+        for id in &callees.functions {
+            let (path, i) = &self.view.defs[id];
+            let file = &self.view.files[path];
+            let unit = &file.facts.units[*i];
+            let found = match index {
+                Some(index) => unit.params.get(index).or(unit.params.last()),
+                None => unit.params.iter().find(|(name, _)| name == slot),
+            };
+            if let Some((_, ty)) = found {
+                out.extend(self.annotation(file, &unit.name, ty, depth + 1));
+            }
+        }
+        if let Some(index) = index.filter(|_| out.is_empty()) {
+            // A value with a function type, `Generator(new(1))`.
+            for ty in self.infer(f, scope, callee, depth + 1) {
+                let function = self.lambda_type(f, &ty, depth);
+                let parameters = function.as_deref().and_then(function_type);
+                let given = parameters.and_then(|(_, _, params)| params.get(index).copied());
+                out.extend(given.into_iter().flat_map(arms));
+            }
+        }
+        let takes_item = matches!(
+            Callee::new(callee).name,
+            "Add"
+                | "TryAdd"
+                | "Insert"
+                | "Enqueue"
+                | "Push"
+                | "Append"
+                | "Prepend"
+                | "Contains"
+                | "Remove"
+                | "IndexOf"
+        );
+        if callees.open && takes_item && out.is_empty() {
+            let receiver = Callee::new(callee).receiver;
+            let on = receiver.map_or_else(unknown, |on| self.infer(f, scope, on, depth + 1));
+            let given = on.iter().flat_map(|ty| items(ty));
+            out.extend(given.flat_map(|item| match (generic(&item), index) {
+                (Some(("tuple", _)), Some(index)) => part(&item, Some(index), false),
+                _ => vec![item],
+            }));
+        }
+        if out.is_empty() { unknown() } else { out }
     }
 
     /// Find what `this` is.
@@ -569,7 +792,7 @@ impl<'a> Lookup<'a> {
     /// Returns:
     /// The types, and true if the literal may have no `this` of its own.
     fn literal_this(&mut self, f: &'a File, scope: &str, depth: u8) -> (Vec<String>, bool) {
-        if has_separate_names(f) {
+        if has_nearest_call(f) {
             return (vec![], true);
         }
         let key = (std::ptr::from_ref(f) as usize, scope.to_owned());
@@ -845,8 +1068,8 @@ impl<'a> Lookup<'a> {
         }
         let lookup = f.facts.scoping.as_ref()?.function_type;
         let args = generic(ty).map_or_else(Vec::new, |(_, args)| parts(args, ','));
-        let mut out = lookup(last(class))?.to_owned();
-        for i in 0..3 {
+        let mut out = lookup(last(class), args.len())?;
+        for i in (0..args.len().max(3)).rev() {
             out = out.replace(&format!("${i}"), args.get(i).unwrap_or(&UNKNOWN));
         }
         Some(out)
@@ -1007,13 +1230,14 @@ impl<'a> Lookup<'a> {
     /// - `depth`: Current recursion depth.
     ///
     /// Returns:
-    /// The levels, nearest first, without empty ones.
+    /// The levels, nearest first, without empty ones. In C# a variable is the last one.
     fn levels(&mut self, f: &'a File, scope: &str, name: &str, depth: u8) -> Vec<Level> {
         let view = self.view;
         let mut out = vec![];
         let mut instance = true;
         let mut at = scope;
-        while !at.is_empty() {
+        let mut is_hidden = false;
+        while !at.is_empty() && !is_hidden {
             let id = join(&f.module, at);
             if view.bases.contains_key(&id) {
                 // Nested classes and companion objects are inherited from classes only.
@@ -1023,7 +1247,8 @@ impl<'a> Lookup<'a> {
                     .filter(|&c| *c == id || !view.unit(c).is_some_and(|u| u.declared.is_interface))
                     .cloned()
                     .collect();
-                let nested = order.iter().flat_map(|owner| {
+                let has_name = view.members.contains(name);
+                let nested = order.iter().filter(|_| has_name).flat_map(|owner| {
                     let mut own = view.variants(&join(owner, name));
                     own.retain(|id| {
                         view.unit(id)
@@ -1042,11 +1267,13 @@ impl<'a> Lookup<'a> {
                 if let Some((key, values)) = f.facts.types.get_key_value(&join(at, name)) {
                     let types = self.bound(f, key, values, depth);
                     let forward = format!("={}\0{name}", parent(at));
-                    out.push(if values.contains(&forward) {
-                        Level::Narrowed(types)
+                    if values.contains(&forward) {
+                        out.push(Level::Narrowed(types));
                     } else {
-                        Level::Value(types)
-                    });
+                        out.push(Level::Value(types));
+                        // A C# variable hides everything of its name, methods too.
+                        is_hidden = f.language == Language::CSharp;
+                    }
                 }
                 out.push(Level::Units(view.variants(&join(&id, name))));
                 if let Some((key, values)) = f.facts.types.get_key_value(&join(at, "this")) {
@@ -1057,7 +1284,7 @@ impl<'a> Lookup<'a> {
             }
             at = parent(at);
         }
-        if let Some(raw) = f.facts.imports.get(name) {
+        if let Some(raw) = f.facts.imports.get(name).filter(|_| !is_hidden) {
             let options = f.facts.alternatives.get(name);
             let names = options.into_iter().flatten().chain([raw]);
             let names = names.filter(|raw| !raw.is_empty());
@@ -1067,7 +1294,7 @@ impl<'a> Lookup<'a> {
                     .collect(),
             ));
         }
-        for tier in &f.namespaces {
+        for tier in f.tiers(scope).filter(|_| !is_hidden) {
             out.push(Level::Units(
                 tier.iter()
                     .flat_map(|space| view.in_namespace(f, space, name))
@@ -1091,6 +1318,9 @@ impl<'a> Lookup<'a> {
     /// The file and scoped key of the field, or `None`.
     fn field(&self, class: &str, name: &str) -> Option<(&'a File, &'a String)> {
         let view = self.view;
+        if !view.members.contains(name) {
+            return None;
+        }
         view.ancestors(class).iter().find_map(|owner| {
             let (path, i) = view.defs.get(owner)?;
             let file: &'a File = &view.files[path];
@@ -1276,7 +1506,7 @@ impl<'a> Lookup<'a> {
             .as_ref()
             .and_then(|s| (s.library)(callee.name));
         let Some(call) = call.filter(|call| call.returns != UNKNOWN) else {
-            if callee.name.starts_with(char::is_uppercase) {
+            if callee.name.starts_with(char::is_uppercase) && f.language != Language::CSharp {
                 // Only constructors and functions that act like one have such names.
                 let class = join(callee.receiver.unwrap_or(""), callee.name);
                 let arguments = callee.type_arguments.map(|types| format!("[{types}]"));
@@ -1286,6 +1516,15 @@ impl<'a> Lookup<'a> {
             self.origin(f, callee.name, "library call of unknown type", None);
             return unknown();
         };
+        if callee.name == "GetValueOrDefault"
+            && let Some(receiver) = callee.receiver
+        {
+            let types = self.infer(f, scope, receiver, depth + 1);
+            let contents: Vec<_> = types.iter().filter_map(|ty| nullable(ty)).collect();
+            if !contents.is_empty() && contents.len() == types.len() {
+                return contents.into_iter().flat_map(arms).collect();
+            }
+        }
         let first = args.iter().find(|arg| !is_literal(arg));
         let used = LibraryUse {
             // `apply { }` alone works on the implicit receiver.
@@ -1321,6 +1560,14 @@ impl<'a> Lookup<'a> {
         }
         let mut out = vec![];
         for ty in self.infer(f, scope, receiver, depth + 1) {
+            if let Some(content) = nullable(&ty) {
+                out.extend(match name {
+                    "Value" => arms(content),
+                    "HasValue" => vec!["bool".into()],
+                    _ => unknown(),
+                });
+                continue;
+            }
             if self.may_be_member(&ty, name) {
                 out.push(ty);
                 continue;
@@ -1371,6 +1618,9 @@ impl<'a> Lookup<'a> {
         // A field of a subclass takes the place of a property it overrides, and the other way
         // round, so the class that comes first in the lookup order has the say.
         let view = self.view;
+        if !view.members.contains(name) {
+            return vec![];
+        }
         for owner in view.ancestors(class).iter() {
             let own = view.variants(&join(owner, name));
             let found = self.read(&own, depth);
@@ -1436,6 +1686,7 @@ impl<'a> Lookup<'a> {
         let mut out = vec![];
         let mut open = false;
         let separate = has_separate_names(f);
+        let nearest = has_nearest_call(f);
         for level in self.levels(f, scope, name, depth) {
             let found = match (level, args) {
                 (Level::Value(_), Some(_)) if separate => continue,
@@ -1481,15 +1732,18 @@ impl<'a> Lookup<'a> {
                     found
                 }
             };
-            let certain = !found.is_empty() && (separate || args.is_none_or(<[&str]>::is_empty));
+            let certain = !found.is_empty() && (nearest || args.is_none_or(<[&str]>::is_empty));
             out.extend(found);
             if certain {
                 break;
             }
         }
-        if separate && out.is_empty() && args.is_none() {
+        if nearest && out.is_empty() && args.is_none() {
             out = self.imported_field(f, name, depth);
-            if out.is_empty() && is_class_name(f, name) {
+            // A name can also be a property that a base class of a library has.
+            let class = self.view.enclosing_class(f, scope);
+            let is_known = separate || !self.view.has_unlisted_base(f, &class);
+            if out.is_empty() && is_known && is_class_name(f, name) {
                 // `Arrays.sort()` names a class of a library.
                 return self.annotation(f, scope, name, depth + 1);
             }
@@ -1586,6 +1840,14 @@ impl<'a> Lookup<'a> {
         }
         let project = f.module.split_once("::").map(|p| p.0);
         let full = join(receiver, name);
+        if f.language == Language::CSharp && view.public_names.contains(name) {
+            // `Tools.Clock` in the namespace `Shop` can mean `Shop.Tools.Clock`.
+            let spaces = f.tiers(scope).flatten();
+            let mut found = spaces.filter_map(|s| view.packages.get(&scoping::qualify(s, &full)));
+            if let Some(ids) = found.next() {
+                return ids.clone();
+            }
+        }
         view.qualified(&project.map_or(full.clone(), |p| format!("{p}::{full}")))
     }
 
@@ -1608,6 +1870,9 @@ impl<'a> Lookup<'a> {
         depth: u8,
     ) -> (Vec<String>, bool) {
         let view = self.view;
+        if f.language == Language::CSharp {
+            return (view.extension_methods_in(f, name), false);
+        }
         let mut out = vec![];
         let mut open = false;
         for level in self.levels(f, scope, name, depth) {
@@ -1636,6 +1901,68 @@ impl<'a> Lookup<'a> {
     /// Returns:
     /// The units and receiver types.
     pub(in crate::resolve) fn found(&mut self, f: &'a File, s: &Site) -> Found {
+        let mut found = self.found_by_name(f, s);
+        if f.language == Language::CSharp {
+            self.name_classes(f, s, &mut found);
+        }
+        found
+    }
+
+    /// Settle which C# classes a use means.
+    ///
+    /// Args:
+    /// - `f`: File containing the site.
+    /// - `s`: The site.
+    /// - `found`: What was found for its name. `Rule` keeps only the class without type parameters,
+    ///   if there is one, and not `Rule<T>`. A class with several parts gets all of them. In
+    ///   `Color.Mix()` the name can mean the class also where a property `Color` has that type.
+    fn name_classes(&mut self, f: &'a File, s: &Site, found: &mut Found) {
+        let view = self.view;
+        let arity = |id: &String| {
+            let unit = view.unit(id).filter(|u| u.kind == "class");
+            unit.map(|u| u.declared.arity)
+        };
+        if s.kind == SiteKind::Receiver && !s.expr.contains('.') {
+            let types = self.infer(f, f.facts.scope_name(s.scope), &s.expr, 0);
+            let is_named = |ty: &String| {
+                view.unit(ty)
+                    .is_some_and(|u| u.kind == "class" && last(&u.name) == s.expr.as_str())
+            };
+            for ty in types.into_iter().filter(is_named) {
+                if !found.units.iter().any(|(id, _)| *id == ty) {
+                    found.units.push((ty, true));
+                }
+            }
+        }
+        let written = s.qualifier.as_ref().and_then(|count| count.parse().ok());
+        let written = Some(written.unwrap_or(0));
+        if found.units.iter().any(|(id, _)| arity(id) == written) {
+            found
+                .units
+                .retain(|(id, _)| arity(id).is_none() || arity(id) == written);
+        }
+        let parts: Vec<_> = found
+            .units
+            .iter()
+            .filter_map(|(id, certain)| view.parts.get(id).map(|parts| (parts, *certain)))
+            .flat_map(|(parts, certain)| parts.iter().map(move |id| (id.clone(), certain)))
+            .collect();
+        for part in parts {
+            if !found.units.contains(&part) {
+                found.units.push(part);
+            }
+        }
+    }
+
+    /// Do the work of [`Lookup::found`] for a use as it is written.
+    ///
+    /// Args:
+    /// - `f`: File containing the site.
+    /// - `s`: The site.
+    ///
+    /// Returns:
+    /// The units and receiver types.
+    fn found_by_name(&mut self, f: &'a File, s: &Site) -> Found {
         let scope = f.facts.scope_name(s.scope);
         let view = self.view;
         let mut found = Found::default();
@@ -1647,7 +1974,34 @@ impl<'a> Lookup<'a> {
             } else {
                 view.bases.get(&class).and_then(|b| b.first().cloned())
             };
-            found.units.extend(built.map(|class| (class, true)));
+            // The first name after the colon of a C# class can be an interface.
+            let is_class =
+                |class: &String| view.unit(class).is_none_or(|u| !u.declared.is_interface);
+            found
+                .units
+                .extend(built.filter(is_class).map(|class| (class, true)));
+            return found;
+        }
+        if f.language == Language::CSharp && s.access == Access::Path {
+            // A type is meant, also if a member has the same name.
+            let count = s.qualifier.as_ref().and_then(|count| count.parse().ok());
+            let id = view.type_name(f, scope, &s.expr, count.unwrap_or(0));
+            if view.defs.contains_key(&id) {
+                found.units.push((id, true));
+            }
+            return found;
+        }
+        if f.language == Language::CSharp
+            && let Some(built) = s.expr.strip_suffix(".new")
+        {
+            // `Store store = new(1)`: the place says which class is built.
+            for ty in self.infer(f, scope, built, 0) {
+                if view.bases.contains_key(&ty) {
+                    found.units.push((ty, true));
+                } else {
+                    found.receivers.push((ty, true));
+                }
+            }
             return found;
         }
         let Callee { receiver, name, .. } = Callee::new(&s.expr);
@@ -1660,7 +2014,7 @@ impl<'a> Lookup<'a> {
             let mut declared = None;
             let has_body = |id: &String| view.unit(id).is_some_and(|u| !u.declared.is_abstract);
             let classes = self.inherited(f, scope, receiver, 0);
-            if has_separate_names(f) {
+            if has_nearest_call(f) {
                 // An overload can come from a class farther up than the nearest one of its name.
                 for class in classes {
                     for id in view.variants(&join(&class, name)) {
@@ -1729,6 +2083,9 @@ impl<'a> Lookup<'a> {
         );
         let mut certain = true;
         let separate = has_separate_names(f);
+        let nearest = has_nearest_call(f);
+        // In C# the bare name of a method is a reference to it.
+        let mentions = reference || f.language == Language::CSharp && s.kind == SiteKind::Read;
         let is_function = |id: &String| {
             view.unit(id)
                 .is_some_and(|u| matches!(u.kind, "function" | "method" | "class"))
@@ -1742,8 +2099,7 @@ impl<'a> Lookup<'a> {
                     && match unit.kind {
                         "function" | "method" => {
                             let args = args.iter().copied();
-                            reference
-                                || call && scoping::fits(f.language, unit.call_shape.as_ref(), args)
+                            mentions || call && scoping::accepts(f, s, unit, args)
                         }
                         _ => true,
                     }
@@ -1779,13 +2135,13 @@ impl<'a> Lookup<'a> {
                         .into_iter()
                         .filter(|id| view.unit(id).is_some_and(|u| u.declared.receiver.is_some()));
                     found.extensions.extend(extends.map(|id| (id, certain)));
-                    found.units.len() > before || call && separate && has_function
+                    found.units.len() > before || call && nearest && has_function
                 }
                 Level::Receiver(types) => {
                     let mut taken = false;
                     for ty in types {
                         let own = view.members(&ty, name);
-                        taken |= if call && separate {
+                        taken |= if call && separate || nearest && own.iter().any(is_function) {
                             own.iter().any(is_function)
                         } else {
                             own.iter().any(usable) || self.field(&ty, name).is_some()
@@ -1801,7 +2157,7 @@ impl<'a> Lookup<'a> {
                 }
             };
             if taken {
-                if !reference && (!call || separate || args.is_empty()) {
+                if !reference && (!call || nearest || args.is_empty()) {
                     return;
                 }
                 certain = false;
@@ -1861,6 +2217,30 @@ pub(in crate::resolve) fn has_separate_names(f: &File) -> bool {
     f.facts.scoping.as_ref().is_some_and(|s| s.separate_names)
 }
 
+/// Check whether a call means the nearest function of its name in a file's language.
+///
+/// Args:
+/// - `f`: The file.
+///
+/// Returns:
+/// [`crate::Scoping::nearest_call`], false without scoping.
+pub(in crate::resolve) fn has_nearest_call(f: &File) -> bool {
+    f.facts.scoping.as_ref().is_some_and(|s| s.nearest_call)
+}
+
+/// Check whether a library type can know nothing of the project.
+///
+/// Args:
+/// - `f`: File whose language has the type.
+/// - `ty`: Resolved name of the type.
+///
+/// Returns:
+/// [`crate::Scoping::is_platform_type`] for the type, false without scoping.
+pub(in crate::resolve) fn platform_type(f: &File, ty: &str) -> bool {
+    let scoping = f.facts.scoping.as_ref();
+    scoping.is_some_and(|scoping| (scoping.is_platform_type)(ty))
+}
+
 /// Check whether nothing can derive from a library type.
 ///
 /// Args:
@@ -1909,7 +2289,7 @@ impl View {
             let order = self.ancestors(is);
             let below = order.iter().any(|base| last(bare(base)) == last(wants))
                 || !indexed.0 && !indexed.1 && container(last(is)) == container(last(wants));
-            let answer = if is_unknown(&wanted) || is_top_type(wants) || below {
+            let answer = if is_unknown(&wanted) || scoping::is_top_type(wants) || below {
                 return ("reaches", format!("{id} extends {receiver}"));
             } else if is_final(file, is) && (indexed.1 || is_final(file, wants)) {
                 continue;
@@ -1921,7 +2301,7 @@ impl View {
                         continue;
                     }
                     (false, true)
-                        if !self.may_have_unread_subclass(wants) || is_platform_type(is) =>
+                        if !self.may_have_unread_subclass(wants) || platform_type(file, is) =>
                     {
                         continue;
                     }

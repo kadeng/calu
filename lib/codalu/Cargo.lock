@@ -143,10 +143,12 @@ dependencies = [
  "blake3",
  "codalu-cfamily",
  "codalu-core",
+ "codalu-csharp",
  "codalu-java",
  "codalu-kotlin",
  "codalu-python",
  "codalu-rust",
+ "codalu-tree",
  "codalu-typescript",
  "ignore",
  "rayon",
@@ -170,10 +172,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "codalu-csharp"
+version = "0.0.0"
+dependencies = [
+ "codalu-core",
+ "codalu-tree",
+ "tree-sitter",
+ "tree-sitter-c-sharp",
+]
+
+[[package]]
 name = "codalu-java"
 version = "0.0.0"
 dependencies = [
  "codalu-core",
+ "codalu-tree",
  "tree-sitter",
  "tree-sitter-java",
 ]
@@ -205,6 +218,13 @@ dependencies = [
  "codalu-core",
  "proc-macro2",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "codalu-tree"
+version = "0.0.0"
+dependencies = [
+ "tree-sitter",
 ]
 
 [[package]]
@@ -1692,6 +1712,16 @@ dependencies = [
  "cc",
  "regex",
  "streaming-iterator",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-c-sharp"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08c32d24994e063f731000657d74dec6910ee6b1bcffa5db3c8f5deba97e3830"
+dependencies = [
+ "cc",
  "tree-sitter-language",
 ]
 

@@ -29,7 +29,8 @@ pub(super) enum ParsedArg<'a> {
 ///
 /// Python supports keyword arguments (`name=value`) and `*`/`**` spreads; TypeScript
 /// and JavaScript use `...` spreads and treat `x = 1` as a positional assignment expression;
-/// Kotlin supports `name=value` and `*` spreads; Rust and Java have only positional arguments.
+/// Kotlin supports `name=value` and `*` spreads, and the C# adapter writes `name: value` as
+/// `name=value`; Rust and Java have only positional arguments.
 ///
 /// Args:
 /// - `lang`: Source language of the file containing the call site.
@@ -59,7 +60,7 @@ pub(super) fn parse_call_arg(lang: Language, raw: &str) -> ParsedArg<'_> {
                 ParsedArg::Positional(trimmed)
             }
         }
-        Language::Kotlin => {
+        Language::Kotlin | Language::CSharp => {
             if let Some(rest) = trimmed.strip_prefix('*') {
                 ParsedArg::Spread(rest.trim())
             } else if let Some((name, value)) = transfers::split_kwarg(trimmed) {

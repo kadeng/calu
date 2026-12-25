@@ -5,14 +5,15 @@
 
 mod text;
 
-use crate::{library, with_tree};
-use codalu_core::jvm::accessor_property;
+use crate::library;
+use codalu_core::jvm::{accessor_property, is_platform_type};
 use codalu_core::{
-    Access, CallShape, Facts, FunctionLiteral, LocalKind, Scope, Scoping, SiteKind, Unit, join,
+    Access, CallShape, Facts, FunctionLiteral, LocalKind, Scope, Scoping, SiteKind, Unit,
+    Visibility, join,
 };
-use std::collections::{BTreeMap, HashMap};
+use codalu_tree::{Node, field, named, of_kind, with_tree};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use text::class_name;
-use tree_sitter::Node;
 
 /// Extract the facts of one Java file.
 ///
@@ -23,22 +24,27 @@ use tree_sitter::Node;
 /// The file's facts. For a file with a syntax error, or one that nests too deeply,
 /// [`Facts::broken`] with the reason. The package is known in the first case.
 pub fn extract(text: &str) -> Facts {
-    let facts = with_tree(text, |root, problem| {
+    let language = tree_sitter_java::LANGUAGE.into();
+    let facts = with_tree(&language, text, |root, problem| {
         let mut walk = Walk {
             source: text,
             f: Facts::new(text),
             scoping: Scoping {
                 package: String::new(),
+                inner_packages: BTreeSet::new(),
+                shared_imports: vec![],
                 companions: BTreeMap::new(),
                 delegates: BTreeMap::new(),
                 generated: BTreeMap::new(),
                 literals: BTreeMap::new(),
                 library: library::call,
                 library_property: library::property,
-                function_type: library::function_type,
+                function_type: |name, _| library::function_type(name).map(str::to_owned),
                 implicit_package: library::implicit_package,
                 supertypes: library::supertypes,
                 is_final: library::is_final,
+                is_platform_type,
+                nearest_call: true,
                 separate_names: true,
             },
             owner: 0,
@@ -62,45 +68,6 @@ pub fn extract(text: &str) -> Facts {
         walk.f.finish(text)
     });
     facts.unwrap_or_else(|problem| Facts::broken(text, problem.message))
-}
-
-/// Find a part of a node by its name in the grammar.
-///
-/// Args:
-/// - `node`: The node.
-/// - `name`: Field name.
-///
-/// Returns:
-/// The first child with this name.
-fn field<'t>(node: Node<'t>, name: &str) -> Option<Node<'t>> {
-    node.child_by_field_name(name)
-}
-
-/// List the children of a node that mean something.
-///
-/// Args:
-/// - `node`: The node.
-///
-/// Returns:
-/// The named children in order, without comments.
-fn named<'t>(node: Node<'t>) -> impl Iterator<Item = Node<'t>> {
-    let mut cursor = node.walk();
-    let children: Vec<Node<'t>> = node.named_children(&mut cursor).collect();
-    children
-        .into_iter()
-        .filter(|child| !child.kind().ends_with("_comment"))
-}
-
-/// List the children of a kind.
-///
-/// Args:
-/// - `node`: The node.
-/// - `kind`: Kind in the grammar.
-///
-/// Returns:
-/// Those children in order.
-fn of_kind<'t>(node: Node<'t>, kind: &'static str) -> impl Iterator<Item = Node<'t>> {
-    named(node).filter(move |child| child.kind() == kind)
 }
 
 /// A parameter of a method, a constructor or a lambda.
@@ -371,6 +338,29 @@ impl<'t> Walk<'t> {
             let mut cursor = list.walk();
             list.children(&mut cursor).any(|part| part.kind() == word)
         })
+    }
+
+    /// Read which code can name a method or constructor.
+    ///
+    /// Args:
+    /// - `node`: The declaration.
+    ///
+    /// Returns:
+    /// What its modifiers say. Without one the package can, and for a method of an interface
+    /// any code.
+    fn visibility(&self, node: Node<'t>) -> Visibility {
+        let body = node.parent().map_or("", |body| body.kind());
+        if self.has(node, "private") {
+            Visibility::Class
+        } else if self.has(node, "protected") {
+            Visibility::Subclasses
+        } else if self.has(node, "public")
+            || matches!(body, "interface_body" | "annotation_type_body")
+        {
+            Visibility::Anywhere
+        } else {
+            Visibility::Package
+        }
     }
 
     /// Check whether a declaration has the annotation `@Override`.
@@ -729,6 +719,7 @@ impl<'t> Walk<'t> {
         let overrides = self.overrides(node);
         let is_fixed = self.has(node, "static") || self.has(node, "private");
         let is_native = self.has(node, "native");
+        let visibility = self.visibility(node);
         let parameters = self.parameters(field(node, "parameters"));
         let unit = &mut self.f.units[index];
         unit.returns.clone_from(&returns);
@@ -736,6 +727,7 @@ impl<'t> Walk<'t> {
         unit.declared.overrides = overrides;
         unit.declared.is_abstract = self.in_class && body.is_none() && !is_native;
         unit.declared.is_fixed = is_fixed;
+        unit.declared.visibility = visibility;
         // A file without a class around its methods is a program of its own.
         unit.declared.file_private = !self.in_class;
         if self.in_class && !is_fixed {
@@ -762,6 +754,7 @@ impl<'t> Walk<'t> {
     fn constructor(&mut self, node: Node<'t>) {
         let body = field(node, "body");
         let index = self.declare(node, self.name("constructor"), "method", body);
+        self.f.units[index].declared.visibility = self.visibility(node);
         self.annotations(node, index);
         // The class body is the parent, and the class the one after it.
         let class = node.parent().and_then(|body| body.parent());

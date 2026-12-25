@@ -70,7 +70,7 @@ describe('the context menu entry', () => {
     const { when } = contributes.menus['editor/context'].find((m: { command: string }) => m.command === 'calu.showCallers');
     const pattern = new RegExp(/=~ \/(.*)\/$/.exec(when)![1]);
     // `codalu --help`, "parse-check", names these extensions.
-    for (const name of ['.py', '.pyi', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.kt', '.kts', '.java', '.c', '.h', '.cc', '.cpp', '.cxx', '.hh', '.hpp', '.hxx', '.inl', '.ipp', '.cu', '.cuh']) expect(name).toMatch(pattern);
-    for (const name of ['.md', '.pyx', '.json', '.scala', '.rst', '.cs', '.css']) expect(name).not.toMatch(pattern);
+    for (const name of ['.py', '.pyi', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.kt', '.kts', '.java', '.cs', '.c', '.h', '.cc', '.cpp', '.cxx', '.hh', '.hpp', '.hxx', '.inl', '.ipp', '.cu', '.cuh']) expect(name).toMatch(pattern);
+    for (const name of ['.md', '.pyx', '.json', '.scala', '.rst', '.vb', '.css']) expect(name).not.toMatch(pattern);
   });
 });

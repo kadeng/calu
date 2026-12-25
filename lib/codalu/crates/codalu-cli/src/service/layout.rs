@@ -517,7 +517,7 @@ impl Layout {
     ///   directories on disk must be re-checked even if checkout files match),
     /// - any edited file changed its `imports`, `alternatives`, `specifiers`,
     ///   `exports`, `export_all`, `reexports`, `cjs_export`, `submodules`,
-    ///   `value_aliases`, the package of a Kotlin or Java file,
+    ///   `value_aliases`, the package of a Kotlin, Java or C# file,
     ///   `raw_config` (such as `tsconfig.json`), or `ts_config`
     ///   (or, when JS/TS re-exports exist, a JS/TS file's top-level names),
     /// - any edited file changed its `dependencies::import_sites` sequence or
@@ -526,7 +526,8 @@ impl Layout {
     /// - any edited `.rs` file changed its literal `include!` paths, inline
     ///   `mod` declarations, or (when configs reference `crate::*` across
     ///   multiple crates) unit/import names,
-    /// - with several projects, any edited Kotlin or Java file changed its top-level names, or
+    /// - with several projects, or without a package, any edited Kotlin, Java or C# file changed
+    ///   its top-level names, or
     /// - any edited file in multi-project mode, or any edited configuration
     ///   file when the previous snapshot has a Rust crate root other than `crate`
     ///   (`binary`, `bin.<name>`, or a test), changed its qualified `text_names`.
@@ -614,8 +615,9 @@ impl Layout {
                 || a.submodules != b.submodules
                 || a.value_aliases != b.value_aliases
                 || !same_package(a, b)
-                || !self.projects.is_empty()
-                    && file.language.is_jvm()
+                || (!self.projects.is_empty()
+                    || a.scoping.as_ref().is_some_and(|s| s.package.is_empty()))
+                    && file.language.has_packages()
                     && !super::packages::declared_names(file)
                         .eq(super::packages::declared_names(old))
                 || a.raw_config != b.raw_config
@@ -937,7 +939,7 @@ impl Layout {
     /// pass adds neither a link nor a gap.
     ///
     /// When `projects` is non-empty, resolves for each file in a language without a linker
-    /// of its own here (every one but Rust, Kotlin and Java) the absolute
+    /// of its own here (every one but Rust, Kotlin, Java and C#) the absolute
     /// imports, fallback alternatives, and [`text_names`] that are not already
     /// linked by an earlier pass (such as TypeScript `link_modules`): local
     /// project modules win over `depends_on` projects, a unique `depends_on`
@@ -1103,10 +1105,16 @@ impl Layout {
 /// - `b`: The other version's facts.
 ///
 /// Returns:
-/// `true` if both name the same package or have none.
+/// `true` if both name the same packages or have none, and give other files the same imports.
 fn same_package(a: &Facts, b: &Facts) -> bool {
-    let package = |facts: &Facts| facts.scoping.as_ref().map(|s| s.package.clone());
-    package(a) == package(b)
+    match (&a.scoping, &b.scoping) {
+        (Some(a), Some(b)) => {
+            a.package == b.package
+                && a.inner_packages == b.inner_packages
+                && a.shared_imports == b.shared_imports
+        }
+        (a, b) => a.is_none() && b.is_none(),
+    }
 }
 
 /// Check whether a project's module set supplies an absolute import or one of its parent modules.

@@ -17,12 +17,11 @@
 //! an open class.
 
 use super::{ImpactPlan, SiteKind, View, bare, join, last, matches_target, parent, rank};
-use crate::jvm::{is_platform_type, is_top_type};
 use crate::resolve::types::scoping::{
-    Found, has_separate_names, is_final, is_unknown, is_unnamed_library,
+    Found, has_separate_names, is_final, is_unknown, is_unnamed_library, platform_type,
 };
 use crate::resolve::{File, Site, scoping, types};
-use crate::{Access, Unit};
+use crate::{Access, Language, Unit, Visibility};
 
 /// An answer with its reason.
 type Answer = (&'static str, String);
@@ -90,10 +89,12 @@ impl View {
             && !has_separate_names(f)
             && !calls
             && s.kind != SiteKind::Reference;
+        // `new(1)` in C#, whose class is known only from its place.
+        let is_untyped_new = f.language == Language::CSharp && s.expr.ends_with(".new");
         let named = name == plan.member
             || is_property
             || plan.ctor && (s.access == Access::New || plan.names.contains(name))
-            || unit.kind == "class" && s.access == Access::New
+            || unit.kind == "class" && (s.access == Access::New || is_untyped_new)
             || self.spellings.get(target).is_some_and(|a| a.contains(name));
         if named && !self.is_scoped(target) && plan.present {
             return Some((kind, self.same_name_elsewhere(f, s, cache)));
@@ -102,10 +103,50 @@ impl View {
             let same = self.variants(&join(parent(target), plan.member));
             same.iter().any(|id| self.unit_kind(id) == Some("set"))
         };
-        if named && s.access != Access::New && !Self::can_use(unit, s, is_property, has_setter()) {
+        // The bare name of a C# method is a reference to it.
+        let is_function = matches!(unit.kind, "function" | "method") && !plan.ctor;
+        let is_method_group =
+            f.language == Language::CSharp && s.kind == SiteKind::Read && is_function;
+        if named
+            && s.access != Access::New
+            && !is_method_group
+            && !Self::can_use(unit, s, is_property, has_setter())
+        {
             return None;
         }
+        let kind = if is_method_group {
+            SiteKind::Reference
+        } else {
+            kind
+        };
+        if named
+            && f.language == Language::CSharp
+            && unit.declared.visibility == Visibility::Class
+            && plan.present
+            && !self.can_name(f, f.facts.scope_name(s.scope), target)
+        {
+            let class = parent(target);
+            return Some((kind, ("ruled_out", format!("private in {class}"))));
+        }
         let found = self.found_cached(cache, f, s);
+        if is_untyped_new
+            && named
+            && !found
+                .units
+                .iter()
+                .any(|(id, _)| self.is_same_class(id, plan.class) || id == target)
+        {
+            let is_open = found.receivers.iter().any(|(ty, _)| is_unknown(ty));
+            let takes = scoping::fits(
+                f.language,
+                unit.call_shape.as_ref(),
+                s.args.iter().map(|a| a.as_str()),
+            );
+            return (is_open && takes).then(|| {
+                let reason = "the class that new() builds here is not known";
+                (SiteKind::Construct, ("unknown", reason.into()))
+            });
+        }
         if !named || unit.declared.runs_on_call && name != plan.member {
             return self.selected_or_invoked(plan, f, s, &found, cache);
         }
@@ -117,13 +158,25 @@ impl View {
             return Some((kind, self.use_of_absent(plan, &found)));
         }
         // Java passes the object that a Kotlin function extends as the first argument.
-        let is_bridged = unit.declared.receiver.is_some() && has_separate_names(f);
+        // So does C# in `Texts.Format(store)` for the extension method `store.Format()`.
+        let is_static_form = f.language == Language::CSharp
+            && found
+                .receivers
+                .iter()
+                .any(|(ty, _)| self.is_same_class(ty, parent(target)));
+        let is_bridged =
+            unit.declared.receiver.is_some() && (has_separate_names(f) || is_static_form);
         let args = || {
             let args = s.args.iter().map(|a| a.as_str());
             args.skip(usize::from(is_bridged))
         };
         if plan.ctor {
-            if s.access == Access::New && !found.units.iter().any(|(id, _)| id == plan.class) {
+            if s.access == Access::New
+                && !found
+                    .units
+                    .iter()
+                    .any(|(id, _)| self.is_same_class(id, plan.class))
+            {
                 // `super(1)` in another class.
                 return None;
             }
@@ -154,7 +207,7 @@ impl View {
         }
         if calls
             && matches!(unit.kind, "function" | "method")
-            && !scoping::fits(f.language, unit.call_shape.as_ref(), args())
+            && !scoping::accepts(f, s, unit, args())
         {
             return Some((
                 kind,
@@ -175,7 +228,22 @@ impl View {
             self.plain_use(plan, name, is_property, &found)
         };
         let target_language = self.files[&self.defs[target].0].language;
-        if calls && !is_bridged && matches!(answer.0, "reaches" | "covered" | "unknown") {
+        if calls
+            && !is_bridged
+            && unit.declared.receiver.is_some()
+            && f.language == Language::CSharp
+            && answer.0 != "ruled_out"
+            && self.is_other_overload(f, s, target, parent(target))
+        {
+            answer = (
+                "ruled_out",
+                "the arguments' types fit another overload".into(),
+            );
+        }
+        if calls
+            && unit.declared.receiver.is_none()
+            && matches!(answer.0, "reaches" | "covered" | "unknown")
+        {
             let mut on: Vec<String> = found.receivers.iter().map(|(ty, _)| ty.clone()).collect();
             on.extend(
                 found
@@ -273,7 +341,7 @@ impl View {
     /// Ruled out if the use leads to something else for certain, else unknown.
     fn use_of_absent(&self, plan: &ImpactPlan<'_>, found: &Found) -> Answer {
         if let Some((id, true)) = found.units.first()
-            && !(plan.ctor && id == plan.class)
+            && !(plan.ctor && self.is_same_class(id, plan.class))
         {
             return ("ruled_out", format!("resolves to {id}"));
         }
@@ -426,12 +494,20 @@ impl View {
         ) {
             return None;
         }
-        if let Some((id, _)) = found.units.iter().find(|(id, _)| id == plan.class) {
+        if let Some((id, _)) = found
+            .units
+            .iter()
+            .find(|(id, _)| self.is_same_class(id, plan.class))
+        {
             return Some(("reaches", id.clone()));
         }
         let mut best = None;
         for (ty, _) in &found.receivers {
-            if self.members(ty, name).iter().any(|id| id == plan.class) {
+            if self
+                .members(ty, name)
+                .iter()
+                .any(|id| self.is_same_class(id, plan.class))
+            {
                 best = stronger(best, ("reaches", plan.class.to_owned()));
             }
             if !self.is_generated(plan.target, name) {
@@ -441,11 +517,11 @@ impl View {
             let has_body = |id: &String| self.unit(id).is_some_and(|u| !u.declared.is_abstract);
             let below = self.providers.get(ty).into_iter().flatten();
             if let Some(declaration) = declared.first()
-                && ty != plan.class
-                && below.into_iter().any(|c| c == plan.class)
+                && !self.is_same_class(ty, plan.class)
+                && below.into_iter().any(|c| self.is_same_class(c, plan.class))
             {
                 best = stronger(best, ("covered", declaration.clone()));
-            } else if ty == plan.class && !declared.iter().any(has_body) {
+            } else if self.is_same_class(ty, plan.class) && !declared.iter().any(has_body) {
                 best = stronger(
                     best,
                     ("reaches", format!("{name} is made from the constructor")),
@@ -571,8 +647,7 @@ impl View {
                 u.declared.receiver.is_none()
                     && if matches!(u.kind, "function" | "method") {
                         let args = s.args.iter().map(|a| a.as_str());
-                        calls && scoping::fits(f.language, u.call_shape.as_ref(), args)
-                            || s.kind == SiteKind::Reference
+                        calls && scoping::accepts(f, s, u, args) || s.kind == SiteKind::Reference
                     } else {
                         !calls
                     }
@@ -600,7 +675,9 @@ impl View {
         let target = plan.target;
         let mut best = None;
         for (id, certain) in &found.units {
-            if id == target || matches_target(id, target) {
+            // Two classes of one name are different ones in C#.
+            let is_target = plan.unit.kind != "class" && matches_target(id, target);
+            if id == target || is_target {
                 let answer = if *certain {
                     ("reaches", target.to_owned())
                 } else {
@@ -648,7 +725,11 @@ impl View {
                 .receivers
                 .iter()
                 .map(|(ty, _)| bare(ty))
-                .filter(|ty| self.ancestors(ty).iter().any(|c| c == plan.class))
+                .filter(|ty| {
+                    self.ancestors(ty)
+                        .iter()
+                        .any(|c| self.is_same_class(c, plan.class))
+                })
                 .collect();
             if below.len() > 1 && best.as_ref().is_some_and(|answer| answer.0 == "ruled_out") {
                 best = Some(("reaches", format!("several classes below {}", plan.class)));
@@ -732,12 +813,32 @@ impl View {
         if !self.bases.contains_key(base) {
             return self.member_of_library_type(f, base, target);
         }
+        let shows = self.unit(target).map(|u| u.declared.visibility);
+        if shows == Some(Visibility::Interface)
+            && self.unit(base).is_some_and(|u| !u.declared.is_interface)
+        {
+            return ("ruled_out", "only the interface has this member".into());
+        }
         if let Some(id) = self.fixed_before(base, target) {
             return ("ruled_out", format!("different member {id}"));
         }
         let own = self.run_by(base, target);
         if own.iter().any(|id| id == target) {
             return ("reaches", target.to_owned());
+        }
+        let is_code = |id: &String| {
+            matches!(
+                self.unit_kind(id),
+                Some("function" | "method" | "get" | "set")
+            )
+        };
+        if own.is_empty()
+            && f.language == Language::CSharp
+            && self.members(base, member).iter().any(is_code)
+            && self.ancestors(class).iter().any(|c| c == base)
+        {
+            // `Save(string)` in a subclass is no overload for an object of the base class.
+            return ("ruled_out", format!("{base} has other methods of the name"));
         }
         let below = self.providers.get(base).into_iter().flatten();
         if below
@@ -805,10 +906,10 @@ impl View {
             return ("unknown", format!("{ty} may be {class}"));
         }
         let is_fixed = self.unit(target).is_some_and(|u| u.declared.is_fixed);
-        if !is_fixed && below().any(|c| self.may_be(f, c, ty)) || is_top_type(ty) {
+        if !is_fixed && below().any(|c| self.may_be(f, c, ty)) || scoping::is_top_type(ty) {
             return ("unknown", format!("{class} may be a {ty}"));
         }
-        if self.may_have_unread_subclass(class) && !is_platform_type(ty) {
+        if self.may_have_unread_subclass(class) && !platform_type(f, ty) {
             return ("unknown", format!("{ty} may derive from {class}"));
         }
         ("ruled_out", format!("{class} is no {ty}"))
@@ -827,13 +928,31 @@ impl View {
         let known = f.facts.scoping.as_ref().map(|scoping| scoping.supertypes);
         self.ancestors(class)
             .iter()
-            .filter(|base| !self.bases.contains_key(*base) && !is_top_type(base))
+            .filter(|base| !self.bases.contains_key(*base) && !scoping::is_top_type(base))
             .any(
                 |base| match known.and_then(|known| known(last(bare(base)))) {
                     Some(above) => last(bare(base)) == last(ty) || above.contains(&last(ty)),
                     None => true,
                 },
             )
+    }
+
+    /// Check whether a class has a base class of which nothing is known.
+    ///
+    /// Args:
+    /// - `f`: File whose language the class is written in.
+    /// - `class`: Qualified class ID, or an empty text outside every class.
+    ///
+    /// Returns:
+    /// True if one of its ancestors is neither indexed nor in the table of library types.
+    pub(in crate::resolve) fn has_unlisted_base(&self, f: &File, class: &str) -> bool {
+        let known = f.facts.scoping.as_ref().map(|scoping| scoping.supertypes);
+        !class.is_empty()
+            && self
+                .ancestors(class)
+                .iter()
+                .filter(|base| !self.bases.contains_key(*base) && !scoping::is_top_type(base))
+                .any(|base| known.and_then(|known| known(last(bare(base)))).is_none())
     }
 
     /// Check whether a class has a base class without an indexed declaration.
@@ -846,7 +965,7 @@ impl View {
     fn has_unread_base(&self, class: &str) -> bool {
         self.ancestors(class)
             .iter()
-            .any(|base| !self.bases.contains_key(base) && !is_top_type(base))
+            .any(|base| !self.bases.contains_key(base) && !scoping::is_top_type(base))
     }
 
     /// Check whether code outside the indexed files may derive from a class.
@@ -919,8 +1038,12 @@ impl View {
                 self.unit(id).is_some_and(|u| {
                     u.declared.receiver.is_none()
                         && if matches!(u.kind, "function" | "method") {
-                            s.kind != SiteKind::Read
-                                && scoping::fits(f.language, u.call_shape.as_ref(), args())
+                            if s.kind == SiteKind::Read {
+                                // `Run(Save)` names the method and calls it later.
+                                f.language == Language::CSharp
+                            } else {
+                                scoping::accepts(f, s, u, args())
+                            }
                         } else {
                             u.kind != "set"
                         }

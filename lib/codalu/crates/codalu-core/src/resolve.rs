@@ -239,6 +239,14 @@ pub struct View {
     values: Arc<Set<String>>,
     /// Bare names of everything declared in a class in those files.
     members: Arc<Set<String>>,
+    /// Package and name of each extension method that is declared in a static class.
+    extension_methods: Arc<Map<String, Vec<String>>>,
+    /// Classes among the names in [`File::namespaces`], as written there.
+    opened_classes: Arc<Set<String>>,
+    /// Bare names of everything in [`View::packages`].
+    public_names: Arc<Set<String>>,
+    /// Class with several parts to all its parts.
+    parts: Arc<Map<String, Vec<String>>>,
     /// Bare name to its units in C, C++ and CUDA files.
     named: Arc<Map<String, Vec<String>>>,
     /// Names, without directories, of the files those files include.
@@ -891,6 +899,10 @@ impl View {
             callables: self.callables.clone(),
             values: self.values.clone(),
             members: self.members.clone(),
+            extension_methods: self.extension_methods.clone(),
+            opened_classes: self.opened_classes.clone(),
+            public_names: self.public_names.clone(),
+            parts: self.parts.clone(),
             named: self.named.clone(),
             included: self.included.clone(),
             obligations: self.obligations.clone(),
@@ -1103,6 +1115,10 @@ impl View {
             callables: Arc::new(tables.callables),
             values: Arc::new(tables.values),
             members: Arc::new(tables.members),
+            extension_methods: Arc::new(tables.extension_methods),
+            opened_classes: Arc::default(),
+            public_names: Arc::default(),
+            parts: Arc::new(tables.parts),
             named: Arc::new(by_name.named),
             included: Arc::new(by_name.included),
             obligations: Arc::default(),
@@ -1126,17 +1142,32 @@ impl View {
             checkout: std::path::PathBuf::new(),
             qualified_config_names: false,
         };
+        v.index_opened_classes();
         for (n, (p, i)) in v.defs.iter() {
             let f = &v.files[p];
             let u = &f.facts.units[*i];
             if u.kind == "class" {
                 let written = u.bases.iter();
                 let b = written
-                    .map(|s| v.resolve(f, parent(&u.name), bare(s)))
+                    .map(|s| {
+                        let args = types::generic(s).map(|(_, args)| types::parts(args, ',').len());
+                        v.type_name(f, parent(&u.name), bare(s), args.unwrap_or(0))
+                    })
                     .chain(v.shared_declaration(f, u))
                     .collect();
                 Arc::make_mut(&mut v.bases).insert(n.clone(), b);
             }
+        }
+        for ids in v.parts.values() {
+            // Each part of a class has the base classes that any of them names.
+            let mut all: Vec<String> = vec![];
+            for base in ids.iter().filter_map(|id| v.bases.get(id)).flatten() {
+                if !all.contains(base) {
+                    all.push(base.clone());
+                }
+            }
+            let bases = Arc::make_mut(&mut v.bases);
+            bases.extend(ids.iter().map(|id| (id.clone(), all.clone())));
         }
         // Promote runtime generic class aliases (e.g. `StrQueue = ChangeQueue[str]`)
         // into value aliases so importing and calling `StrQueue()` resolves to `ChangeQueue`.
@@ -1249,9 +1280,9 @@ impl View {
             .collect();
         let mut orders = Map::new();
         for class in v.bases.keys() {
-            if linearize(class, &v.bases, &mut orders, 0).is_none() {
-                let is_jvm = v.files[&v.defs[class].0].language.is_jvm();
-                if is_jvm && let Some(order) = subclasses_first(class, &v.bases) {
+            if linearize(class, &v.bases, &v.parts, &mut orders, 0).is_none() {
+                let is_scoped = v.files[&v.defs[class].0].facts.scoping.is_some();
+                if is_scoped && let Some(order) = subclasses_first(class, &v.bases, &v.parts) {
                     orders.insert(class.clone(), order);
                     continue;
                 }
@@ -1892,6 +1923,7 @@ impl View {
             if let Some(b) = self.bases.get(&n) {
                 todo.extend(b.iter().rev().cloned());
             }
+            todo.extend(self.parts.get(&n).into_iter().flatten().cloned());
             result.push(n);
         }
         Cow::Owned(result)
@@ -2930,17 +2962,22 @@ impl View {
 /// Put a class and everything it derives from in an order in which each class comes before its
 /// base classes.
 ///
-/// Java and Kotlin let two classes name the same interfaces in different orders, for which there
-/// is no C3 order.
+/// Java, Kotlin and C# let two classes name the same interfaces in different orders, for which
+/// there is no C3 order.
 ///
 /// Args:
 /// - `class`: Qualified class ID.
 /// - `bases`: Direct base classes in declaration order.
+/// - `parts`: Class with several parts to all of them. They stand side by side.
 ///
 /// Returns:
 /// The order, in which the first of two unrelated base classes comes first. `None` if a class
 /// derives from itself.
-fn subclasses_first(class: &str, bases: &Map<String, Vec<String>>) -> Option<Vec<String>> {
+fn subclasses_first(
+    class: &str,
+    bases: &Map<String, Vec<String>>,
+    parts: &Map<String, Vec<String>>,
+) -> Option<Vec<String>> {
     // Each entry is a class and whether its base classes are done.
     let mut todo = vec![(class, false)];
     let mut open: Vec<&str> = vec![];
@@ -2959,7 +2996,24 @@ fn subclasses_first(class: &str, bases: &Map<String, Vec<String>>) -> Option<Vec
         }
     }
     done.reverse();
-    Some(done)
+    Some(
+        done.iter()
+            .flat_map(|name| all_parts(name, parts))
+            .collect(),
+    )
+}
+/// List a class with its other parts.
+///
+/// Args:
+/// - `class`: Qualified class ID.
+/// - `parts`: Class with several parts to all of them.
+///
+/// Returns:
+/// The class first, then the others.
+fn all_parts(class: &str, parts: &Map<String, Vec<String>>) -> Vec<String> {
+    let others = parts.get(class).into_iter().flatten();
+    let others = others.filter(|other| *other != class).cloned();
+    std::iter::once(class.to_owned()).chain(others).collect()
 }
 /// Compute the C3 linearization (method resolution order) of `class`, preserving
 /// local base precedence and treating unindexed external classes as leaf nodes.
@@ -2969,6 +3023,7 @@ fn subclasses_first(class: &str, bases: &Map<String, Vec<String>>) -> Option<Vec
 /// Args:
 /// - `class`: Qualified class or trait ID whose lookup order is requested.
 /// - `bases`: Direct base classes/traits in declaration order.
+/// - `parts`: Class with several parts to all of them. They stand side by side.
 /// - `memo`: Shared memoization cache populated on successful merges.
 /// - `depth`: Current recursion depth, starting at 0.
 ///
@@ -2977,6 +3032,7 @@ fn subclasses_first(class: &str, bases: &Map<String, Vec<String>>) -> Option<Vec
 fn linearize(
     class: &str,
     bases: &Map<String, Vec<String>>,
+    parts: &Map<String, Vec<String>>,
     memo: &mut Map<String, Vec<String>>,
     depth: usize,
 ) -> Option<Vec<String>> {
@@ -2991,10 +3047,10 @@ fn linearize(
     };
     let mut sequences = vec![];
     for p in parents {
-        sequences.push(linearize(p, bases, memo, depth + 1)?);
+        sequences.push(linearize(p, bases, parts, memo, depth + 1)?);
     }
     sequences.push(parents.clone());
-    let mut order = vec![class.to_owned()];
+    let mut order = all_parts(class, parts);
     loop {
         sequences.retain(|s| !s.is_empty());
         if sequences.is_empty() {

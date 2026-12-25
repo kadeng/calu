@@ -44,7 +44,7 @@ below the paths and prints a summary per language.
 
 options:
   --no-ignore      also read hidden files and files that .gitignore excludes
-  --only LANG      python, typescript, rust, kotlin, java or cpp
+  --only LANG      python, typescript, rust, kotlin, java, csharp or cpp
   --jsonl FILE     write one JSON object per file to FILE
   --list N         print the first N files that are not clean (default 20)
   --jobs N         number of worker threads (default: one per core)
@@ -65,6 +65,8 @@ enum Language {
     Kotlin,
     /// Java sources (`.java`).
     Java,
+    /// C# sources (`.cs`).
+    Csharp,
     /// C, C++ and CUDA sources and headers.
     Cpp,
 }
@@ -225,6 +227,7 @@ fn parse_options(arguments: &[String]) -> Result<Options, String> {
                     "rust" => Language::Rust,
                     "kotlin" => Language::Kotlin,
                     "java" => Language::Java,
+                    "csharp" => Language::Csharp,
                     "cpp" => Language::Cpp,
                     other => return Err(format!("unknown language {other:?}")),
                 });
@@ -270,6 +273,7 @@ fn language_of(path: &Path) -> Option<Language> {
         Some("rs") => Some(Language::Rust),
         Some("kt" | "kts") => Some(Language::Kotlin),
         Some("java") => Some(Language::Java),
+        Some("cs") => Some(Language::Csharp),
         Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs") => {
             Some(Language::Typescript)
         }
@@ -490,17 +494,18 @@ fn parse(bytes: &[u8], path: &Path, language: Language) -> Parsed {
                 },
             }
         }
-        Language::Kotlin | Language::Java => {
+        Language::Kotlin | Language::Java | Language::Csharp => {
             let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
             let Ok(text) = std::str::from_utf8(bytes) else {
                 return undecodable("invalid UTF-8".into());
             };
             let script = path.extension().is_some_and(|extension| extension == "kts");
-            let result = if language == Language::Java {
-                codalu_java::check(text).map_err(|problem| (problem.offset, problem.message))
-            } else {
-                let result = codalu_kotlin::check(text, script);
-                result.map_err(|problem| (problem.offset, problem.message))
+            let of_tree = |problem: codalu_tree::Problem| (problem.offset, problem.message);
+            let result = match language {
+                Language::Java => codalu_java::check(text).map_err(of_tree),
+                Language::Csharp => codalu_csharp::check(text).map_err(of_tree),
+                _ => codalu_kotlin::check(text, script)
+                    .map_err(|problem| (problem.offset, problem.message)),
             };
             match result {
                 Ok(total) => Parsed {
@@ -636,6 +641,7 @@ fn parse_check(options: &Options) -> Result<(), String> {
         Language::Rust,
         Language::Kotlin,
         Language::Java,
+        Language::Csharp,
         Language::Cpp,
     ] {
         let of_language: Vec<&Record> = records

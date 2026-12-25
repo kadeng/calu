@@ -301,7 +301,7 @@
         },
         {
           "command": "calu.showCallers",
-          "when": "editorTextFocus && resourceScheme == file && resourceExtname =~ /^\\.(pyi?|[cm]?[jt]s|[jt]sx|rs|kts?|java|cuh?|c|h|cc|hh|[ch](pp|xx)|inl|ipp)$/",
+          "when": "editorTextFocus && resourceScheme == file && resourceExtname =~ /^\\.(pyi?|[cm]?[jt]s|[jt]sx|rs|kts?|java|cs|cuh?|c|h|cc|hh|[ch](pp|xx)|inl|ipp)$/",
           "group": "9_calu@3"
         },
         {

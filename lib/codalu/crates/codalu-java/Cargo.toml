@@ -9,5 +9,6 @@ repository.workspace = true
 
 [dependencies]
 codalu-core.workspace = true
+codalu-tree.workspace = true
 tree-sitter = "=0.27.3"
 tree-sitter-java = "=0.23.5"

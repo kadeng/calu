@@ -1,9 +1,9 @@
 //! Write names, types and expressions in the form that the lookups of `codalu-core` read.
 
-use super::{Walk, field, named};
+use super::Walk;
 use crate::library;
 use codalu_core::join;
-use tree_sitter::Node;
+use codalu_tree::{Node, field, named};
 
 /// Longest normalized expression in bytes. A longer one counts as unknown.
 const MAX_VALUE: usize = 4_000;

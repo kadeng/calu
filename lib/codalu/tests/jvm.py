@@ -1,15 +1,16 @@
-"""Helpers for the tests of Kotlin and Java projects.
+"""Helpers for the tests of Kotlin, Java and C# projects.
 
 A unit is named after its package, its file and its place in the file: ``save`` in
 ``Store.kt`` of the package ``shop`` is ``shop.StoreKt.save``, and in ``Store.java`` it is
-``shop.StoreJava.Store.save``. Importing this module adds nothing to what ``scenario`` does.
+``shop.StoreJava.Store.save``. C# files are named like those of Java, with ``Cs``. Importing
+this module adds nothing to what ``scenario`` does.
 """
 
 import re
 
 from scenario import Scenario
 
-_FILE = re.compile(r"^.*?(?:Kt|Java)\.")
+_FILE = re.compile(r"^.*?(?:Kt|Java|Cs)\.")
 """Package and file of a unit's name."""
 
 

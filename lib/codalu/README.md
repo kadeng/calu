@@ -258,6 +258,7 @@ cross-language bindings, and config scanners cover:
 | --- | --- |
 | Python and `.pyi` stubs | Imports, re-exports, decorators and functions passed as values. For `sorted(items, key=score)`, Codalu finds the code that chose `score`. |
 | TypeScript and JavaScript, including TSX and JSX | Relative imports, `tsconfig.json` `paths`/`baseUrl`, barrel exports, interfaces, structural `type` aliases, property signatures, accessors, and inline `// codalu: implements` annotations. A class can supply an interface without an `implements` clause. |
+| C# | Namespaces and `global using`, `partial` classes, extension methods, constructors with `new(...)`, properties, indexers, operators, lambdas and LINQ, overloads by argument types, and every branch of `#if`. See [below](#c). |
 | C, C++ and CUDA | Every whole word outside comments and strings, prototypes and definitions as one function, and `clangd` for what a name means. See [below](#c-c-and-cuda). |
 | Java | Packages, imports and static imports, inheritance, constructors, records, enums, lambdas and streams, overloads by argument types, and calls between Java and Kotlin. See [below](#java). |
 | Kotlin and `.kts` scripts | Packages and imports, implicit receivers, extension functions, properties with accessors, operators, delegation, and calls through interfaces. See [below](#kotlin-packages-receivers-and-overloads). |
@@ -424,6 +425,37 @@ These are the limits:
 - **Record patterns don't count as uses of the accessors**, only of the record.
 - **`@JvmName` isn't read**, so Java calls of a Kotlin function with another name there are missed.
 - **Syntax that is new in Java 25** (`import module`, code before `super()`) makes a file a coverage gap.
+
+### C#
+
+C# uses the same rules as Kotlin and Java, with a namespace as the package. `Save` of the class `Store` in
+`Store.cs` with `namespace Shop` is `Shop.StoreCs.Store.Save`. A constructor is a unit named `constructor`,
+also one in the header of a class or record. A property is a unit if it has code or another class can supply
+it, and a setter with code is one of its own. An indexer is called `Item`, an operator `op_Addition` and so on.
+
+| What the code does | How Codalu answers |
+| --- | --- |
+| `shape.Draw()` | `covered` for each class that implements `IShape`, and for each `override`. A method with `new`, or without either word, is another method. |
+| `Clock.Now()` | The class in the nearest namespace: the one around the call, then those around that, then the opened ones. A `global using` opens a namespace for every file. |
+| `rule.Check()` for a `Rule<int>` | Only the method of `Rule<T>`. `Rule` and `Rule<T, TValue>` are other classes, and methods can differ in their type parameters too. |
+| `store.Load()` for a `partial class` | The files of the class share their members, base classes and uses. |
+| `money.Show()` | A method of `Money` first, then the extension methods in the namespaces the file opens. `Formats.Show(money)` reaches them too. |
+| `Print(1)`, `Print(time, brief: true)` | One overload, if the types of the arguments are known for certain. Names and default values count, `int?` is another type than `int`, and a private overload is none for other classes. |
+| `Point point = new(1)`, `Take(new(1))` | The constructor of the class that the place asks for. |
+| `Run(store.Save)`, `store.Changed += Later` | The method is a use, although nothing calls it there. |
+| `foreach`, `using`, `a + b`, `store[1]` | `GetEnumerator`, `Dispose`, `op_Addition` and `Item` are used. |
+| `#if DEBUG` … `#else` … `#endif` | All branches are read, because the build decides which one counts. If a branch cuts through a declaration, the words of the others are `unknown` uses. |
+
+Codalu doesn't run `dotnet` and doesn't read assemblies. These are the limits:
+
+- **Project files aren't read.** A name that only `<Using Include="..." />` in a `.csproj` file opens stays
+  `unknown`. In a checkout with several projects, a `global using` counts for all of them.
+- **Visual Basic, F#, Razor and `.cshtml` files aren't read.** Each one in a project with C# code is a coverage gap.
+- **`dynamic`, reflection and source generators aren't seen.**
+- **Conversions, `ToString`, `Equals`, `GetHashCode` and finalizers have no rows.** Nothing in the source shows where
+  a conversion runs. They're listed under `bindings` as `convention.<name>`.
+- **The type of a generic result is mostly unknown.** After `store.Kept()` with `T Kept<T>(this T value)`, calls are
+  `unknown`.
 
 ### C, C++ and CUDA
 
@@ -762,7 +794,7 @@ also builds its own crate docs.
 ## Adding a language
 
 [Adding a language to Codalu](ADDING_A_LANGUAGE.md) walks through a re-export
-edit from parser to caller lookup, compares the Python, TypeScript, Rust, Kotlin, and Java
+edit from parser to caller lookup, compares the Python, TypeScript, Rust, Kotlin, Java, and C#
 adapters, and shows how to test a new one. This checkout also ships the
 `codalu-add-language` skill for Codex, Claude, and Antigravity.
 

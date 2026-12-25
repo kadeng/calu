@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/codalu-python", "crates/codalu-typescript", "crates/codalu-cli", "crates/codalu-core", "crates/codalu-rust", "crates/codalu-kotlin", "crates/codalu-cfamily", "crates/codalu-java"]
+members = ["crates/codalu-python", "crates/codalu-typescript", "crates/codalu-cli", "crates/codalu-core", "crates/codalu-rust", "crates/codalu-kotlin", "crates/codalu-cfamily", "crates/codalu-java", "crates/codalu-csharp", "crates/codalu-tree"]
 
 [workspace.package]
 version = "0.0.0"
@@ -14,6 +14,8 @@ codalu-core = { path = "crates/codalu-core" }
 codalu-kotlin = { path = "crates/codalu-kotlin" }
 codalu-cfamily = { path = "crates/codalu-cfamily" }
 codalu-java = { path = "crates/codalu-java" }
+codalu-csharp = { path = "crates/codalu-csharp" }
+codalu-tree = { path = "crates/codalu-tree" }
 codalu-python = { path = "crates/codalu-python" }
 codalu-rust = { path = "crates/codalu-rust" }
 codalu-typescript = { path = "crates/codalu-typescript" }

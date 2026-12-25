@@ -776,7 +776,7 @@ function buildJudgingEntries(attached: boolean, modeOff: boolean): HTMLElement {
     el(
       'div',
       'menu-note',
-      'Recommended: "Units" for Python, TypeScript, JavaScript, Rust, Kotlin, Java, C, C++ and CUDA, if Calu has its Codalu program (install.sh builds it). Without it, "Units" judges each file whole.',
+      'Recommended: "Units" for Python, TypeScript, JavaScript, Rust, Kotlin, Java, C#, C, C++ and CUDA, if Calu has its Codalu program (install.sh builds it). Without it, "Units" judges each file whole.',
       { role: 'presentation' },
     ),
   );

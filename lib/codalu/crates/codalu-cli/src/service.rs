@@ -66,7 +66,7 @@ const LIMITS: &[&str] = &[
 ///
 /// Returns:
 /// `true` for a case-sensitive extension handled by a source or config adapter
-/// (`.rs`, `.kt`, `.kts`, `.java`, `.py`, `.pyi`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mts`, `.cts`, `.mjs`,
+/// (`.rs`, `.kt`, `.kts`, `.java`, `.cs`, `.py`, `.pyi`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mts`, `.cts`, `.mjs`,
 /// `.cjs`, `.yaml`, `.yml`, `.json`, `.xml`, and those of C, C++ and CUDA).
 fn supported(p: &Path) -> bool {
     if codalu_core::Language::from_path(&p.to_string_lossy()).is_c_family() {
@@ -77,6 +77,7 @@ fn supported(p: &Path) -> bool {
         Some(
             "rs" | "kt"
                 | "java"
+                | "cs"
                 | "kts"
                 | "py"
                 | "pyi"
@@ -95,24 +96,27 @@ fn supported(p: &Path) -> bool {
         )
     )
 }
-/// Say whether a file is in a language that Codalu does not read and that can use Kotlin and Java code.
+/// Say which code a file can use, if it is in a language that Codalu does not read.
 ///
 /// Args:
 /// - `p`: Candidate file path.
 ///
 /// Returns:
-/// `true` for the sources of the other languages that compile to the same class files.
-fn calls_jvm(p: &Path) -> bool {
-    matches!(
-        p.extension().and_then(|e| e.to_str()),
-        Some("scala" | "groovy")
-    )
+/// The languages of that code, for the sources of the others that run on the same platform:
+/// Scala and Groovy beside Java, and Visual Basic, F# and the pages of ASP.NET beside C#.
+fn unread_caller_of(p: &Path) -> Option<&'static [codalu_core::Language]> {
+    use codalu_core::Language::{CSharp, Java, Kotlin};
+    match p.extension().and_then(|e| e.to_str())? {
+        "scala" | "groovy" => Some(&[Kotlin, Java]),
+        "vb" | "fs" | "razor" | "cshtml" => Some(&[CSharp]),
+        _ => None,
+    }
 }
 /// Derive the unprefixed module name for a file relative to its import root.
 ///
 /// Configuration files live under `@config/<path>` so a config file such as
 /// `app.yaml` cannot collide with a source module such as `app.py`. Rust files
-/// follow crate module conventions (`codalu_rust::module`). A Kotlin or Java file's
+/// follow crate module conventions (`codalu_rust::module`). A Kotlin, Java or C# file's
 /// name lacks its package here, which only its text has; `packages::name_modules`
 /// adds it. For Python and
 /// JS/TS, the final extension is stripped, a trailing `/__init__` collapses to
@@ -135,6 +139,9 @@ fn module(p: &str) -> String {
     }
     if p.ends_with(".java") {
         return codalu_java::module(p, "");
+    }
+    if p.ends_with(".cs") {
+        return codalu_csharp::module(p, "");
     }
     if codalu_core::Language::from_path(p).is_c_family() {
         return codalu_cfamily::module(p);
@@ -603,6 +610,8 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
                 codalu_kotlin::extract(text, path.ends_with(".kts"))
             } else if language == codalu_core::Language::Java {
                 codalu_java::extract(text)
+            } else if language == codalu_core::Language::CSharp {
+                codalu_csharp::extract(text)
             } else if language.is_c_family() {
                 codalu_cfamily::extract(text, path)
             } else if path.ends_with(".xml") {
@@ -711,8 +720,8 @@ struct Snapshot {
     /// Directory-walk and file-read coverage gaps (I/O failures, skipped symlinks,
     /// and non-UTF8 filenames) inherited by overlays unless overwritten.
     scan_gaps: Vec<V>,
-    /// Files that may use Kotlin or Java code and that Codalu does not read ([`calls_jvm`]). Each is a
-    /// coverage gap as long as the snapshot has a Kotlin or Java file.
+    /// Files that Codalu does not read and that may use code it reads ([`unread_caller_of`]). Each
+    /// is a coverage gap as long as the snapshot has a file of such a language.
     unread: Vec<String>,
     /// Link and dependency coverage gaps for this snapshot's module graph,
     /// carried forward unchanged whenever `restore_links` reuses prior links.
@@ -951,7 +960,10 @@ impl Snapshot {
                             gaps.push(json!({"path": rel, "cause": "symlink skipped"}));
                         }
                     }
-                    Ok(e) if e.file_type().is_some_and(|t| t.is_file()) && calls_jvm(e.path()) => {
+                    Ok(e)
+                        if e.file_type().is_some_and(|t| t.is_file())
+                            && unread_caller_of(e.path()).is_some() =>
+                    {
                         let rel = e.path().strip_prefix(&root).unwrap();
                         unread.push(rel.to_string_lossy().replace('\\', "/"));
                     }
@@ -1046,10 +1058,12 @@ impl Snapshot {
         // standing deterministic scan gaps (such as skipped symlinks or non-UTF8 paths)
         // are carried in `scan_gaps` without disabling incremental updates.
         unread.sort_unstable();
-        if files.values().any(|f| f.language.is_jvm()) {
-            let cause = "in a language Codalu does not read, and may use the Kotlin or Java code";
-            gaps.extend(unread.iter().map(|p| json!({"path":p,"cause":cause})));
-        }
+        gaps.extend(unread.iter().filter_map(|p| {
+            let used = unread_caller_of(Path::new(p))?;
+            let cause = "in a language Codalu does not read, and may use the code of this project";
+            let is_gap = files.values().any(|f| used.contains(&f.language));
+            is_gap.then(|| json!({"path":p,"cause":cause}))
+        }));
         let io_clean = !gaps.iter().any(|g| g.get("io").is_some());
         let reused = io_clean
             && base.is_some_and(|previous| {

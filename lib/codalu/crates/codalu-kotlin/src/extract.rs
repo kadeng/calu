@@ -7,11 +7,11 @@ mod text;
 
 use crate::library;
 use crate::syntax::{Kind, Node, Tree, with_tree};
-use codalu_core::jvm::accessor_property;
+use codalu_core::jvm::{accessor_property, is_platform_type};
 use codalu_core::{
     Access, CallShape, Facts, FunctionLiteral, LocalKind, Scope, Scoping, SiteKind, Unit, join,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use text::identifier;
 
@@ -33,16 +33,20 @@ pub fn extract(text: &str, script: bool) -> Facts {
             .map_or_else(String::new, |name| text::path(tree, name));
         let scoping = Scoping {
             package,
+            inner_packages: BTreeSet::new(),
+            shared_imports: vec![],
             companions: BTreeMap::new(),
             delegates: BTreeMap::new(),
             generated: BTreeMap::new(),
             literals: BTreeMap::new(),
             library: library::call,
             library_property: library::property,
-            function_type: |_| None,
+            function_type: |_, _| None,
             implicit_package: |_| None,
             supertypes: |_| None,
             is_final: library::is_final,
+            is_platform_type,
+            nearest_call: false,
             separate_names: false,
         };
         if let Some(problem) = problem {

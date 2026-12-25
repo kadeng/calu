@@ -1,4 +1,4 @@
-//! Name the modules of Kotlin and Java files and connect their packages.
+//! Name the modules of Kotlin, Java and C# files and connect their packages.
 //!
 //! Such a file belongs to the package its header names, wherever it lies. Every file of the
 //! package sees the others' top-level names, and `import a.b.*` opens another package. So a
@@ -6,27 +6,28 @@
 
 use crate::protocol::Project;
 use codalu_core::resolve::Files;
+use codalu_core::{Language, join};
 use std::collections::{BTreeMap as Map, BTreeSet};
 use std::sync::Arc;
 
-/// Give each Kotlin and Java file its module name.
+/// Give each Kotlin, Java and C# file its module name.
 ///
-/// The name is package and file name (`codalu_kotlin::module`, `codalu_java::module`). Several files can have the
+/// The name is package and file name (`codalu_kotlin::module` and its like). Several files can have the
 /// same one: one `Platform.kt` per target of a multiplatform project, one `Main.kt` per
 /// Gradle module. Each of them gets its directory added, so that none hides the other. A file
 /// at the top has none.
 ///
 /// Args:
-/// - `files`: Files of one project. Only `module` of Kotlin and Java files is changed.
+/// - `files`: Files of one project. Only `module` of files with packages is changed.
 pub(super) fn name_modules(files: &mut Files) {
     let mut names: Map<String, Vec<String>> = Map::new();
     for (path, file) in files.iter() {
-        if file.language.is_jvm() {
+        if file.language.has_packages() {
             let package = file.facts.scoping.as_ref().map_or("", |s| &s.package);
-            let name = if file.language.is_kotlin() {
-                codalu_kotlin::module(path, package)
-            } else {
-                codalu_java::module(path, package)
+            let name = match file.language {
+                Language::Kotlin => codalu_kotlin::module(path, package),
+                Language::Java => codalu_java::module(path, package),
+                _ => codalu_csharp::module(path, package),
             };
             names.entry(name).or_default().push(path.clone());
         }
@@ -50,7 +51,7 @@ pub(super) fn name_modules(files: &mut Files) {
     }
 }
 
-/// List the qualified names a Kotlin or Java file declares at its top level.
+/// List the qualified names a Kotlin, Java or C# file declares at its top level.
 ///
 /// Args:
 /// - `file`: The file.
@@ -67,11 +68,40 @@ pub(super) fn declared_names(
     });
     units
         .filter(|(_, _, full)| !full.contains('.'))
-        .map(|(package, name, _)| codalu_core::join(package, name))
+        .map(|(package, name, _)| join(package, name))
 }
 
-/// Set which packages each Kotlin or Java file sees, and in a multi-project layout which project an
+/// List the names that everything declared in the files is below.
+///
+/// Args:
+/// - `files`: The files.
+///
+/// Returns:
+/// Every package that a file names, and the names that files without a package declare.
+fn roots(files: &Files) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for file in files.values() {
+        let Some(scoping) = &file.facts.scoping else {
+            continue;
+        };
+        let inner = scoping.inner_packages.iter();
+        found.extend(inner.map(|inner| join(&scoping.package, inner)));
+        if scoping.package.is_empty() {
+            found.extend(declared_names(file));
+        } else {
+            found.insert(scoping.package.clone());
+        }
+    }
+    found
+}
+
+/// Set which packages each Kotlin, Java or C# file sees, and in a multi-project layout which project an
 /// import means.
+///
+/// A package that only libraries have is left out, because nothing of the view is in it.
+///
+/// An import that one file makes for all (`global using`) opens the package for every file. In a
+/// solution of several C# projects that is more than the compiler does.
 ///
 /// Without projects all files share one set of packages. With them, a file sees its own
 /// project's part of a package together with the parts in the projects it depends on. An
@@ -91,6 +121,18 @@ pub(super) fn link(projects: &Map<String, Project>, files: &mut Files) {
             }
         }
     }
+    let shared: BTreeSet<String> = files
+        .values()
+        .filter_map(|file| file.facts.scoping.as_ref())
+        .flat_map(|scoping| &scoping.shared_imports)
+        .filter_map(|raw| raw.strip_suffix(".*").map(str::to_owned))
+        .collect();
+    let roots = roots(files);
+    let is_in_view = |name: &String| {
+        let ends = name.match_indices('.').map(|(end, _)| end);
+        ends.chain([name.len()])
+            .any(|end| roots.contains(&name[..end]))
+    };
     for file in files.values_mut() {
         let Some(scoping) = &file.facts.scoping else {
             continue;
@@ -117,8 +159,37 @@ pub(super) fn link(projects: &Map<String, Project>, files: &mut Files) {
                 .filter(|raw| !raw.is_empty())
         };
         let opened = raws().filter_map(|raw| raw.strip_suffix(".*"));
-        let mut namespaces = vec![everywhere(&scoping.package)];
-        let opened: Vec<String> = opened.flat_map(everywhere).collect();
+        let inner = scoping.inner_packages.iter();
+        // A place in `A.B` sees `A.B` before `A` ([`codalu_core::resolve::File::tiers`]).
+        let mut own: Vec<String> = inner
+            .map(|inner| join(&scoping.package, inner))
+            .chain([scoping.package.clone()])
+            .collect();
+        own.sort_by_key(|package| std::cmp::Reverse(package.len()));
+        let mut namespaces: Vec<Vec<String>> =
+            own.iter().map(|package| everywhere(package)).collect();
+        if file.language == Language::CSharp {
+            // The namespaces around the own one come before the opened ones.
+            let mut around = scoping.package.as_str();
+            while !around.is_empty() {
+                around = around.rsplit_once('.').map_or("", |(outer, _)| outer);
+                namespaces.push(everywhere(around));
+            }
+        }
+        let opened = opened.chain(shared.iter().map(String::as_str));
+        let mut opened: Vec<String> = opened.map(str::to_owned).collect();
+        if file.language == Language::CSharp {
+            // `using Data;` in the namespace `Shop` can open `Shop.Data`.
+            let mut around = scoping.package.as_str();
+            let written = opened.clone();
+            while !around.is_empty() {
+                opened.extend(written.iter().map(|name| join(around, name)));
+                around = around.rsplit_once('.').map_or("", |(outer, _)| outer);
+            }
+        }
+        let mut seen = BTreeSet::new();
+        opened.retain(|name| is_in_view(name) && seen.insert(name.clone()));
+        let opened: Vec<String> = opened.iter().flat_map(|name| everywhere(name)).collect();
         if !opened.is_empty() {
             namespaces.push(opened);
         }
