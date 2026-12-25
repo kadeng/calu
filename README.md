@@ -528,7 +528,11 @@ some of them hid the evidence. Their written reasoning looked "systematically mo
 what they actually did. They also often seemed to hold back from blatant misbehavior because
 they were afraid of getting caught.
 
-That last point is what Calu builds on. There is no single mechanism that stops a deceptive
+The same month, a [study of silent instruction overrides](https://arxiv.org/abs/2612.03914) showed
+that state-of-the-art models tend to silently reinterpret and ignore clear instructions if these go
+against their trained-on bias or hidden system instructions.
+
+METR's last point is what Calu builds on. There is no single mechanism that stops a deceptive
 agent, but several of them together make it hard to get away with anything:
 
 - **The agent works in plain sight.** The checkers see every command and every edit, together
