@@ -28,6 +28,7 @@ from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.toolsets import ToolsetTool, WrapperToolset
 from pydantic_core import to_json
 
+from calu.harness.api.tools import ToolDefinition
 from calu.harness.pydantic_ai.tools import Caller, Outcome, ToolRuntime, gated
 
 log = logging.getLogger(__name__)
@@ -102,7 +103,10 @@ class GatedTools(WrapperToolset[Caller]):
                 text = f"{text[:MAX_RESULT_CHARS]}\n[cut here, {len(text)} characters in all]"
             return True, text
 
-        said = await gated(self.rt, ctx, name, tool_args, act)
+        definition = ToolDefinition(
+            tool.tool_def.description or "", tool.tool_def.parameters_json_schema
+        )
+        said = await gated(self.rt, ctx, name, tool_args, act, definition=definition)
         return [said, *images] if images else said
 
 

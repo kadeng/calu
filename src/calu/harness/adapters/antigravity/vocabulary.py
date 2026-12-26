@@ -493,6 +493,17 @@ class AntigravityVocabulary:
         """
         return tool_docs.describe(name)
 
+    def describes(self, name: str) -> bool:
+        """Say whether calu describes a tool itself.
+
+        Args:
+            name: Tool name.
+
+        Returns:
+            Whether `TOOL_DOCS` has it, or it is a browser tool.
+        """
+        return name in tool_docs.TOOL_DOCS or name.startswith("browser_")
+
     def known_tools(self) -> frozenset[str]:
         """Return the set of `agy` tool names whose routing was chosen deliberately.
 

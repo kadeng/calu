@@ -323,6 +323,17 @@ class PydanticAiVocabulary:
         """
         return tool_docs.describe(name)
 
+    def describes(self, name: str) -> bool:
+        """Say whether calu describes a tool itself.
+
+        Args:
+            name: Tool name.
+
+        Returns:
+            Whether `TOOL_DOCS` has it.
+        """
+        return name in tool_docs.TOOL_DOCS
+
     def known_tools(self) -> frozenset[str]:
         """Return the set of known built-in tools for calu's Pydantic AI harness.
 

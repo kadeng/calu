@@ -128,6 +128,7 @@ from calu.harness.api.runner import (
     UsageReport,
     Verdict,
 )
+from calu.harness.api.tools import ToolDefinition
 from calu.protocol.messages import (
     REFUSED_PERMISSION_MODES,
     SWITCHABLE_PERMISSION_MODES,
@@ -278,6 +279,10 @@ class FakeRunner:
         self.account_limits: list[RateLimit] = []
         """The plan's limits `usage_report` returns."""
         self.account_problem = ""
+        self.definitions: dict[str, ToolDefinition] = {}
+        """What `tool_definitions` returns."""
+        self.definitions_asked: list[str] = []
+        """The tools `tool_definitions` was asked for."""
         """What `usage_report` says about `get_usage` ("" for an answer of the known shape)."""
         self.usage_reports = 0
         """How often `usage_report` was called."""
@@ -522,6 +527,18 @@ class FakeRunner:
             account_limits=tuple(self.account_limits),
             account_problem=self.account_problem,
         )
+
+    async def tool_definitions(self, name: str) -> dict[str, ToolDefinition]:
+        """Return the scripted definitions and note what was asked for.
+
+        Args:
+            name: The tool that is wanted; it is added to `definitions_asked`.
+
+        Returns:
+            `definitions`.
+        """
+        self.definitions_asked.append(name)
+        return dict(self.definitions)
 
     async def set_model(self, model: str | None) -> None:
         """Record a change of model in `model` and `model_changes`.

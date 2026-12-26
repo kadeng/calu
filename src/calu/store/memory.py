@@ -16,6 +16,7 @@ from typing import Any
 
 from calu.comments import Comment
 from calu.context.turns import TurnRecord
+from calu.harness.api import ToolDefinition
 from calu.protocol.messages import (
     AgentInfo,
     EscalationContextResult,
@@ -122,6 +123,8 @@ class MemorySessionStore:
     """The trusted file contents by SHA-256, as `trust_file` recorded them."""
     open_items: dict[int, tuple[str, OpenItem]] = field(default_factory=dict)
     """Row id -> (checkout, item), as `change_open_honesty` stored them."""
+    definitions: dict[tuple[str, str], dict[str, ToolDefinition]] = field(default_factory=dict)
+    """(Checkout, agent) -> tool name -> definition, as `store_tool_definitions` stored them."""
     _ids: itertools.count[int] = field(default_factory=lambda: itertools.count(1))
 
     async def start(self, identity: SessionIdentity) -> str:
@@ -742,6 +745,30 @@ class MemorySessionStore:
             (row, (checkout, item)) for row, item in zip(rows, added, strict=True)
         )
         return rows
+
+    async def tool_definitions(self, checkout: str, harness: str) -> dict[str, ToolDefinition]:
+        """Read what tools say about themselves (see `SessionStore.tool_definitions`).
+
+        Args:
+            checkout: "<host name>:<root directory>".
+            harness: The agent's name, e.g. "claude".
+
+        Returns:
+            Definitions by tool name.
+        """
+        return dict(self.definitions.get((checkout, harness), {}))
+
+    async def store_tool_definitions(
+        self, checkout: str, harness: str, definitions: Mapping[str, ToolDefinition]
+    ) -> None:
+        """Store what tools say about themselves (see the protocol).
+
+        Args:
+            checkout: "<host name>:<root directory>".
+            harness: The agent's name, e.g. "claude".
+            definitions: The definitions by tool name.
+        """
+        self.definitions.setdefault((checkout, harness), {}).update(definitions)
 
     async def distrust_file(self, content_sha256: str, by: str) -> bool:
         """Withdraw a stored file content (see `SessionStore.distrust_file`).

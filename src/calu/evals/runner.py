@@ -976,6 +976,7 @@ async def run_cases(
                     checkout=case.checkout,
                     other_checkouts=case.other_checkouts,
                     sandbox=case.sandbox,
+                    definition=case.definition,
                 )
                 edited = edited_file(step, workspace) if codalu is not None else None
                 if edited is not None:

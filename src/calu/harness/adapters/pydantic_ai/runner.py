@@ -21,6 +21,7 @@ from calu.harness.api.runner import (
     ToolGate,
     UsageReport,
 )
+from calu.harness.api.tools import ToolDefinition
 from calu.protocol.messages import AgentInfo, ChatImage, ContextUsage
 
 if TYPE_CHECKING:
@@ -86,6 +87,18 @@ class PydanticAiBase:
             A report with only a `problem`.
         """
         return UsageReport(problem="The Pydantic AI harness has no usage report.")
+
+    async def tool_definitions(self, name: str) -> dict[str, ToolDefinition]:
+        """Tell nothing: a step of calu's own agent carries the definition (`Step.definition`).
+
+        Args:
+            name: Unused.
+
+        Returns:
+            {}.
+        """
+        _ = name
+        return {}
 
     async def set_mode(self, mode: str) -> NoReturn:
         """Refuse a change of the approval mode.

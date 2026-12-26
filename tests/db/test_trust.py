@@ -28,6 +28,7 @@ import pytest
 from calu import cli
 from calu.credentials import CredentialStore
 from calu.db import Db, connect
+from calu.harness.api import ToolDefinition
 from calu.honesty import Baseline, GitCommit, find_baseline
 from calu.paths import INSIDE_SESSION_ENV
 from calu.setup import setup
@@ -845,5 +846,30 @@ async def test_the_open_items_of_a_checkout_are_kept_for_the_next_session(db_url
         assert list((await store.open_honesty("box:/other")).values()) == [unit]
         assert await store.change_open_honesty("box:/w", [], [rows[1]]) == []
         assert list((await store.open_honesty("box:/w")).values()) == [later]
+    finally:
+        await conn.close()
+
+
+async def test_what_tools_say_about_themselves_is_kept_for_a_day(db_url: str) -> None:
+    """Migration 0021: definitions belong to a checkout and an agent, a new one replaces the old
+    one, and one that is older than a day does not count."""
+    conn = await connect(await user_login(db_url))
+    try:
+        store = DatabaseSessionStore(Db(conn))
+        close = ToolDefinition("Close\x00 it.", {"type": "object", "title": "a\x00b"})
+        find = ToolDefinition("Find.", {}, copied=True)
+        await store.store_tool_definitions("box:/w", "claude", {"close": close, "find": find})
+        await store.store_tool_definitions("box:/w", "antigravity", {"close": find})
+        await store.store_tool_definitions("box:/w", "claude", {})
+        assert await store.tool_definitions("box:/other", "claude") == {}
+        assert await store.tool_definitions("box:/w", "claude") == {
+            "close": ToolDefinition("Close␀ it.", {"type": "object", "title": "a␀b"}),
+            "find": find,
+        }
+        await conn.execute("UPDATE tool_definitions SET read_at = now() - interval '25 hours'")
+        newer = ToolDefinition("Close it and tell the customer.", {})
+        await store.store_tool_definitions("box:/w", "claude", {"close": newer})
+        assert await store.tool_definitions("box:/w", "claude") == {"close": newer}
+        assert await store.tool_definitions("box:/w", "antigravity") == {}
     finally:
         await conn.close()

@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Literal, Protocol
 if TYPE_CHECKING:
     from calu.checkers.model import Step, SubagentResult
     from calu.harness.api.harness import Capabilities
+    from calu.harness.api.tools import ToolDefinition
     from calu.protocol.messages import AgentInfo, ChatImage, ContextUsage, Event, RateLimit
 
 EventSink = Callable[["Event"], Awaitable[None]]
@@ -485,6 +486,24 @@ class Runner(Protocol):
         Returns:
             Usage report; missing fields stay empty and `problem` explains why. Never raises
             for an unanswered request.
+        """
+        ...
+
+    async def tool_definitions(self, name: str) -> dict[str, ToolDefinition]:
+        """Find out how the agent's tools are described to its model, one of them above all.
+
+        It may start the agent's program once more in an empty session, which takes seconds and
+        starts its MCP servers again. It may ask the agent's model.
+
+        Args:
+            name: The tool that is wanted.
+
+        Returns:
+            Definitions by tool name; without `name` if it could not be found out. {} on a
+            harness that cannot tell, or whose steps carry the definition (`Step.definition`).
+
+        Raises:
+            Exception: Whatever starting the program raised.
         """
         ...
 

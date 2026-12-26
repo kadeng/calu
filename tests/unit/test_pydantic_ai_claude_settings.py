@@ -27,7 +27,7 @@ from calu.config import Config
 from calu.harness import registry
 from calu.harness.adapters.pydantic_ai.config import PydanticAiConfig
 from calu.harness.adapters.pydantic_ai.runner import PydanticAiRunner
-from calu.harness.api import HumanAnswer
+from calu.harness.api import HumanAnswer, ToolDefinition
 from calu.harness.pydantic_ai import claude_settings, mcp_servers
 from calu.harness.pydantic_ai.claude_rules import ClaudeRules, rules_of
 from calu.harness.pydantic_ai.claude_settings import ClaudeSettings, read_claude_settings
@@ -472,7 +472,17 @@ async def test_the_tools_of_a_server_go_through_the_gate(
         call("mcp__notes__long_text", "7"),
         call("mcp__notes__write_file", "8", file="made.txt"),
     )
-    gate = Gate(context="keep notes short", denied={"mcp__notes__list_notes"})
+    definitions: dict[str, ToolDefinition | None] = {}
+
+    async def note_the_definition(step: Step) -> None:
+        """Keep what the step says about its tool."""
+        definitions[step.tool_name] = step.definition
+
+    gate = Gate(
+        context="keep notes short",
+        denied={"mcp__notes__list_notes"},
+        during=note_the_definition,
+    )
     async with running(project, model, gate, use_claude_settings=True) as session:
         heard = await a_turn(session)
         told = [event.message for event in session.of(Log)]
@@ -502,6 +512,10 @@ async def test_the_tools_of_a_server_go_through_the_gate(
     # The user's rule asks about this one tool.
     assert "ask:mcp__notes__write_file" in gate.seen
     assert gate.seen.count("pre:mcp__notes__add_note") == 2
+    # The checker gets what the server says about the tool.
+    add = definitions["mcp__notes__add_note"]
+    assert add is not None and add.description.startswith("Keep a note until the server ends.")
+    assert "text" in add.input_schema["properties"]
 
 
 async def test_a_server_runs_from_the_first_turn_to_the_end_of_the_session(

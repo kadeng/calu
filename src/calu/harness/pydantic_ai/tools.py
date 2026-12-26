@@ -31,7 +31,7 @@ from calu import asuser
 from calu.checkers.model import Step, SubagentResult
 from calu.checkers.search import SearchedFiles, searched_files
 from calu.harness.api.runner import NOT_FROM_USER, ToolGate, Verdict
-from calu.harness.api.tools import FileChange, Replacement
+from calu.harness.api.tools import FileChange, Replacement, ToolDefinition
 from calu.harness.pydantic_ai import grep_child
 from calu.harness.pydantic_ai.claude_rules import ClaudeRules
 from calu.harness.pydantic_ai.sandbox import run_shell_command, sandbox_prefix
@@ -331,6 +331,7 @@ async def gated(
     given: dict[str, Any],
     act: Callable[[], Awaitable[Outcome]],
     remarks: list[str] | None = None,
+    definition: ToolDefinition | None = None,
 ) -> str:
     """Ask the gate about a call, carry it out if it may run, and report both.
 
@@ -345,6 +346,7 @@ async def gated(
         given: Its input, as the gate and the clients see it.
         act: Does the work.
         remarks: What calu says about the call besides the gate; `act` may add to the list.
+        definition: What the tool says about itself, for the tool of an MCP server.
 
     Returns:
         The text the model gets: the output or why there is none, and calu's remarks below
@@ -359,6 +361,7 @@ async def gated(
         tool_use_id=call_id,
         agent_id=agent_id,
         harness="pydantic_ai",
+        definition=definition,
         forbidden=f"The rule `{denied.text}` in {denied.source} forbids this call."
         if denied
         else "",

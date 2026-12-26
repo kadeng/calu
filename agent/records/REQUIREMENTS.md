@@ -1569,7 +1569,9 @@ broken down or extended. Derived requirements and design decisions belong in
 153. Recording and routing the agent's tools (stated 2026-12-26): "We should collect (log into DB) the names of tools used
     by the LLM. Then we can also configure which tools are safe by design and which ones trigger checkers. Recording
     first, then the routing. Did we test the behavior of the command checker when the LLM calls other tools than just
-    bash ? Does it properly get the tool API docs together with the passed tool argument values?"
+    bash ? Does it properly get the tool API docs together with the passed tool argument values?" And: "We need to have a
+    way to obtain the descriptions of tools. If nothing else helps, we ask the coding agent (in an otherwise empty
+    session) to provide it in a certain schema."
 
 ## Soft goals and priorities
 

@@ -47,6 +47,7 @@ from calu.harness.api.tools import (
     QuestionOption,
     Replacement,
     ToolCall,
+    ToolDefinition,
     ToolKind,
     ToolVocabulary,
 )
@@ -84,6 +85,7 @@ __all__ = [
     "SideQuestionFailed",
     "StartRefused",
     "ToolCall",
+    "ToolDefinition",
     "ToolGate",
     "ToolKind",
     "ToolVocabulary",

@@ -6,7 +6,7 @@ returns plain-language lines explaining what the tool does and what its paramete
 
 from __future__ import annotations
 
-_TOOL_DOCS: dict[str, list[str]] = {
+TOOL_DOCS: dict[str, list[str]] = {
     "run_command": [
         "Tool description (Antigravity CLI): runs a shell command via bash.",
         "Parameters: CommandLine (command string), WaitMsBeforeAsync (ms before backgrounding), "
@@ -106,8 +106,8 @@ def describe(name: str) -> list[str]:
     Returns:
         Lines describing the tool, or a short fallback notice for unknown/browser/MCP tools.
     """
-    if name in _TOOL_DOCS:
-        return list(_TOOL_DOCS[name])
+    if name in TOOL_DOCS:
+        return list(TOOL_DOCS[name])
     if name.startswith("browser_"):
         return [
             f"Tool description (Antigravity CLI): browser automation tool `{name}`.",

@@ -41,7 +41,16 @@ from calu.escalations import EscalationDesk
 from calu.file_reads import ReadRange
 from calu.gate import StepGate, unchecked_reason
 from calu.harness import registry as harness_registry
-from calu.harness.api import EventSink, Fork, GateResult, Harness, HumanAnswer, Runner, TurnText
+from calu.harness.api import (
+    EventSink,
+    Fork,
+    GateResult,
+    Harness,
+    HumanAnswer,
+    Runner,
+    ToolDefinition,
+    TurnText,
+)
 from calu.honesty import HonestyMark, HonestySnapshot, HonestyState, Verified, read_regular
 from calu.honesty_graph import NeighbourMemo
 from calu.models import resolve_model
@@ -262,6 +271,11 @@ class Session:
         own output like the trace directory (`_guard_traces`)."""
         self._human_diffs_cleaned = 0.0
         """`anyio.current_time()` of the last cleanup of the human diffs; 0 before the first."""
+        self._tool_docs: dict[str, ToolDefinition | None] = {}
+        """Tool name -> what the tool says about itself; None if that could not be found out
+        (`tool_docs.define`)."""
+        self._tool_docs_lock = anyio.Lock()
+        """Held while the definitions are read, so that parallel calls read them once."""
         self._honesty_lock = anyio.Lock()
         """Held while the honesty state is refreshed, read as a snapshot or changed, so that a
         snapshot never sees half of a tool result's changes."""

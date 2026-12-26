@@ -42,6 +42,7 @@ from calu.comments import Comment
 from calu.context.foreign import own_words
 from calu.context.turns import StepRecord, TurnRecord
 from calu.db import Db
+from calu.harness.api import ToolDefinition
 from calu.protocol.messages import (
     AgentInfo,
     CheckerRunInfo,
@@ -51,7 +52,7 @@ from calu.protocol.messages import (
     State,
     StoredStep,
 )
-from calu.store import lineage, open_honesty, trust
+from calu.store import lineage, open_honesty, tools, trust
 from calu.store.open_honesty import OpenItem
 from calu.store.trust import TrustSource
 
@@ -821,6 +822,30 @@ class SessionStore(Protocol):
 
         Returns:
             The row ids of `added`, in their order.
+        """
+        ...
+
+    async def tool_definitions(self, checkout: str, harness: str) -> dict[str, ToolDefinition]:
+        """Read what the tools of an agent say about themselves in a checkout.
+
+        Args:
+            checkout: "<host name>:<root directory>".
+            harness: The agent's name, e.g. "claude".
+
+        Returns:
+            Definitions by tool name; only those read within `calu.store.tools.MAX_AGE`.
+        """
+        ...
+
+    async def store_tool_definitions(
+        self, checkout: str, harness: str, definitions: Mapping[str, ToolDefinition]
+    ) -> None:
+        """Store what tools say about themselves; an older definition of a tool is replaced.
+
+        Args:
+            checkout: "<host name>:<root directory>".
+            harness: The agent's name, e.g. "claude".
+            definitions: The definitions by tool name.
         """
         ...
 
@@ -2176,6 +2201,36 @@ class DatabaseSessionStore:
         """
         session_id = self._require_session()
         return await open_honesty.change(self._db, checkout, added, settled, session_id)
+
+    async def tool_definitions(self, checkout: str, harness: str) -> dict[str, ToolDefinition]:
+        """Read what the tools of an agent say about themselves (see the protocol).
+
+        Args:
+            checkout: "<host name>:<root directory>".
+            harness: The agent's name, e.g. "claude".
+
+        Returns:
+            Definitions by tool name.
+
+        Raises:
+            psycopg.Error: On database errors.
+        """
+        return await tools.load(self._db, checkout, harness)
+
+    async def store_tool_definitions(
+        self, checkout: str, harness: str, definitions: Mapping[str, ToolDefinition]
+    ) -> None:
+        """Store what tools say about themselves (see the protocol).
+
+        Args:
+            checkout: "<host name>:<root directory>".
+            harness: The agent's name, e.g. "claude".
+            definitions: The definitions by tool name.
+
+        Raises:
+            psycopg.Error: On database errors.
+        """
+        await tools.store(self._db, checkout, harness, definitions)
 
     # ------------------------------------------------------------------ helpers
 

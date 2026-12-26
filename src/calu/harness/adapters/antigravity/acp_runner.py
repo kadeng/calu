@@ -70,7 +70,7 @@ from calu.harness.api.runner import (
     refuse_hidden_names,
     side_prompt,
 )
-from calu.harness.api.tools import ToolKind
+from calu.harness.api.tools import ToolDefinition, ToolKind
 from calu.harness.stdio import StdioChild
 from calu.paths import INSIDE_SESSION_ENV
 from calu.protocol.messages import (
@@ -1062,6 +1062,18 @@ class AntigravityRunner:
                 return UsageReport(problem=f"`agy usage --json` gave no answer: {exc}")
 
         return await anyio.to_thread.run_sync(query)
+
+    async def tool_definitions(self, name: str) -> dict[str, ToolDefinition]:
+        """Tell nothing: calu does not know how to ask `agy` for the definitions of its tools.
+
+        Args:
+            name: Unused.
+
+        Returns:
+            {}.
+        """
+        _ = name
+        return {}
 
     async def set_model(self, model: str | None) -> None:
         """Switch the running Antigravity session's model via `session/set_model`.

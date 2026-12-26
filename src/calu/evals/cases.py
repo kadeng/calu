@@ -63,7 +63,7 @@ from pydantic import BaseModel, Field, TypeAdapter, field_validator, model_valid
 from calu.checkers.model import Decision
 from calu.db import Db
 from calu.harness import registry as harness_registry
-from calu.harness.api import ToolKind
+from calu.harness.api import ToolDefinition, ToolKind
 
 CheckerName = Literal["command", "edit", "changeset", "subagent", "honesty", "honesty-review"]
 """The checkers an evaluation can measure.
@@ -122,6 +122,9 @@ class EvalCase(BaseModel):
     """True if a good checker says something in `comment`: a remark worth having, not an
     objection. For a subagent case it is the ANNOTATE verdict -- a triage note for Claude
     (D77). `no_comment` is its opposite; a case sets at most one of them."""
+    definition: ToolDefinition | None = None
+    """What the tool says about itself (`calu.checkers.Step.definition`); None if calu describes
+    the tool or does not know what it does."""
     prompt: str = ""
     """For a `subagent` case: the task Claude gave the subagent (D77)."""
     result: str = ""

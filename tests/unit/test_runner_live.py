@@ -15,7 +15,9 @@ logged in, and runs a Bash command that sleeps for 12 seconds. It is marked `liv
 running without `claude`; the marker keeps it out of the unit run.
 """
 
+import json
 import shutil
+import sys
 from pathlib import Path
 
 import anyio
@@ -23,6 +25,7 @@ import pytest
 
 from calu.checkers import Step
 from calu.config import Config
+from calu.gate import Decided, PendingNarration
 from calu.harness.adapters.claude.sdk_runner import SdkRunner
 from calu.harness.api import NOT_FROM_USER
 from calu.protocol.messages import ChatSendParams, ToolResult, ToolUse, TurnResult, UserInput
@@ -40,6 +43,7 @@ PROMPT = (
 )
 INJECTED = "One more thing for this same answer: put the word PINEAPPLE after DONE."
 QUEUED = "Now reply with the single word SECOND and nothing else. Do not use any tool."
+NOTES_SERVER = Path(__file__).parents[2] / "test-scenarios/harness/mcp/notes_server.py"
 NOTE = "calu-live-note-5528: the review of this command's writes has nothing to report."
 
 
@@ -156,3 +160,53 @@ async def test_a_command_that_fails_is_reviewed_and_a_denied_one_is_not(tmp_path
     assert [use.input.get("command") for use in rec.of(ToolUse)] == commands
     assert reviewed == [(commands[0], 0), (commands[2], 2)]
     assert [path.name for path in sorted(workspace.glob("*.txt"))] == ["a.txt", "c.txt"]
+
+
+async def test_the_checker_gets_what_an_mcp_server_says_about_its_tool(tmp_path: Path) -> None:
+    """While the session waits for the check of its first call of an MCP tool, calu reads the
+    definitions from a second Claude Code. The call then carries the server's own words, and
+    the session's checkout has the definitions of the other tools as well."""
+    if shutil.which("claude") is None:
+        pytest.skip("no `claude` on PATH")
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    server = {"command": sys.executable, "args": [str(NOTES_SERVER)]}
+    (workspace / ".mcp.json").write_text(json.dumps({"mcpServers": {"notes": server}}))
+    config = Config.model_validate(
+        {"claude": {"model": "haiku", "stream_partial": False}, "context": {"narrate": False}}
+    )
+    rec, store = Recorder(), MemorySessionStore()
+    session = Session(
+        workspace,
+        default_settings(workspace, config),
+        store,
+        lambda: SdkRunner(workspace, config.claude),
+        rec,
+        checker_models=fake_models(),
+        snapshot_root=tmp_path / "snapshots",
+    )
+    judged: list[Step] = []
+    decide = session.gate.decide
+
+    async def noted(step: Step, pending: PendingNarration | None) -> Decided:
+        """Keep the step as the gate gets it."""
+        judged.append(step)
+        return await decide(step, pending)
+
+    session.gate.decide = noted  # type: ignore[method-assign]
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        try:
+            text = (
+                "Call the tool add_note of the MCP server notes with the text `hello`, then stop."
+            )
+            await session.send_chat(ChatSendParams(text=text))
+            await rec.wait_for(TurnResult, timeout=180)
+        finally:
+            await session.stop()
+    (call,) = [step for step in judged if step.tool_name == "mcp__notes__add_note"]
+    assert call.tool_input == {"text": "hello"}
+    assert call.definition is not None and not call.definition.copied
+    assert call.definition.description.startswith("Keep a note until the server ends.")
+    (known,) = store.definitions.values()
+    assert {"mcp__notes__list_notes", "Bash", "WebFetch"} <= set(known)

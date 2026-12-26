@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from calu.context.foreign import RELAY_TEMPLATE
-from calu.harness.adapters.claude.tool_docs import SCHEDULED_TASKS
+from calu.harness.adapters.claude.tool_docs import SCHEDULED_TASKS, TOOL_DOCS
 from calu.harness.adapters.claude.tool_docs import describe as _describe_claude_tool
 from calu.harness.api.tools import (
     AgentCall,
@@ -731,6 +731,17 @@ class ClaudeVocabulary:
             Lines from Claude Code's tool documentation table.
         """
         return _describe_claude_tool(name)
+
+    def describes(self, name: str) -> bool:
+        """Say whether calu describes a tool itself.
+
+        Args:
+            name: Tool name.
+
+        Returns:
+            Whether `TOOL_DOCS` has it.
+        """
+        return name in TOOL_DOCS
 
     def known_tools(self) -> frozenset[str]:
         """Return Claude Code's deliberately routed tool names.

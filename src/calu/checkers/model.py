@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
 
+from calu.harness.api.tools import ToolDefinition
 from calu.unit_texts import EditedUnits
 
 if TYPE_CHECKING:
@@ -543,6 +544,9 @@ class Step(BaseModel):
     units: EditedUnits | None = None
     """What an edit does to the units of its file, as codalu names them. None for every other
     call, and for a file codalu does not read."""
+    definition: ToolDefinition | None = None
+    """What the tool says about itself, for a tool that calu does not describe
+    (`ToolVocabulary.describes`); None if calu describes it or could not find out."""
     notes: list[str] = Field(default_factory=list)
     """Hints from the user's rules for the checker, e.g. paths outside the allowlists."""
     narration: str = ""

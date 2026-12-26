@@ -67,6 +67,7 @@ from calu.context.foreign import (
     user_message_source,
 )
 from calu.files import skill_file
+from calu.harness.adapters.claude import tool_definitions
 from calu.harness.adapters.claude.helpers import hook_decision, runs_in_background
 from calu.harness.adapters.claude.preflight import (
     launch_permission_mode,
@@ -90,6 +91,7 @@ from calu.harness.api.runner import (
     joined_run,
     refuse_hidden_names,
 )
+from calu.harness.api.tools import ToolDefinition
 from calu.launch import LAUNCH_ENV, RunAs, claude_path, launcher_path
 from calu.markdown import fence
 from calu.paths import INSIDE_SESSION_ENV
@@ -437,6 +439,8 @@ class SdkRunner:
         """`calu.asuser.login_path`, from the start on."""
         self.tool_routes = dict(tool_routes or {})
         self._tools_reported = False
+        self._tools_sent = False
+        """Whether `tool_definitions` has read what Claude Code sends."""
         self.hidden_env = set(hidden_env or ())
         self.workspace = workspace
         self._stop_requested = False
@@ -964,6 +968,36 @@ class SdkRunner:
             subscription=subscription,
             account_problem=account_problem,
         )
+
+    async def tool_definitions(self, name: str) -> dict[str, ToolDefinition]:
+        """Read the definitions of Claude Code's tools (`tool_definitions`).
+
+        The first call reads what a second Claude Code sends to its model, which is exact and
+        calls no model. If `name` is not among it, for example a connector of claude.ai,
+        Claude Code's model is asked for that one tool.
+
+        Side effects: as `tool_definitions.sent` and `tool_definitions.asked`.
+
+        Args:
+            name: The tool that is wanted.
+
+        Returns:
+            The definitions that were read by this call; without `name` if there is none.
+
+        Raises:
+            Exception: Whatever starting Claude Code raised.
+        """
+        env = self._claude_env()
+        program = self._cli_path()
+        found: dict[str, ToolDefinition] = {}
+        if not self._tools_sent:
+            found = await tool_definitions.sent(
+                program or claude_path(None), self.workspace, env, self.config.setting_sources
+            )
+            self._tools_sent = bool(found)
+        if name not in found:
+            found |= await tool_definitions.asked(name, program, self.workspace, env)
+        return found
 
     async def set_model(self, model: str | None) -> None:
         """Change the model of the running session through the SDK.

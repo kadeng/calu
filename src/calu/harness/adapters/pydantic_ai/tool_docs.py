@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-_TOOL_DOCS: dict[str, list[str]] = {
+TOOL_DOCS: dict[str, list[str]] = {
     "shell": [
         "Tool description (Pydantic AI harness): runs a shell command via "
         "`/bin/bash --noprofile --norc -c`.",
@@ -59,8 +59,8 @@ def describe(name: str) -> list[str]:
     Returns:
         Lines describing the tool, or a fallback notice for unknown tool names.
     """
-    if name in _TOOL_DOCS:
-        return list(_TOOL_DOCS[name])
+    if name in TOOL_DOCS:
+        return list(TOOL_DOCS[name])
     if name.startswith("mcp__"):
         return [
             "What the tool does: a tool of an MCP server from the user's Claude Code settings; "

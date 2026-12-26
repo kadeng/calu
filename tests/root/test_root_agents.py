@@ -44,6 +44,26 @@ ACP_SERVER = ROOT / "test-scenarios" / "harness" / "antigravity" / "fake_acp_ser
 NOTES_SERVER = ROOT / "test-scenarios" / "harness" / "mcp" / "notes_server.py"
 """A small MCP server."""
 
+FAKE_CLAUDE = ROOT / "test-scenarios" / "harness" / "claude" / "fake_claude.py"
+"""A stand-in for Claude Code that sends a request with tools."""
+
+READ_TOOLS = """
+import json, sys
+from pathlib import Path
+import anyio
+from calu import asuser
+from calu.config import ClaudeConfig
+from calu.harness.adapters.claude.sdk_runner import SdkRunner
+
+run_as = asuser.resolve(sys.argv[1])
+asuser.prepare(run_as)
+asuser.enter(run_as)
+runner = SdkRunner(Path(sys.argv[2]), ClaudeConfig(), {"MISTRAL_API_KEY"}, run_as=run_as)
+found = anyio.run(runner.tool_definitions, "mcp__t__close")
+print(json.dumps({name: tool.description for name, tool in found.items()}))
+"""
+"""A root calu that works for a user and reads what the tools of the user's Claude Code do."""
+
 USER = "caluagent"
 """The login name of the tests' user."""
 
@@ -301,3 +321,44 @@ async def test_antigravity_runs_as_the_user_while_calu_is_root(
     for path in (own, own / "config" / "hooks.json"):
         status = path.stat()
         assert status.st_uid == user.pw_uid and not stat.S_IMODE(status.st_mode) & 0o077
+
+
+def test_the_tools_of_the_users_claude_code_are_read_while_calu_is_root(
+    user: pwd.struct_passwd,
+) -> None:
+    """The second Claude Code runs as the user, can read the settings file calu wrote for it, and
+    gets no secret of root's. Its private file is gone afterwards.
+
+    Side effects (root box only): those of the fixture.
+    """
+    home = Path(user.pw_dir)
+    project = home / "project"
+    tools = {"tools": [{"name": "mcp__t__close", "description": "Closes."}]}
+    owned(user, project / "requests.json", json.dumps([["{base}/v1/messages", tools]]))
+    python = shlex.quote(sys.executable)
+    owned(
+        user,
+        home / ".local" / "bin" / "claude",
+        "#!/bin/bash\n"
+        f"id -u >{home}/who; env >{home}/env\n"
+        f'exec {python} {shlex.quote(str(FAKE_CLAUDE))} "$@"\n',
+        0o755,
+    )
+    environment = {**os.environ, **SECRETS}
+    environment["CALU_CLAUDE_PATH"] = str(home / ".local" / "bin" / "claude")
+    done = subprocess.run(
+        [sys.executable, "-c", READ_TOOLS, USER, str(project)],
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"mcp__t__close": "Closes."}
+    assert (home / "who").read_text() == f"{user.pw_uid}\n"
+    env = dict(line.split("=", 1) for line in (home / "env").read_text().splitlines())
+    # `ANTHROPIC_API_KEY` is the one key a session's Claude Code keeps as well.
+    assert not (SECRETS.keys() - {"ANTHROPIC_API_KEY"}) & env.keys()
+    settings = Path(json.loads((project / "seen.json").read_text())["argv"][4])
+    assert settings.name == "settings.json" and not settings.parent.exists()

@@ -300,6 +300,17 @@ class ToolCall:
         return isolated or Flag.CREATES_WORKTREE in self.flags
 
 
+@dataclass(frozen=True)
+class ToolDefinition:
+    """What a tool says about itself: the words of whoever wrote it, which calu has not checked."""
+
+    description: str
+    input_schema: Mapping[str, Any]
+    """The JSON schema of its parameters, with their descriptions."""
+    copied: bool = False
+    """True if a model wrote the definition down, which can go wrong; False if it is exact."""
+
+
 class ToolVocabulary(Protocol):
     """Per-harness decoder and helper interface for tool names and inputs."""
 
@@ -354,6 +365,17 @@ class ToolVocabulary(Protocol):
 
         Returns:
             Lines to include before the raw JSON input in a checker prompt.
+        """
+        ...
+
+    def describes(self, name: str) -> bool:
+        """Say whether calu has a description of its own for a tool (`describe`).
+
+        Args:
+            name: Tool name reported by the harness.
+
+        Returns:
+            False if `describe` can only say that it does not know the tool.
         """
         ...
 

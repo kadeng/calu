@@ -51,6 +51,7 @@ from calu.session import (
     honesty_states,
     review_runs,
     subagents,
+    tool_docs,
     trace_files,
 )
 from calu.session.shared import log
@@ -794,6 +795,7 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
             edit = await dependents._edit_changes(session, step)
             step.units = edit.units
         configuration._follow_temporary_rules(session)
+        await tool_docs.define(session, step)
         decided = await session.gate.decide(step, pending)
     except Exception as exc:
         log.exception("pre_tool_use failed")
