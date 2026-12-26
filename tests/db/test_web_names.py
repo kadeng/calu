@@ -159,7 +159,7 @@ async def test_the_live_view_of_an_ended_session_goes_on_or_offers_to_continue(
         ) as client:
             page = await client.get(f"/sessions/{ended_id}/live")
             assert page.status_code == 200 and "Continue this conversation" in page.text
-            assert f'action="http://127.0.0.1/sessions/{ended_id}/request"' in page.text
+            assert f'action="/sessions/{ended_id}/request"' in page.text
             nothing = await client.get(f"/sessions/{blank_id}/live")
             assert "nothing to continue" in nothing.text
 
@@ -190,7 +190,7 @@ async def test_an_answer_never_redirects_to_another_site(db_url: str) -> None:
                 data={"decision": "deny", "back": "https://example.org/x"},
             )
             assert away.status_code == 303
-            assert away.headers["location"] == "http://127.0.0.1/escalations"
+            assert away.headers["location"] == "/escalations"
             page = f"http://127.0.0.1/sessions/{session_id}?detail=full"
             own = await client.post(
                 f"/escalations/{escalation}/resolve", data={"decision": "deny", "back": page}
@@ -201,5 +201,45 @@ async def test_an_answer_never_redirects_to_another_site(db_url: str) -> None:
                     f"/escalations/{escalation}/resolve", data={"decision": "deny", "back": back}
                 )
                 assert answer.headers["location"].endswith("/escalations")
+    finally:
+        await conn.close()
+
+
+async def test_no_page_names_the_address_it_is_reached_under(db_url: str) -> None:
+    """Behind a proxy that speaks HTTPS to the browser (the Android app's web view), an
+    absolute `http://` link would lead out of the page. So the pages, the JSON answers and the
+    redirects name paths only."""
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "test:model")
+        db = Db(conn)
+        session_id, escalation = await populate(db)
+        transport = httpx.ASGITransport(app=create_app(db))
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://localhost:8123"
+        ) as client:
+            session = f"/sessions/{session_id}"
+            for page in (
+                "/?all=1",
+                "/escalations",
+                f"/escalations/{escalation}",
+                "/triage",
+                "/arc",
+                "/settings",
+                "/start",
+                session,
+                f"{session}/live",
+                f"{session}/summary",
+                "/api/sessions?all=1",
+                "/api/escalations",
+            ):
+                answer = await client.get(page)
+                assert answer.status_code == 200, page
+                assert "localhost:8123" not in answer.text, page
+            assert 'data-socket="/ws/sessions/' in (await client.get(f"{session}/live")).text
+            moved = await client.get("/checkers")
+            assert moved.headers["location"] == "/settings#checkers"
+            renamed = await client.post(f"{session}/name", data={"name": "x"})
+            assert renamed.headers["location"] == f"{session}?renamed=1"
     finally:
         await conn.close()

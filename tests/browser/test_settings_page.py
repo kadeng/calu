@@ -181,7 +181,7 @@ async def test_discard_after_a_refused_save_shows_the_stored_values(
         assert not await page.is_visible("#st-save")
         assert await page.locator(".has-error").count() == 0
         assert await page.inner_text(".st-pane.is-active h1") == "Escalation and routing"
-        assert await page.input_value("#st-scope") == f"{base}/settings{query}"
+        assert await page.input_value("#st-scope") == f"/settings{query}"
         # Leaving asks nothing now, and discarding posted nothing.
         await page.goto(f"{base}/settings#claude")
     assert dialogs == []

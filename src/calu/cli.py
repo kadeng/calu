@@ -6055,11 +6055,6 @@ def cmd_web(args: argparse.Namespace, store: CredentialStore) -> None:
                 access_log=False,
                 # A chat message may carry images (D220).
                 ws_max_size=MAX_FRAME_BYTES,
-                # A proxy on this machine that speaks HTTPS to the browser says so in
-                # `X-Forwarded-Proto`, and the pages' links are then https:// and wss://. The
-                # Android app's web view comes that way, through its SSH connection (D385).
-                proxy_headers=True,
-                forwarded_allow_ips="127.0.0.1",
                 ssl_certfile=tls[0] if tls else None,
                 ssl_keyfile=tls[1] if tls else None,
             )

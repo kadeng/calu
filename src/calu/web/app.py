@@ -57,16 +57,19 @@ import time
 from collections.abc import Awaitable, Callable, Collection
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qs, urlparse
 
 import anyio
 import psycopg
 from anyio.abc import TaskGroup
+from jinja2 import pass_context
+from jinja2.runtime import Context
 from markupsafe import Markup, escape
 from starlette.applications import Starlette
+from starlette.datastructures import URL
 from starlette.middleware import Middleware
-from starlette.requests import Request
+from starlette.requests import HTTPConnection, Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
@@ -134,6 +137,43 @@ def _prose(text: str) -> Markup:
     )
 
 
+def path_to(request: HTTPConnection, name: str, /, **parameters: Any) -> URL:
+    """Return the address of a page or file of this interface, without scheme and host.
+
+    The browser completes it with the address it used. So a link stays right behind a proxy
+    that speaks HTTPS to the browser, or listens on another port, and passes plain HTTP on.
+
+    Args:
+        request: Any request of the application whose route is meant.
+        name: The route's name.
+        parameters: The route's path parameters.
+
+    Returns:
+        The path, such as `/sessions/ab12`; `include_query_params` adds a query.
+
+    Raises:
+        starlette.routing.NoMatchFound: If no route has this name and these parameters.
+    """
+    return URL(str(request.app.url_path_for(name, **parameters)))
+
+
+@pass_context
+def _template_path_to(context: Context, name: str, /, **parameters: Any) -> URL:
+    """Return `path_to` for the request a template is rendered for: its `url_for`.
+
+    Args:
+        context: The template's variables, with `request`.
+        name: The route's name.
+        parameters: The route's path parameters.
+
+    Returns:
+        The path.
+    """
+    return path_to(context["request"], name, **parameters)
+
+
+# In place of Starlette's own function, which gives absolute addresses.
+cast(dict[str, Any], TEMPLATES.env.globals)["url_for"] = _template_path_to
 TEMPLATES.env.filters["prose"] = _prose
 TEMPLATES.env.filters["home"] = tilde_path
 """The page templates; they ship with the package. `home` writes a session's directory with
@@ -1273,7 +1313,7 @@ def _render(request: Request, template: str, values: dict[str, Any]) -> Response
     """Render one page.
 
     Args:
-        request: The request (the templates use it for `url_for`).
+        request: The request (the templates use it for `url_for`, `path_to`).
         template: File name of the template.
         values: What the template needs, next to `version`.
 
@@ -1457,7 +1497,7 @@ async def rename(request: Request, state: _State) -> Response:
         return _bad(request, str(exc))
     except LookupError:
         return _not_found(request, session_id)
-    url = request.url_for("session", session_id=session_id).include_query_params(renamed="1")
+    url = path_to(request, "session", session_id=session_id).include_query_params(renamed="1")
     return RedirectResponse(url, 303)
 
 
@@ -1642,7 +1682,7 @@ async def request_session(request: Request, state: _State) -> Response:
         return _error(request, 503, "The server did not answer in time", str(exc))
     if done.state != "started" or done.session_id is None:
         return _error(request, 503, "The session was not started", done.message)
-    return RedirectResponse(request.url_for("live", session_id=done.session_id), status_code=303)
+    return RedirectResponse(path_to(request, "live", session_id=done.session_id), status_code=303)
 
 
 async def start_page(request: Request, state: _State) -> Response:
@@ -1774,13 +1814,13 @@ async def start_page(request: Request, state: _State) -> Response:
                     started = done.session_id
             if not values["problem"]:
                 if chosen["pane"]:
-                    pane = f"{request.url_for('pane')}#dir={quote(str(target))}"
+                    pane = f"{path_to(request, 'pane')}#dir={quote(str(target))}"
                     if started:
                         pane += f"&session={quote(started)}"  # the started one, not another
                     return RedirectResponse(pane, status_code=303)
                 if started:
                     return RedirectResponse(
-                        request.url_for("live", session_id=started), status_code=303
+                        path_to(request, "live", session_id=started), status_code=303
                     )
                 values["done"] = str(target)
     else:
@@ -1854,7 +1894,7 @@ async def summary_page(request: Request, state: _State) -> Response:
             await admin.set_chat_summary(state.db, session_id, str(form.get("summary") or ""))
         except admin.AdminError as exc:
             return _bad(request, str(exc))
-        url = request.url_for("summary", session_id=session_id).include_query_params(saved="1")
+        url = path_to(request, "summary", session_id=session_id).include_query_params(saved="1")
         return RedirectResponse(url, 303)
     return _render(
         request,
@@ -1931,7 +1971,7 @@ async def live_page(request: Request, state: _State) -> Response:
         successor = await _running_successor(state, row)
         if successor is not None:
             return RedirectResponse(
-                request.url_for("live", session_id=successor.id), status_code=303
+                path_to(request, "live", session_id=successor.id), status_code=303
             )
     return _render(
         request,
@@ -1940,7 +1980,7 @@ async def live_page(request: Request, state: _State) -> Response:
             "session": row,
             "ended": ended,
             "origin": await herd.fork_origin(state.db, session_id),
-            "socket": request.url_for("live_ws", session_id=session_id),
+            "socket": path_to(request, "live_ws", session_id=session_id),
         },
     )
 
@@ -2529,9 +2569,9 @@ async def resolve(request: Request, state: _State) -> Response:
     here = (request.url.scheme, request.url.netloc)
     local = back.startswith("/") and not back.startswith("//") and "\\" not in back
     if not local and (target.scheme, target.netloc) != here:
-        back = str(request.url_for("escalations"))
+        back = str(path_to(request, "escalations"))
     if rule_message:
-        page = request.url_for("escalation", escalation_id=escalation_id)
+        page = path_to(request, "escalation", escalation_id=escalation_id)
         back = str(page.include_query_params(rule=rule_message))
     return RedirectResponse(back, 303)
 
@@ -2550,7 +2590,7 @@ async def triage(request: Request, state: _State) -> Response:
     Returns:
         The triage page.
     """
-    return _render(request, "triage.html", {"api": request.url_for("waiting_json")})
+    return _render(request, "triage.html", {"api": path_to(request, "waiting_json")})
 
 
 async def arc_page(request: Request, state: _State) -> Response:
@@ -2571,8 +2611,8 @@ async def arc_page(request: Request, state: _State) -> Response:
         request,
         "arc.html",
         {
-            "api": request.url_for("arc_json"),
-            "line_api": request.url_for("arc_line"),
+            "api": path_to(request, "arc_json"),
+            "line_api": path_to(request, "arc_line"),
             "channel": request.path_params.get("channel", ""),
         },
     )
@@ -2611,8 +2651,8 @@ async def sessions_json(request: Request, state: _State) -> Response:
                     "state": row.state,
                     "open_escalations": row.open_escalations,
                     "group": _group_of(row),
-                    "url": str(request.url_for("session", session_id=row.id)),
-                    "live": str(request.url_for("live", session_id=row.id)) if row.address else "",
+                    "url": str(path_to(request, "session", session_id=row.id)),
+                    "live": str(path_to(request, "live", session_id=row.id)) if row.address else "",
                 }
                 for row in rows
             ],
@@ -2652,7 +2692,7 @@ async def waiting_json(request: Request, state: _State) -> Response:
             "rendered": "",
             "command": "",
             "questions": [],
-            "session_url": str(request.url_for("session", session_id=row.session_id)),
+            "session_url": str(path_to(request, "session", session_id=row.session_id)),
             # The queue is worked through fast, so the one entry that cannot be acted on has
             # to say so before a decision is typed (D56, D57).
             "unanswerable": row.unanswerable,
@@ -2736,7 +2776,7 @@ async def checkers_redirect(request: Request, state: _State) -> Response:
     Returns:
         A redirect to the pane that shows what the checkers decided.
     """
-    return RedirectResponse(f"{request.url_for('settings')}#checkers", 307)
+    return RedirectResponse(f"{path_to(request, 'settings')}#checkers", 307)
 
 
 async def checker_redirect(request: Request, state: _State) -> Response:
@@ -2753,7 +2793,7 @@ async def checker_redirect(request: Request, state: _State) -> Response:
     pane = (
         "honesty" if name == "honesty" else "context" if name == "narrator" else f"checker-{name}"
     )
-    return RedirectResponse(f"{request.url_for('settings')}#{pane}", 307)
+    return RedirectResponse(f"{path_to(request, 'settings')}#{pane}", 307)
 
 
 async def rules_redirect(request: Request, state: _State) -> Response:
@@ -2766,7 +2806,7 @@ async def rules_redirect(request: Request, state: _State) -> Response:
     Returns:
         A redirect to the command rules of the settings page.
     """
-    url = request.url_for("settings")
+    url = path_to(request, "settings")
     project = request.query_params.get("project")
     if project:
         url = url.include_query_params(project=project)
@@ -2818,7 +2858,7 @@ async def temporary_rules_change(request: Request, state: _State) -> Response:
             said = f"Added rule #{rule.id}."
     except temp_rules.RuleError as error:
         said, failed = f"Nothing changed: {error}", True
-    url = request.url_for("settings").include_query_params(rule=said)
+    url = path_to(request, "settings").include_query_params(rule=said)
     if failed:
         url = url.include_query_params(rule_failed="1")
     if project:
@@ -2864,7 +2904,7 @@ async def settings_page(request: Request, state: _State) -> Response:
             )
             errors, saved_now = result.errors, result.count
             if not errors:
-                url = request.url_for("settings").include_query_params(saved=str(saved_now))
+                url = path_to(request, "settings").include_query_params(saved=str(saved_now))
                 if project:
                     url = url.include_query_params(project=project)
                 if result.offers:

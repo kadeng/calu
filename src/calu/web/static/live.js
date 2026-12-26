@@ -12,7 +12,7 @@
 //     #side          side questions (`side.ask`): asked and answered in this browser only
 (() => {
   const script = document.currentScript;
-  const address = script.dataset.socket.replace(/^http/, "ws");
+  const address = new URL(script.dataset.socket, location.href).href.replace(/^http/, "ws");
   const pageTitle = script.dataset.title || "Live";
   const { visible, questionForm } = window.caluShared;
   // The key of this browser's login (login.js). A WebSocket cannot carry a header, so the key
