@@ -2465,8 +2465,8 @@ calu rule list
 ```
 
 **From an escalation.** When a checker asks you about a step, it can suggest a rule that would have
-settled the question. The suggestion stands in a text field below Allow and Deny in VSCode and
-`calu web`. You can change it or write your own. It is added only if you tick **Create this temporary
+settled the question. The suggestion stands in a text field on the card, in VSCode, in the chat pane
+and on the escalation page of `calu web`. You can change it or write your own. It is added only if you tick **Create this temporary
 rule**; Allow alone never adds one. `calu attach` shows the suggestion as a `/rule` command.
 
 **What a rule cannot do.** It speaks to the checkers, so it does not change a step that is decided

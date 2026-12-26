@@ -51,20 +51,22 @@ class NamedStore(MemorySessionStore):
         return self.session_id
 
 
-def _runner(script: FakeScript, workspace: Path) -> FakeRunner:
-    """Build a fake runner whose Claude session id is a new UUID, as Claude Code's are.
+def _runner(script: FakeScript, workspace: Path, resumed: list[str]) -> FakeRunner:
+    """Build a fake runner whose Claude session id is that of a resumed conversation, else new.
 
     `calu serve` refuses to resume an id that is no UUID; the fake's own id is not one.
 
     Args:
         script: The scripted turns.
         workspace: The session's directory.
+        resumed: The conversation the session resumes with its first start, taken out here;
+            empty for a new one.
 
     Returns:
         The runner.
     """
     runner = FakeRunner(script, workspace)
-    runner.session_id = str(uuid.uuid4())
+    runner.session_id = resumed.pop() if resumed else str(uuid.uuid4())
     return runner
 
 
@@ -152,11 +154,12 @@ class Hosting:
         workspace = Path(options.workspace)
         recorder = Recorder()
         script = FakeScript(turns=[])
+        resumed = [options.resume_id] if options.resume_id else []
         session = Session(
             workspace,
             default_settings(workspace, self.configs.get(key)),
             NamedStore(),  # type: ignore[arg-type]  # its `session_id` is a str, not None
-            lambda: _runner(script, workspace),
+            lambda: _runner(script, workspace, resumed),
             both(recorder, on_event),
             checker_models=fake_models(),
             snapshot_root=workspace.parent / f"{workspace.name}-{key}-snapshots",
@@ -397,6 +400,43 @@ async def test_a_stopped_sessions_conversation_can_be_resumed_but_a_running_ones
             "attach to it, or fork it" in captured.out + captured.err
         )
         assert hosting.sessions[resumed].state == "idle"
+        tg.cancel_scope.cancel()
+
+
+async def test_a_conversation_is_free_again_when_its_session_began_another_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A session resumed conversation X, and a person started a new one in it (`/start new`).
+    X can be resumed then, and the session with the new conversation is stopped, since both
+    are in one directory. The new conversation is the one that is taken before that."""
+    project = tmp_path / "project"
+    project.mkdir()
+    conversation = str(uuid.uuid4())
+    hosting = Hosting(tmp_path, monkeypatch)
+    async with anyio.create_task_group() as tg:
+        first = await hosting.host(tg, project, resume=conversation)
+        session = hosting.sessions[first]
+        assert session.session_id == conversation
+        await session.stop()
+        await session.start(hosting.groups[first])
+        assert session.state == "idle" and session.session_id not in (None, conversation)
+
+        def holders(wanted: str | None) -> list[int]:
+            """The sessions that keep `wanted` from being resumed."""
+            request = SessionRequest(
+                hostname="h",
+                os_user="u",
+                directory=str(project),
+                id=99,
+                kind="resume",
+                claude_session_id=wanted,
+            )
+            return hosting.server._holders(request)
+
+        assert holders(conversation) == [] and holders(session.session_id) == [first]
+        resumed = await hosting.host(tg, project, resume=conversation)
+        assert hosting.sessions[resumed].state == "idle"
+        assert session.state == "stopped"
         tg.cancel_scope.cancel()
 
 

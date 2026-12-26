@@ -773,6 +773,36 @@ describe('ChatHost', () => {
     host.dispose();
   });
 
+  it.each([
+    ['it said that it stopped', true],
+    ['it said nothing', false],
+  ])('follows a session that was started again under a new id: %s', async (_when, said) => {
+    const { bridge, host, script } = await started({ 'ide.attach': (p) => ({ ...ATTACH, session_id: p.automatic ? 's2' : 's1' }) });
+    if (said) bridge.notify('session.event', { method: 'session.state', params: { state: 'stopped' } });
+    bridge.notify('ide.link', { state: 'lost', message: 'attach again', cause: 'restarted' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(bridge.last('ide.attach')).toEqual({ session: 's1', after_seq: 0, automatic: true });
+    expect(host.sessions.attachedId).toBe('s2');
+    expect(script.asked).toEqual([]);
+    host.dispose();
+  });
+
+  it('offers to attach by hand if the restarted session is not found', async () => {
+    let lost = false;
+    const { bridge, host, script } = await started({
+      'ide.attach': () => {
+        if (lost) throw Object.assign(new Error('no session'), { code: -32011 });
+        return ATTACH;
+      },
+    });
+    lost = true;
+    bridge.notify('ide.link', { state: 'lost', message: 'attach again', cause: 'restarted' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(script.asked).toEqual(['calu: the connection to the session was lost: attach again']);
+    expect(host.sessions.attachedId).toBeNull();
+    host.dispose();
+  });
+
   const serverGone = 'calu: the calu server stopped; the session ended with it.';
   it.each([
     ['it said so, a server runs', true, 1, ['session-stopped'], []],

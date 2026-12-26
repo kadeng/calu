@@ -1336,7 +1336,9 @@ export class ChatHost implements Disposable {
   }
 
   /**
-   * React to a lost connection to the session (`shared/serverLoss.ts`). Nothing answers at the
+   * React to a lost connection to the session (`shared/serverLoss.ts`). A session that was
+   * started again, after an escalation timed out or by another client, runs under a new id: the
+   * chat follows it without a word. In all other cases, and if that fails: Nothing answers at the
    * session's address and no server runs: say "The calu server stopped" with "Start server" and
    * "Retry", beside the session's card "Resume the conversation" (`stoppedMessage`). If the
    * session's address does not answer but a server runs, the session ended. The chat then shows
@@ -1355,6 +1357,9 @@ export class ChatHost implements Disposable {
     sessions.attachedId = null;
     const stopped = this.chat.state.link.stopped === true;
     const why = lostCause(cause, message);
+    if (why === 'restarted' && sessions.lastAttachedId !== null) {
+      if ((await sessions.reattach(0, true)) || sessions.attachedId !== null) return;
+    }
     if (stopped || why === 'unreachable') {
       const check = serverCheck(await sessions.refreshStatus());
       void sessions.refresh();

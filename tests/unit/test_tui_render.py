@@ -307,7 +307,7 @@ def test_a_reconnecting_client_offers_no_decision_keys() -> None:
     decision = model.decisions["e1"]
     model.connection.status = "reconnecting"
     lines = plain(render.card_lines(decision, model, view(100), (1, 2)))
-    assert lines[-1].startswith("  not connected: the step waits")
+    assert lines[-1] == "  not connected: decide once the client is attached again"
     assert not any("a,a allow" in line for line in lines)
 
 

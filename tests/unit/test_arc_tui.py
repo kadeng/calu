@@ -241,6 +241,23 @@ async def test_the_app_shows_the_channel_and_sends_what_is_typed() -> None:
         await pilot.press("ctrl+q")
 
 
+async def test_a_message_is_whole_in_a_narrow_terminal_and_after_a_resize() -> None:
+    """The log wraps at the width of its pane, not at a fixed one."""
+    store = MemoryArcStore()
+    agent = await store.join("#dev", "backend", by="cli:kai", conversation="conv-a")
+    said = "I have pushed to main and all of the tests that I ran are green"
+    await store.post(agent.id, said)
+    app = ArcApp(client_for(store), anyio.sleep_forever)
+    async with app.run_test(size=(80, 30), notifications=False) as pilot:
+        for width in (80, 110, 70):
+            await pilot.resize_terminal(width, 30)
+            await pilot.pause(0.1)
+            log = app.query_one("#arc-messages", RichLog)
+            shown = [line.text.rstrip() for line in log.lines]
+            assert said in " ".join(" ".join(shown).split()), width
+            assert max(map(len, shown)) <= log.scrollable_content_region.width, width
+
+
 async def test_ctrl_n_and_ctrl_p_go_around_the_channels() -> None:
     """Ctrl+P goes to the previous channel; Textual's command palette is on F1."""
     store = MemoryArcStore()

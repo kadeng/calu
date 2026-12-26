@@ -1101,6 +1101,7 @@ class CaluApp(App[None]):
                 ]
             return [
                 (9, "not attached: nothing can be sent, the text is kept"),
+                (9, "/start goes on with this conversation"),
                 (8, "/new starts a session here"),
                 (7, "/running lists the sessions that run"),
             ]
@@ -1348,7 +1349,11 @@ class CaluApp(App[None]):
             # the database, not the session).
             parts = [part for part in parts if part[1] in {"↑↓", "tab", "esc", "j k", "y", "n"}]
             if detached and self.admin.sessions_problem() is None:
-                parts += [(9, "/new", "session here"), (9, "/running", "other sessions")]
+                parts += [
+                    (9, "/start", "this conversation"),
+                    (9, "/new", "session here"),
+                    (9, "/running", "other sessions"),
+                ]
         elif self.model.working():
             parts += [(7, "esc esc", "interrupt"), (3, "tab", "send mode")]
         elif (
@@ -2434,11 +2439,12 @@ class CaluApp(App[None]):
             self.render_all()
             return
         if not text:
-            if decision is not None and decision.is_question:
+            detached = self.model.connection.status == "detached"
+            if decision is not None and decision.is_question and not detached:
                 self._enter_on_question(decision)
-            elif decision is not None:
+            elif decision is not None and not detached:
                 self.jump_to(decision)
-            elif self.model.state in {"stopped", "failed"}:
+            elif self.model.state in {"stopped", "failed"} or detached:
                 self.run_command("start")
             return
         self._remember(message.text)
@@ -3282,6 +3288,9 @@ class CaluApp(App[None]):
         The start uses the model and the effort that `/model`, `/effort` and `/restart` left
         for the next start, also those chosen while the session ran and not applied.
 
+        Without a connection to the session (its server ended, for example) the conversation
+        is continued in a session of its own (`_continue_elsewhere`).
+
         A stopped session is started at once. A running session is stopped and started again
         at once, without a confirmation, when no id is given or `new` is given: its running
         turn ends and its background tasks and subagents are lost. A running session with an
@@ -3291,6 +3300,12 @@ class CaluApp(App[None]):
             rest: A Claude session id to resume, or `new` for a new conversation; empty
                 resumes the conversation of this session if it has one.
         """
+        if self.model.connection.status == "detached" and self.model.claude_session_id:
+            if rest:
+                self.flash("not attached: /start continues this conversation; it takes no id here")
+            else:
+                self._continue_elsewhere(self.model.claude_session_id)
+            return
         running = self.model.state not in {"stopped", "failed"}
         if running and rest and rest != "new":
             self._resume(rest)
@@ -3298,6 +3313,37 @@ class CaluApp(App[None]):
         resume = None if rest == "new" else (rest or self.model.claude_session_id)
         other = resume != self.model.claude_session_id
         self._spawn(self._restart(resume, self.next_model, self.next_effort, reload=other))
+
+    def _continue_elsewhere(self, conversation: str) -> None:
+        """Go on with a conversation whose session this client can no longer reach.
+
+            a running session has it   ──► switch to that one
+            none has                   ──► ask `calu serve` to resume it, then switch
+
+        Args:
+            conversation: The conversation's id.
+        """
+
+        def go_on(rows: list[herd.SessionRow]) -> None:
+            """Switch to the session that has the conversation, or ask for one.
+
+            Args:
+                rows: The running sessions.
+            """
+            host = self.admin.session_host()
+            usable = [
+                row
+                for row in rows
+                if row.claude_session_id == conversation
+                and not switch_refusal(row, self.model.calu_session_id, host)
+            ]
+            if usable:
+                self.switch_to = usable[0].id
+                self.exit()
+            else:
+                self._request_session("resume", "")
+
+        self._with_sessions(go_on)
 
     def _with_admin[T](
         self,
@@ -3671,7 +3717,10 @@ class CaluApp(App[None]):
         self._request_session("rewind", prompt, before_turn=turn)
 
     def _request_session(
-        self, kind: Literal["new", "fork", "rewind"], prompt: str, before_turn: int | None = None
+        self,
+        kind: Literal["new", "fork", "rewind", "resume"],
+        prompt: str,
+        before_turn: int | None = None,
     ) -> None:
         """File a session request, then switch to the session it started (D208).
 
@@ -3692,7 +3741,8 @@ class CaluApp(App[None]):
 
         Args:
             kind: "new" for a new conversation, "fork" for a copy of this one, "rewind" for a
-                branch of this one that starts before the turn `before_turn`.
+                branch of this one that starts before the turn `before_turn`, "resume" to go on
+                with this one, whose session cannot be reached any more.
             prompt: The first message for Claude, or "".
             before_turn: With "rewind": the number of the turn the branch starts before.
         """
@@ -3702,6 +3752,7 @@ class CaluApp(App[None]):
             + {
                 "new": "",
                 "fork": f" --fork {claude_id}",
+                "resume": f" --resume {claude_id}",
                 "rewind": f" --resume {claude_id} --fork-before-turn {before_turn}",
             }[kind]
         )
@@ -3779,7 +3830,8 @@ class CaluApp(App[None]):
             else:
                 self.flash("no session started")
 
-        if not self.model.working() and not self.model.usage.background_tasks:
+        working = self.model.working() or self.model.usage.background_tasks
+        if kind == "resume" or not working:
             confirmed(True)
             return
         self.push_screen(

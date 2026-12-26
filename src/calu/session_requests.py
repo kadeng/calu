@@ -49,6 +49,11 @@ class NoServer(Exception):
     """No `calu serve` claimed the request in time; it was withdrawn."""
 
 
+ALREADY_RUNS = "this server already runs the conversation"
+"""How the refusal begins of a resume whose conversation another session of the server has. Two
+clients that both return after a restart ask for the same one."""
+
+
 @dataclass(frozen=True)
 class SessionRequest:
     """One request for a session.

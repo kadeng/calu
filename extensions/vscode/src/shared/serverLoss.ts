@@ -7,6 +7,8 @@
  *                                                                   "Resume the conversation"
  *          "stopped" / "unknown"                                  -> also "The calu server stopped"
  *                                                                   [Start server] [Retry]
+ *       cause "restarted" ──► attach the session that continues the conversation; only if that
+ *                             fails, as for any other cause
  *       any other cause (revoked token, refused, closed)         -> "connection lost" with
  *                                                                   "Attach again" (as before)
  *       any cause, after the session said that it stopped        -> its card stays; "The calu
@@ -38,7 +40,7 @@ const UNREACHABLE_TEXT = "nothing answers at the session's address";
  * @returns The cause, or `undefined` if neither member names one.
  */
 export function lostCause(cause: unknown, message: unknown): LostCause | undefined {
-  if (cause === 'unreachable' || cause === 'revoked' || cause === 'refused' || cause === 'closed') return cause;
+  if (cause === 'unreachable' || cause === 'revoked' || cause === 'restarted' || cause === 'refused' || cause === 'closed') return cause;
   if (cause === undefined && typeof message === 'string' && message.startsWith(UNREACHABLE_TEXT)) return 'unreachable';
   return undefined;
 }

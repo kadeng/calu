@@ -12,6 +12,7 @@ The tests use scripted sessions and a stand-in for the database only.
 """
 
 import re
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -540,10 +541,57 @@ async def test_a_client_that_lost_its_session_says_what_leads_to_another_one() -
         await run.pilot.pause(0.2)
         assert "detached: the session ended" in run.line("status")
         head = run.line("composer-head")
-        assert "nothing can be sent" in head and "/new starts a session here" in head
+        assert "nothing can be sent" in head and "/start goes on with this conversation" in head
         footer = run.line("footer")
         assert "/new session here" in footer and "/running other sessions" in footer
         assert "enter send" not in footer and "^d leave" in footer
+
+
+async def test_a_client_that_lost_its_session_goes_on_with_the_conversation() -> None:
+    """The server was restarted. `/start` and Enter ask for the conversation, also while the
+    lost session had an open step. The card does not say that the step still waits."""
+    for how in ("/start", ""):
+        session = FakeSession()
+        access = FakeAdmin(session)
+        access.running = [row("other", "/w/one")]
+        async with running("escalation", session=session, admin=access) as run:
+            conversation = run.app.model.claude_session_id
+            session.drop(1001)
+            await run.pilot.pause(0.2)
+            assert "if the session ended too, this step was cancelled" in run.line("card")
+            assert "/start this conversation" in run.line("footer")
+            if how:
+                await command(run, how)
+            else:
+                await run.press("enter")
+            await run.pilot.pause(0.2)
+            assert [(r.kind, r.claude_session_id) for r in access.requests] == [
+                ("resume", conversation)
+            ]
+            assert run.app.switch_to == "started-1"
+
+
+async def test_a_client_that_lost_its_session_switches_to_the_one_that_goes_on() -> None:
+    """Another client resumed the conversation already: a second resume would be refused. The
+    row of the lost session, which may still count as running, is not meant."""
+    session = FakeSession()
+    access = FakeAdmin(session)
+    async with running("simple_turn", session=session, admin=access) as run:
+        model = run.app.model
+        assert model.calu_session_id is not None
+        access.running = [
+            replace(row(name, "/w/one"), claude_session_id=conversation)
+            for name, conversation in (
+                (model.calu_session_id, model.claude_session_id),
+                ("another", "c-other"),
+                ("follower", model.claude_session_id),
+            )
+        ]
+        session.drop(1001)
+        await run.pilot.pause(0.2)
+        await command(run, "/start")
+        await run.pilot.pause(0.2)
+        assert run.app.switch_to == "follower" and access.requests == []
 
 
 async def test_a_client_whose_token_ended_with_the_stopped_row_follows_the_restarted_one() -> None:

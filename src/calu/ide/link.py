@@ -34,7 +34,7 @@ from websockets.exceptions import WebSocketException
 from calu import __version__
 from calu.acp.serve import MAX_RECONNECTS, RECONNECT_WAIT_S, Link
 from calu.protocol.client import RequestFailed, connect
-from calu.protocol.messages import CLOSE_TOKEN_REVOKED
+from calu.protocol.messages import CLOSE_TOKEN_REVOKED, ENDED_WITH_SESSION
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +56,10 @@ WebSocket handshake, or replies that are not a session's). The session's process
 LOST_REVOKED = "revoked"
 """`cause` of `ide.link lost`: the session closed the connection because the token was
 revoked (close code 4001)."""
+
+LOST_RESTARTED = "restarted"
+"""`cause` of `ide.link lost`: the session was started again and runs under a new id, for
+which this token is not valid (`ENDED_WITH_SESSION`). `ide.attach` with the old id finds it."""
 
 LOST_REFUSED = "refused"
 """`cause` of `ide.link lost`: the session answers but refused the connection (its error)."""
@@ -232,7 +236,11 @@ class SessionLink:
                     await client.closed.wait()
                     reason = client.describe_close()
                     final = client.close_code == CLOSE_TOKEN_REVOKED
-                    cause = LOST_REVOKED if final else LOST_CLOSED
+                    if final:
+                        ended = ENDED_WITH_SESSION in reason
+                        cause = LOST_RESTARTED if ended else LOST_REVOKED
+                    else:
+                        cause = LOST_CLOSED
                     at_once = client.fell_behind
             except RequestFailed as error:
                 reason, final = f"the session refused the connection: {error}", True

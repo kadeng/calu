@@ -23,7 +23,7 @@ from calu.ide.access import Access
 from calu.store import DatabaseSessionStore, SessionIdentity
 from tests.db.test_run import prepare
 from tests.db.test_serve import owner_db, serving
-from tests.unit.ide_helpers import Failed, bridged
+from tests.unit.ide_helpers import Editor, Failed, bridged
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
@@ -511,6 +511,75 @@ async def test_attaching_to_a_named_dormant_session_resumes_it_through_the_serve
         assert await db.one(
             "SELECT claude_session_id FROM sessions WHERE id = %s::uuid", (new_id,)
         ) == (conversation,)
+
+
+async def test_an_editor_is_told_that_its_session_was_started_again(
+    db_url: str, tmp_path: Path, store: CredentialStore
+):
+    """After an escalation timed out, or when another client stops and starts the session, it
+    runs a new row and the editor's token ends. The cause says so, and an attach by the old
+    id finds the new row without a new session. It does not if the other client began a new
+    conversation there: the editor's own attach takes the directory from nobody."""
+    session_url = await prepare(db_url, tmp_path)
+    store.save("user", session_url, None)
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    async with (
+        serving(session_url, hostname=socket.gethostname(), user=USER),
+        bridged(workspace, store, user=USER, claim_wait_s=5) as one,
+        bridged(workspace, store, user=USER, claim_wait_s=5) as two,
+    ):
+        old = (await one.request("ide.start", {"kind": "new"}))["session_id"]
+        await two.request("ide.attach", {"session": old})
+        conversation = (await two.call("state.get"))["claude_session_id"]
+        await two.call("session.stop")
+        await two.call("session.start", {"resume_id": conversation})
+        await one.wait_link("lost")
+        lost = [p for _, p in one.notifications if p.get("state") == "lost"]
+        assert [p["cause"] for p in lost] == ["restarted"]
+        again = await one.request("ide.attach", {"session": old, "automatic": True})
+        assert again["attached"] is True and again["session_id"] != old
+
+        await one.call("session.stop")
+        await one.call("session.start")
+        with pytest.raises(Failed) as other:
+            await two.request("ide.attach", {"session": old, "automatic": True})
+        assert other.value.code == -32011
+    async with owner_db(db_url) as db:
+        assert await db.all("SELECT kind FROM session_requests") == [("new",)]
+
+
+async def test_two_editors_that_return_after_a_restart_share_the_conversation(
+    db_url: str, tmp_path: Path, store: CredentialStore
+):
+    """VSCode and the chat pane both ask for the conversation when the server is back. The
+    server resumes it once; the client it refuses attaches to that session."""
+    session_url = await prepare(db_url, tmp_path)
+    store.save("user", session_url, None)
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    host = socket.gethostname()
+    async with (
+        bridged(workspace, store, user=USER, claim_wait_s=5) as one,
+        bridged(workspace, store, user=USER, claim_wait_s=5) as two,
+    ):
+        async with serving(session_url, hostname=host, user=USER):
+            old = (await one.request("ide.start", {"kind": "new"}))["session_id"]
+            await one.request("ide.detach")
+        found: list[str] = []
+
+        async def come_back(editor: Editor) -> None:
+            """Attach by the old id and note the session."""
+            answer = await editor.request("ide.attach", {"session": old, "automatic": True})
+            found.append(answer["session_id"])
+
+        async with (
+            serving(session_url, hostname=host, user=USER),
+            anyio.create_task_group() as tg,
+        ):
+            tg.start_soon(come_back, one)
+            tg.start_soon(come_back, two)
+        assert len(found) == 2 and len(set(found)) == 1 and old not in found
 
 
 async def test_an_automatic_reattach_does_not_resume_a_session_another_one_took_over(

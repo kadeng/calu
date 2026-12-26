@@ -57,6 +57,22 @@ Seen by the executors (`test-plan.md` BH; reports in the desktops' shares), none
 - A finding of the checker about another file than the saved one marks the saved file (`honesty.judging`
   "edits").
 
+## Small things the release check of 2026-12-26 left
+
+From `test-plan.md` BX; none of them blocks anything:
+
+- A text typed in VSCode is lost when the window is reloaded while its session is stopped (`shared/drafts.ts`: the chat no
+  longer knows which conversation the old session had).
+- `calu web` at 390 pixels: a session's page scrolls sideways, and "All steps" in the settings overview has one letter per line.
+- `/honesty` says "clean" after a file was changed outside the session, until the next review or `/honesty-review`.
+- VSCode shows "Honesty: off" before a session is attached, also if the project's mode is another; the calu view stays blank
+  after a folder is trusted, until "Open Chat" or a reload.
+- After `/btw` the message field stays in side-question mode, so the next text goes out as a side question.
+- `calu container serve` reports a start in a container without calu. `calu uninstall` doesn't name the decoy folders, `gcc` and
+  uv's cache among what stays. A wrong answer to the sandbox question ends `calu setup`.
+- In C++ `clangd` is asked twice when a declaration and its definition change together.
+- The words and buttons for "the conversation is there, go on" differ after a stop, a restart and a timeout, and between the clients.
+
 ## Asked for by the owner, not scheduled
 
 | What | When | Detail |

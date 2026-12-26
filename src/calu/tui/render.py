@@ -1874,7 +1874,9 @@ def card_lines(
             Text(
                 "  "
                 + cut(
-                    "not connected: the step waits; decide once the client is attached again",
+                    "not connected: decide once the client is attached again"
+                    if model.connection.status == "reconnecting"
+                    else "not connected: if the session ended too, this step was cancelled",
                     view.width - 4,
                 ),
                 f"bold {palette.orange}",

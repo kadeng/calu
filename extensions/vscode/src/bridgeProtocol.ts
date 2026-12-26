@@ -591,10 +591,11 @@ export type LinkState = 'attached' | 'reconnecting' | 'lost';
  * The reason the bridge gave up the connection (`ide.link lost` `cause`, set by
  * `calu.ide.link`). The values are: "unreachable", nothing answers at the session's address (its
  * process or its server stopped, or the network is down); "revoked", the token was revoked;
+ * "restarted", the session was started again under a new id, which `ide.attach` finds by the old one;
  * "refused", the session refused the connection; "closed", the session closed every new
  * connection.
  */
-export type LostCause = 'unreachable' | 'revoked' | 'refused' | 'closed';
+export type LostCause = 'unreachable' | 'revoked' | 'restarted' | 'refused' | 'closed';
 
 // ------------------------------------------------------------------ session requests
 

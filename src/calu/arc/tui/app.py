@@ -22,7 +22,7 @@ Ctrl+Q quits.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import ClassVar
 
 from rich.text import Text
@@ -30,6 +30,7 @@ from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal
+from textual.events import Resize
 from textual.widgets import Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
@@ -82,6 +83,34 @@ def message_text(message: Message) -> Text:
     return line
 
 
+class MessageLog(RichLog):
+    """The messages of the channel in view, wrapped at the width of their pane."""
+
+    def __init__(self) -> None:
+        """Create the empty log. `min_width` is 78 by default, also in a narrower pane."""
+        super().__init__(id="arc-messages", wrap=True, markup=False, highlight=False, min_width=1)
+        self._messages: Sequence[Text] = ()
+
+    def show(self, messages: Sequence[Text]) -> None:
+        """Replace what the log shows.
+
+        Args:
+            messages: The messages, oldest first.
+        """
+        self._messages = messages
+        self.clear()
+        for message in messages:
+            self.write(message)
+
+    def on_resize(self, event: Resize) -> None:
+        """Write the messages again: a line is wrapped only when it is written.
+
+        Args:
+            event: The new size.
+        """
+        self.show(self._messages)
+
+
 class ArcApp(App[None]):
     """The full-screen client of ARC."""
 
@@ -118,7 +147,7 @@ class ArcApp(App[None]):
         yield Static(id="arc-title")
         with Horizontal(id="arc-body"):
             yield OptionList(id="arc-channels")
-            yield RichLog(id="arc-messages", wrap=True, markup=False, highlight=False)
+            yield MessageLog()
             yield Static(id="arc-members")
         yield Input(placeholder="type a message, or /help", id="arc-input")
         yield Static(id="arc-note")
@@ -180,10 +209,7 @@ class ArcApp(App[None]):
             names = [row.name for row in snapshot.channels]
             channels.highlighted = names.index(snapshot.channel)
 
-        log = self.query_one("#arc-messages", RichLog)
-        log.clear()
-        for message in snapshot.messages:
-            log.write(message_text(message))
+        self.query_one(MessageLog).show([message_text(m) for m in snapshot.messages])
 
         members = Text()
         for row in snapshot.members:

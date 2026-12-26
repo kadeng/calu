@@ -62,6 +62,7 @@ lines as the terminal that started the session.
 
 import logging
 import re
+import shlex
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -96,6 +97,7 @@ from calu.protocol.messages import (
     UsagePanelResult,
 )
 from calu.run import format_event, honesty_lines, one_line, read_lines
+from calu.temp_rules import split_command
 
 log = logging.getLogger(__name__)
 
@@ -601,8 +603,15 @@ class Console:
                 # The line client has no database login, and a rule never goes through the
                 # session, which the rule judges. `calu rule` stores it with the user login.
                 session = self.client.initialize.get("calu_session_id") or "<session id>"
+                duration, scope, text = split_command(rest)
+                where = {
+                    "project": "--project PROJECT",
+                    "global": "--global",
+                }.get(scope or "", f"--session {str(session)[:8]}")
+                lasts = f"--for {duration} " if duration else ""
+                said = shlex.quote(text) if text else "'<text>'"
                 use = {
-                    "/rule": f"calu rule add --session {str(session)[:8]} {rest or '<text>'}",
+                    "/rule": f"calu rule add {lasts}{where} {said}",
                     "/rules": "calu rule list",
                     "/rule-remove": f"calu rule remove {rest or '<id>'}",
                 }[command]

@@ -742,7 +742,7 @@ class Server:
             raise Refused(f"unknown coding harness {request.harness!r}; one of {available}")
         if any(not self._stopped(key) for key in self._holders(request)):
             raise Refused(
-                f"this server already runs the conversation {request.claude_session_id}; "
+                f"{session_requests.ALREADY_RUNS} {request.claude_session_id}; "
                 "attach to it, or fork it"
             )
         return RunOptions(
@@ -787,12 +787,16 @@ class Server:
     def _holders(self, request: SessionRequest) -> list[int]:
         """Find the other sessions that continue the conversation a request resumes.
 
+        A session that has begun counts for the conversation it has now: a person can start
+        another one in it (`/start new`), and the first one is free again then.
+
         Args:
             request: A request.
 
         Returns:
-            The ids of the other requests in `sessions` that resume the same conversation
-            without a fork, running or stopped; [] unless `request` is such a resume.
+            The ids of the other requests in `sessions` that were resumed without a fork and
+            hold the same conversation, running or stopped; [] unless `request` is such a
+            resume.
         """
         if request.kind != "resume" or request.fork_before_turn is not None:
             return []
@@ -802,8 +806,26 @@ class Server:
             if key != request.id
             and other.kind == "resume"
             and other.fork_before_turn is None
-            and other.claude_session_id == request.claude_session_id
+            and self._conversation(key, other) == request.claude_session_id
         ]
+
+    def _conversation(self, key: int, request: SessionRequest) -> str | None:
+        """Name the conversation a session of this server has.
+
+        Args:
+            key: The id of its request.
+            request: The request.
+
+        Returns:
+            The id of its present conversation. While a session without an id is not up, that
+            of the request. None if it is up with a new conversation that has no id yet.
+        """
+        occupant = self.occupants.get(key)
+        if occupant is None:
+            return request.claude_session_id
+        session = occupant.session
+        up = occupant.start >= 0 and session.state not in ("starting", "stopped", "failed")
+        return session.session_id or (None if up else request.claude_session_id)
 
     def _end_stopped_holders(self, request: SessionRequest) -> None:
         """End for good the stopped sessions that hold the conversation a request resumes.

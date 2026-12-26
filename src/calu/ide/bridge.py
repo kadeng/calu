@@ -132,6 +132,12 @@ METHOD_NOT_FOUND = -32601
 KINDS = ("new", "resume", "fork")
 """The values of `ide.start {kind}`."""
 
+FOLLOW_WAIT_S = 30.0
+"""How long an attach waits for a session that another client just asked to resume."""
+
+FOLLOW_PAUSE_S = 0.5
+"""The pause between two looks for that session."""
+
 REPORT_WAIT_S = 2.0
 """How long a file request waits for the session's answer to `files.user_edit`."""
 
@@ -833,7 +839,22 @@ class Bridge:
                     return await self._attach_to(woken, 0)
         # Outside `_attaching`: `_request_session` takes it itself, for the wait and the attach.
         log.info("resuming the dormant session %s (Claude %s)", hint, woken.claude_session_id)
-        return await self._request_session(woken, "", password)
+        try:
+            return await self._request_session(woken, "", password)
+        except RpcError as error:
+            if session_requests.ALREADY_RUNS not in error.message:
+                raise
+            # Another client asked for the same conversation a moment earlier, and its session
+            # may still be starting.
+            log.info("another client resumed the conversation of session %s", hint)
+            with anyio.move_on_after(FOLLOW_WAIT_S):
+                while True:
+                    async with self._attaching:
+                        running = await self._dormant(hint, password)
+                        if isinstance(running, Endpoint):
+                            return await self._attach_to(running, 0)
+                    await anyio.sleep(FOLLOW_PAUSE_S)
+            raise
 
     async def _dormant(
         self, hint: str, password: str | None, automatic: bool = False
