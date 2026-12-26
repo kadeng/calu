@@ -1,6 +1,6 @@
 # calu: implementation plan
 
-Status: phases 1-4 and 7 done (2026-11-09; see §12 and `HANDOFF.md`). This file holds the decisions,
+Status: `HANDOFF.md` says what is in flight. This file holds the decisions,
 the architecture and the order of work, derived from the owner's requirements in
 [REQUIREMENTS.md](REQUIREMENTS.md). Decisions carry a date; open questions are listed in §11.
 

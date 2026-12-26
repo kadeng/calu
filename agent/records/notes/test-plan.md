@@ -3906,3 +3906,61 @@ comparisons at a time on the machine. Opening it takes 1.6 s.
 **Checks.** 679 Python tests of codalu (23 new), its Rust tests, 6,266 unit tests of Calu, 741 of the extension.
 
 Not tried: a live session on a C# project, the comparison with a real model as for Java, Unity or ASP.NET projects, a solution set up as several codalu projects, and the callers' menu in a real VSCode.
+
+## BX. Release check (2026-12-26, branch `release/readiness`)
+
+The owner asked for a review of what is missing for a release and "a full round of tests (unit, integration and UI tests)". Scenarios:
+`agent/ui-test/scenarios/15-release-check.md`. Real sessions ran on Haiku, one on Antigravity with its smallest model.
+
+**Automated**
+
+| Layer | Result |
+|---|---|
+| Unit, database, browser, load | 6,283, 403, 85 and 10 passed |
+| Root box | 29 passed, 2 of them new |
+| codalu | 679 in Python; the Rust tests, clippy and fmt ok |
+| VSCode extension | 744 passed; in a real VSCode ok (GitHub, the release workflow's dry run) |
+| Android | JVM tests, both end-to-end runs and the release build ok; 45 screen tests passed twice, 4 skipped. Before that two failed three times: the emulator's own "System UI isn't responding" covered the app. `dev.sh` switches such dialogs off now |
+| Release workflow, dry run | ok. What it builds is not: the single-file binary cannot start calu's helper processes |
+
+**Installation, upgrade, container** (three real sessions)
+
+| Case | Result |
+|---|---|
+| RI1, as root | `calu serve --sudo` did not start with a database server that requires TLS. Fixed, with a test that failed before. The rest passes |
+| RI2, without root | passes; the README had left out the C compiler, so codalu was missing. Fixed |
+| RI3, upgrade from 2026-12-07 | passes: settings, edited instructions, rules and the project are kept |
+| RI4, dev container | passes with a run, a review and a commit; two documented commands did not work. Fixed. After the container is created again: join, serve and the password |
+| RI5, uninstall | passes; its list of what stays is incomplete (`backlog.md`) |
+
+**Real sessions on the new languages** (one each: a signature change with three callers and a function of the same name elsewhere)
+
+| Language | Longest wait | codalu | Requests of the honesty review |
+|---|---|---|---|
+| C# | 6.1 s | 3 reach, 1 ruled out | 14 |
+| Java | 9.2 s | 3 reach, 2 ruled out | 11 |
+| Kotlin | 7.4 s | 3 reach, 2 ruled out | 8 |
+| TypeScript | 6.1 s | 3 reach, 1 ruled out | 6 |
+| Rust | 8.5 s | 1 reaches, 1 ruled out, 2 unknown and kept | 7 |
+| C++ | 12.5 s | 4 reach, 1 ruled out | 9 |
+
+All ended clean and without a question. The agent found every caller itself, so these sessions don't show calu catching a forgotten
+one. The scenario `test-scenarios/codalu/forgotten_caller` does, without a model. The callers' menu in VSCode works for C#, Java and
+Kotlin, and `/btw` and the status bar work with a real `agy` in VSCode, the pane and `calu attach`.
+
+**The clients on the scripted server** (VSCode, the pane, `calu web`, `calu attach`, `--plain`, `calu arc`). Found and fixed:
+
+| Defect | Fix |
+|---|---|
+| A conversation could not be resumed after its session had begun another one | the server compares the conversation a session has now |
+| After an escalation timed out the chat said "resumed" and "No session is attached" | the bridge names the cause, and the chat follows |
+| Two clients that return after a server restart: one ended on an error | it attaches to the session the other one resumed |
+| `calu attach` stayed detached after a server restart and said that the step waits | `/start` and Enter go on with the conversation |
+| `/rule` in the line client printed a command that stored another rule | the command is built from what was typed, quoted for a shell |
+| `calu arc` cut messages off in a window of less than about 140 columns | they wrap at the pane's width |
+
+**Outside review** by Gemini Neon of the release as a whole: of 15 points, two led to changes (the type checkers in a joined container, the
+release workflow), one was wrong, the others were known or are in the list for the owner.
+
+Not tried: AWS RDS, arm64, WSL2, a kernel that restricts user namespaces, `calu upgrade` into a joined container, VSCode attached to a
+container, `calu acp` with an editor, a phone.
