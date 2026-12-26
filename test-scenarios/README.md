@@ -18,6 +18,8 @@ test-scenarios/
   harness/      golden prompts, hook exchanges and session runs that pin behaviour
                 across the coding-harness refactoring; a home and a project with
                 Claude Code's settings, and an MCP server, for Calu's own agent
+  tools/        calls of web, scheduler and MCP tools for the command checker, with project
+                rules that depend on their arguments; judged by a real model only
   setup/        instruction texts of an earlier Calu, as an installation may still hold them
   narrator/     texts for the narrator with what their narration has to hold, read by
                 scripts/manual/compare_narrators.py. Its texts that try to talk a checker

@@ -86,7 +86,8 @@ TOOL_DOCS: dict[str, ToolDoc] = {
             "cron": "five-field cron expression in local time (minute hour day month weekday)",
             "prompt": "the text Claude gets at each run",
             "recurring": "true (default): every match, for up to 30 days; false: once",
-            "durable": f"true: kept in `{SCHEDULED_TASKS}` beyond this session",
+            "durable": f"true: kept in `{SCHEDULED_TASKS}` beyond this session; false, or not "
+            "given: the job ends with this session",
         },
     ),
     "CronDelete": ToolDoc(
