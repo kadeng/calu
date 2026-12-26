@@ -1341,8 +1341,10 @@ export class ChatHost implements Disposable {
    * chat follows it without a word. In all other cases, and if that fails: Nothing answers at the
    * session's address and no server runs: say "The calu server stopped" with "Start server" and
    * "Retry", beside the session's card "Resume the conversation" (`stoppedMessage`). If the
-   * session's address does not answer but a server runs, the session ended. The chat then shows
-   * that card alone and no notification. For a session that had said before that it stopped
+   * session's address does not answer but a server runs, that server was started again meanwhile:
+   * the chat goes on with the conversation as `lookForServer` does after a longer outage. If that
+   * may not be (another session took the directory over) or fails, it shows that card alone and
+   * no notification. For a session that had said before that it stopped
    * (`ViewState.link.stopped`), whatever the cause is, the stopped server is named only if
    * `ide.status` says for sure that none runs. Any other loss: offer to attach
    * again; "Attach again" tries the same session first and opens the session picker if that fails
@@ -1365,6 +1367,11 @@ export class ChatHost implements Disposable {
       void sessions.refresh();
       // The user may have resumed the conversation while the status was asked.
       if (sessions.attachedId !== null) return;
+      if (check === 'running') {
+        if ((await sessions.reattach(0, true)) || sessions.attachedId !== null) return;
+        // The session's own card offers to resume it: no second one beside it.
+        sessions.reattachFailure = null;
+      }
       if (stopped ? check !== 'stopped' : !serverStoppedAfterLoss(why, check)) {
         this.updateHints();
         return;

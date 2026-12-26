@@ -775,6 +775,24 @@ describe('ChatHost', () => {
 
   it.each([
     ['it said that it stopped', true],
+    ['it was killed', false],
+  ])('goes on with the conversation after a quick restart of the server: %s', async (_when, said) => {
+    const { bridge, view, host, script } = await started({
+      'ide.attach': (p) => ({ ...ATTACH, session_id: p.automatic ? 's2' : 's1' }),
+      'ide.status': () => ({ findings: [], database: { reachable: true }, server: { sessions_running: 0, servers_running: 1 }, locked: false }),
+    });
+    if (said) bridge.notify('session.event', { method: 'session.state', params: { state: 'stopped' } });
+    bridge.notify('ide.link', { state: 'reconnecting', message: 'no reason given' });
+    bridge.notify('ide.link', { state: 'lost', message: 'gone', cause: 'unreachable' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(host.sessions.attachedId).toBe('s2');
+    expect(setupCards(view.state)).toEqual([]);
+    expect(script.asked).toEqual([]);
+    host.dispose();
+  });
+
+  it.each([
+    ['it said that it stopped', true],
     ['it said nothing', false],
   ])('follows a session that was started again under a new id: %s', async (_when, said) => {
     const { bridge, host, script } = await started({ 'ide.attach': (p) => ({ ...ATTACH, session_id: p.automatic ? 's2' : 's1' }) });
@@ -814,7 +832,11 @@ describe('ChatHost', () => {
   ])('an ended session keeps its card after its connection is lost, and it resumes: %s', async (_when, said, servers, cards, asked) => {
     const attach = { ...ATTACH, snapshot: { state: 'idle', workspace: '/w', claude_session_id: 'C1' } };
     const { bridge, view, host, script } = await started({
-      'ide.attach': () => attach,
+      // Another session took the directory over: the editor's own reattach is refused.
+      'ide.attach': (p) => {
+        if (p.automatic) throw Object.assign(new Error('session other runs there'), { code: -32011 });
+        return attach;
+      },
       'ide.start': () => ({ ...attach, session_id: 's2' }),
       'ide.status': () => ({ findings: [], database: { reachable: true }, server: { sessions_running: 0, servers_running: servers }, locked: false }),
     });

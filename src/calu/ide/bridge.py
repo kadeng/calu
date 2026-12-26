@@ -809,22 +809,88 @@ class Bridge:
                     return await self._attach_to(woken, 0)
         # Outside `_attaching`: `_request_session` takes it itself, for the wait and the attach.
         log.info("resuming the dormant session %s (Claude %s)", hint, woken.claude_session_id)
+        return await self._resume(woken, "", password)
+
+    async def _resume(
+        self, wanted: SessionRequest, name: str, password: str | None
+    ) -> dict[str, Any]:
+        """Resume a conversation through `calu serve`, or attach to the session that has it.
+
+        Another client may have asked for the same conversation a moment earlier: after a
+        restart of the server several return at once, and a person can resume it from the web
+        interface or a terminal. The server refuses the second resume. That session may still
+        be starting, so it is looked for during `FOLLOW_WAIT_S`.
+
+        Side effects: as `_request_session`; when it is refused for that reason, as an attach
+        to the running session (a `client_tokens` row, a detach from the session before).
+
+        Args:
+            wanted: The request, of the kind "resume" without a fork.
+            name: The session's name; "" leaves it unnamed. A session that runs keeps its own.
+            password: The password of a protected credential, if the request brought one.
+
+        Returns:
+            As `ide.attach`.
+
+        Raises:
+            RpcError: As `_request_session`.
+        """
         try:
-            return await self._request_session(woken, "", password)
+            return await self._request_session(wanted, name, password)
         except RpcError as error:
             if session_requests.ALREADY_RUNS not in error.message:
                 raise
-            # Another client asked for the same conversation a moment earlier, and its session
-            # may still be starting.
-            log.info("another client resumed the conversation of session %s", hint)
+            log.info("another client resumed the conversation %s", wanted.claude_session_id)
+
+            async def find(db: Db) -> Endpoint | None:
+                """Look for the session that has the conversation.
+
+                Args:
+                    db: The connection.
+
+                Returns:
+                    As `_running_with`.
+                """
+                return await self._running_with(db, wanted.claude_session_id, password)
+
             with anyio.move_on_after(FOLLOW_WAIT_S):
                 while True:
                     async with self._attaching:
-                        running = await self._dormant(hint, password)
-                        if isinstance(running, Endpoint):
+                        running = await self.access.read(find, password)
+                        if running is not None:
                             return await self._attach_to(running, 0)
                     await anyio.sleep(FOLLOW_PAUSE_S)
             raise
+
+    async def _running_with(
+        self, db: Db, conversation: str | None, password: str | None
+    ) -> Endpoint | None:
+        """Find the running session of this host that has a conversation and serves clients.
+
+        Side effects: closes the open escalations of sessions that are gone (`herd.sessions`);
+        writes a `client_tokens` row for the session found.
+
+        Args:
+            db: The connection.
+            conversation: The conversation's id.
+            password: The password the token is revoked with later; None if none was needed.
+
+        Returns:
+            The newest such session with a token of its own; None if there is none.
+        """
+        found = [
+            row
+            for row in await herd.sessions(db, active_only=True)
+            if row.hostname == self.hostname
+            and not row.stale
+            and row.address
+            and row.claude_session_id == conversation
+        ]
+        if not found:
+            return None
+        newest = max(found, key=lambda row: row.started_at)
+        token_id, token = await herd.mint_token(db, newest.id, "calu ide")
+        return Endpoint(newest.address, token, token_id, newest.id, password)
 
     async def _dormant(
         self, hint: str, password: str | None, automatic: bool = False
@@ -892,22 +958,17 @@ class Bridge:
                 return None
             if row.ended_at is None and not row.stale:
                 return None
-            running = [
-                other
-                for other in await herd.sessions(db, active_only=True)
-                if other.hostname == self.hostname and not other.stale
-            ]
-            successors = [
-                other
-                for other in running
-                if other.claude_session_id == row.claude_session_id and other.address
-            ]
-            if successors:
-                newest = max(successors, key=lambda other: other.started_at)
-                token_id, token = await herd.mint_token(db, newest.id, "calu ide")
-                return Endpoint(newest.address, token, token_id, newest.id, password)
+            successor = await self._running_with(db, row.claude_session_id, password)
+            if successor is not None:
+                return successor
             if automatic:
-                mine = [other for other in running if other.os_user == recorded]
+                mine = [
+                    other
+                    for other in await herd.sessions(db, active_only=True)
+                    if other.hostname == self.hostname
+                    and not other.stale
+                    and other.os_user == recorded
+                ]
                 taken = await self._directory_taken(db, row.directory, mine)
                 if taken is not None:
                     raise RpcError(
@@ -1113,7 +1174,10 @@ class Bridge:
             label=f"calu ide ({user})",
             harness=chosen_harness,
         )
-        return await self._request_session(wanted, name, _password(params))
+        password = _password(params)
+        if kind == "resume" and before_turn is None:
+            return await self._resume(wanted, name, password)
+        return await self._request_session(wanted, name, password)
 
     async def _request_session(
         self, wanted: SessionRequest, name: str, password: str | None

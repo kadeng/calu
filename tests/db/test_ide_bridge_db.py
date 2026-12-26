@@ -582,6 +582,33 @@ async def test_two_editors_that_return_after_a_restart_share_the_conversation(
         assert len(found) == 2 and len(set(found)) == 1 and old not in found
 
 
+async def test_a_resume_of_a_conversation_that_runs_elsewhere_attaches_to_it(
+    db_url: str, tmp_path: Path, store: CredentialStore
+):
+    """The button "Resume the conversation" after somebody resumed it from the web interface or
+    a terminal: the chat joins that session. A fork is still a session of its own."""
+    session_url = await prepare(db_url, tmp_path)
+    store.save("user", session_url, None)
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    async with (
+        bridged(workspace, store, user=USER, claim_wait_s=5) as one,
+        bridged(workspace, store, user=USER, claim_wait_s=5) as two,
+        serving(session_url, hostname=socket.gethostname(), user=USER),
+    ):
+        first = await one.request("ide.start", {"kind": "new"})
+        resume = {
+            "kind": "resume",
+            "claude_session_id": (await one.call("state.get"))["claude_session_id"],
+        }
+        await one.call("session.stop")
+        resumed = await one.request("ide.start", resume)
+        assert resumed["session_id"] != first["session_id"]
+        joined = await two.request("ide.start", resume)
+        assert joined["session_id"] == resumed["session_id"]
+        assert (await two.call("state.get"))["state"] == "idle"
+
+
 async def test_an_automatic_reattach_does_not_resume_a_session_another_one_took_over(
     db_url: str, tmp_path: Path, store: CredentialStore
 ):

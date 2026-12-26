@@ -609,7 +609,7 @@ class Console:
                     "global": "--global",
                 }.get(scope or "", f"--session {str(session)[:8]}")
                 lasts = f"--for {duration} " if duration else ""
-                said = shlex.quote(text) if text else "'<text>'"
+                said = shlex.quote(text) if text else "<text>"
                 use = {
                     "/rule": f"calu rule add {lasts}{where} {said}",
                     "/rules": "calu rule list",

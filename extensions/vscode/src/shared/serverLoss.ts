@@ -3,6 +3,8 @@
  *
  *     ide.link lost {cause}
  *       cause "unreachable" ──► ide.status ──► serverCheck
+ *          "running" (started again meanwhile)                    -> go on with the conversation;
+ *                                                                   the next line if that fails
  *          in each case                                           -> the session ended: its card
  *                                                                   "Resume the conversation"
  *          "stopped" / "unknown"                                  -> also "The calu server stopped"
