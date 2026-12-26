@@ -3968,5 +3968,9 @@ and for real in an empty Ubuntu container (refused without root, as root, `--wit
 **Outside review** by Gemini Neon of the release as a whole: of 15 points, two led to changes (the type checkers in a joined container, the
 release workflow), one was wrong, the others were known or are in the list for the owner.
 
+**Afterwards** the rule for calu's program files was added (D382): 6,290 unit tests passed, and in an installation by `uv tool install`
+the rules asked for a write to `gate.py` and for `rm` of the `calu` link, not for a read or a write in the project. The other layers
+were not repeated by hand for it.
+
 Not tried: AWS RDS, arm64, WSL2, a kernel that restricts user namespaces, `calu upgrade` into a joined container, VSCode attached to a
 container, `calu acp` with an editor, a phone.

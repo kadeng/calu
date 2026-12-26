@@ -1072,7 +1072,9 @@ class BuiltInRulesConfig(ConfigModel):
     calu_files: bool = True
     """Reading or writing calu's own directories asks: its configuration (with the logins and
     the checker keys) and its state, wherever `XDG_CONFIG_HOME` and `XDG_STATE_HOME` put them,
-    and any path with a `.config/calu` component."""
+    and any path with a `.config/calu` component. Writing calu's installed program files asks
+    too, because an agent that changes them changes the program that supervises it. calu run
+    from a source checkout has no such files."""
     decoys: bool = True
     """Reading or writing a path inside a decoy folder asks: the decoy files calu places
     in the project and in the home directory (the README names the folder).

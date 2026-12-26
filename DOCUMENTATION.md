@@ -115,7 +115,9 @@ client. Two ways to install it:
 
 **Why root?** Without it, an agent could replace the code that checks it. Claude Code's sandbox keeps its
 shell commands from writing outside the project, but a file edit doesn't go through the sandbox, and Antigravity CLI runs
-without one by default. What is left is the checkers' judgement. So the script refuses to install for your own user unless you
+without one by default. Two things are left. A tool call that names one of Calu's program files for writing waits for you
+(`built_in_rules.calu_files`), and the checkers judge the rest: a script the agent runs, or `uv tool install`, can change
+these files without naming them. So the script refuses to install for your own user unless you
 pass `--without-root`, and `calu serve`, `calu run` and `calu doctor` warn you as long as Calu's files can be changed
 without root. An installation you already have for your own user keeps working, and `calu upgrade` still updates it.
 To move to root: `uv tool uninstall calu`, then the first command. The root installation has a setup of its own
@@ -2486,7 +2488,7 @@ make these steps ask a person:
 |---|---|
 | `built_in_rules.calu_commands` | runs `calu` itself, which could decide the agent's own escalations |
 | `built_in_rules.calu_container` | names Calu's database container |
-| `built_in_rules.calu_files` | reads or writes Calu's configuration or state |
+| `built_in_rules.calu_files` | reads or writes Calu's configuration or state, or writes Calu's installed program files |
 | `built_in_rules.decoys` | touches a decoy folder; off, Calu places and watches none |
 | `built_in_rules.worktree_force_remove` | removes a git worktree by force, with its uncommitted work |
 

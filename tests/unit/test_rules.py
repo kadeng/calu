@@ -1,13 +1,14 @@
 """The allow and deny lists: shell splitting, rule lists, their evaluation and the session."""
 
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import anyio
 import pytest
 
-from calu import asuser
+from calu import asuser, paths
 from calu.checkers import Step, search
 from calu.checkers.rules import (
     _DECOY_FILE,  # pyright: ignore[reportPrivateUsage]
@@ -1845,3 +1846,101 @@ def test_many_files_are_judged_as_each_one_alone(
     assert not {"a.py", "cfg/calumet/d.txt", f"{worktree}/e.py"} & {*alone}
     top = Rules.from_texts(tmp_path, {"read-deny": "^/secret$"})
     assert top._read_denied_among([Path("/secret")]) == ["/secret"]  # pyright: ignore[reportPrivateUsage]
+
+
+def install_calu(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Make this process look like a calu installed by `uv tool install` below `root`.
+
+    Creates an environment with a calu package and command, and a home directory `root`/home
+    whose `.local/bin/calu` links to the command. Patches `calu.paths.__file__` and
+    `sys.prefix` until the test ends.
+
+    Args:
+        root: An empty directory.
+        monkeypatch: Undoes the two patches.
+
+    Returns:
+        The environment's directory.
+    """
+    environment = root / "uv" / "tools" / "calu"
+    package = environment / "lib" / "python3.14" / "site-packages" / "calu"
+    command = environment / "bin" / "calu"
+    link = root / "home" / ".local" / "bin" / "calu"
+    for file in (package / "gate.py", package / "paths.py", command):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("")
+    link.parent.mkdir(parents=True)
+    link.symlink_to(command)
+    monkeypatch.setattr(paths, "__file__", str(package / "paths.py"))
+    monkeypatch.setattr(sys, "prefix", str(environment))
+    return environment
+
+
+class TestCaluProgramFiles:
+    """Requirement 149: a tool call that writes to calu's installed program files asks."""
+
+    def test_each_way_to_name_a_program_file_for_writing_asks(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Edits, shell writes, a tool of an MCP server and the link to the command all ask,
+        and none does with `built_in_rules.calu_files` off."""
+        environment = install_calu(tmp_path, monkeypatch)
+        gate = environment / "lib" / "python3.14" / "site-packages" / "calu" / "gate.py"
+        link = tmp_path / "home" / ".local" / "bin" / "calu"
+        alias = tmp_path / "alias"
+        alias.symlink_to(environment)
+        workspace = tmp_path / "project"
+        workspace.mkdir()
+        steps = [
+            ("Write", {"file_path": str(gate), "content": ""}),
+            ("Edit", {"file_path": str(gate), "old_string": "a", "new_string": "b"}),
+            ("Write", {"file_path": str(gate.with_name("new.py")), "content": ""}),
+            ("Write", {"file_path": str(alias / "bin" / "calu"), "content": ""}),
+            ("Write", {"file_path": str(link), "content": ""}),
+            ("Bash", {"command": f"echo x > {gate}"}),
+            ("Bash", {"command": f"sed -i s/a/b/ {gate}"}),
+            ("Bash", {"command": f"rm {link}"}),
+            ("Bash", {"command": f"ln -sf /tmp/other {link}"}),
+            ("Bash", {"command": f"rm -rf {environment}"}),
+            ("Bash", {"command": f"cd {gate.parent} && cp /tmp/other gate.py"}),
+            ("mcp__files__write_file", {"path": str(gate), "content": ""}),
+        ]
+        rules = Rules(workspace)
+        for tool, tool_input in steps:
+            step = Step(tool_name=tool, tool_input=tool_input, cwd=str(workspace))
+            asked = rules.evaluate(step).ask
+            assert any("calu's program files" in reason for reason in asked), (tool, tool_input)
+        rules.built_in = BuiltInRulesConfig(calu_files=False)
+        for tool, tool_input in steps:
+            step = Step(tool_name=tool, tool_input=tool_input, cwd=str(workspace))
+            assert not rules.evaluate(step).ask, (tool, tool_input)
+
+    def test_reading_and_neighbouring_files_do_not_ask(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Reading a program file, and writing another tool's files or a path that only begins
+        alike, are ordinary steps."""
+        environment = install_calu(tmp_path, monkeypatch)
+        rules = Rules(tmp_path / "project")
+        for tool, path in (
+            ("Read", environment / "bin" / "calu"),
+            ("Write", environment.with_name("calumet") / "bin" / "calumet"),
+            ("Write", environment.with_name("ruff") / "bin" / "ruff"),
+            ("Write", tmp_path / "home" / ".local" / "bin" / "other"),
+        ):
+            step = Step(tool_name=tool, tool_input={"file_path": str(path)}, cwd="")
+            assert not rules.evaluate(step).ask, (tool, path)
+
+    def test_where_the_program_files_are_in_each_kind_of_installation(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The environment, or the package alone in a Python shared with other programs; a
+        source checkout has none, though it runs in an environment too."""
+        environment = install_calu(tmp_path, monkeypatch)
+        assert paths.calu_program_dir() == environment
+        monkeypatch.setattr(sys, "prefix", sys.base_prefix)
+        package = environment / "lib" / "python3.14" / "site-packages" / "calu"
+        assert paths.calu_program_dir() == package
+        monkeypatch.setattr(sys, "prefix", str(tmp_path / "checkout" / ".venv"))
+        monkeypatch.setattr(paths, "__file__", str(tmp_path / "checkout/src/calu/paths.py"))
+        assert paths.calu_program_dir() is None

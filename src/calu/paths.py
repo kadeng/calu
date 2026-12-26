@@ -1,4 +1,4 @@
-"""Where calu keeps its own secrets and state on this machine.
+"""Where calu keeps its own secrets, state and program files on this machine.
 
 At import time this module imports nothing from calu, so that both the configuration
 (`calu.harness.adapters.claude.config`, which puts these directories on the read deny list of
@@ -9,10 +9,11 @@ call on them wait for a human) can use it.
     $XDG_STATE_HOME/calu    snapshot repositories (`calu.changes.default_root`)
 
 The literal defaults `~/.config/calu` and `~/.local/state/calu` always count as well, whatever
-the two variables say.
+the two variables say. `calu_program_dir` finds the installed program.
 """
 
 import os
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -115,6 +116,30 @@ def calu_private_paths(environ: Mapping[str, str] | None = None) -> list[str]:
         if text not in paths:
             paths.append(text)
     return paths
+
+
+def calu_program_dir() -> Path | None:
+    """Return the directory that holds the program files of the running calu, if it is installed.
+
+    That is calu's own Python environment, with the `calu` command, calu's package, its
+    libraries and codalu. Not covered is the Python installation the environment was made from,
+    which other programs share.
+
+    Returns:
+        The root of the virtual environment calu runs in, with links resolved (`uv tool install`
+        and `install.sh` make one); calu's package directory if calu is installed without such an
+        environment; None if calu runs from a source checkout, where its files are the project
+        somebody works on.
+
+    Example:
+        `~/.local/share/uv/tools/calu` after `install.sh --without-root`, as an absolute path.
+    """
+    package = Path(__file__).resolve().parent
+    if package.parent.name not in ("site-packages", "dist-packages"):
+        return None
+    environment = Path(sys.prefix).resolve()
+    virtual = sys.prefix != sys.base_prefix
+    return environment if virtual and is_inside(package, environment) else package
 
 
 def is_inside(path: Path, directory: Path) -> bool:

@@ -14,27 +14,23 @@ is rewritten, never appended to, and it is no changelog. The text until 2026-12-
 ## In flight (2026-12-26): the first release
 
 The owner wants a stable release soon and asked for a review of what is missing and a full round of tests (`test-plan.md` BX).
-The work is on the branch `release/readiness`, in the worktree `~/projects/calu3-release`; the local `main` holds it too. It is not pushed.
+The work is on `main`, pushed on 2026-12-26 with the owner's word. The branch was `release/readiness` (worktree `~/projects/calu3-release`).
 
 All layers are green. The round found and fixed one blocker (calu as root with a database server that requires TLS) and the
 faults in stopping and resuming a session.
 
 ## Waiting for the owner
 
-1. **The push** of `release/readiness` to `main`.
-2. **A built-in rule for calu's own program files.** Installing as root is the default since D381. Where calu is installed without
-   root, no rule asks before a tool call writes to its files; the checkers' judgement decides.
-3. Q38 (when `claude_session_id` is renamed); whether `src/calu/refindex/lsp.py` and most of `servers.py` can go; whether `/honesty` in the
+1. Q38 (when `claude_session_id` is renamed); whether `src/calu/refindex/lsp.py` and most of `servers.py` can go; whether `/honesty` in the
    terminal client sets the conversation's mode as in the other clients.
-4. The key and the Antigravity login in the container `calu-uitest-4`: an agent was refused their removal. The owner removes them.
+2. The key and the Antigravity login in the container `calu-uitest-4`: an agent was refused their removal. The owner removes them.
 
 Not for this release: the ChatGPT login (Q37); the rest of the dev containers (requirement 148). On hold until the owner says so: folding "edits" and "units" (D359). No PyPI package (D380).
 
 ## Next steps
 
-1. After the owner's answers: build what they choose of 2, then the affected test layers again.
-2. After the push: install from GitHub once more by the README, in both ways, with a database server that requires TLS (RI1, RI2).
-3. The release itself: a version number, a `v*` tag, the draft on GitHub. Only on the owner's word.
+1. Install from GitHub once more by the README, in both ways, with a database server that requires TLS (RI1, RI2).
+2. The release itself: a version number, a `v*` tag, the draft on GitHub. Only on the owner's word.
 
 ## To remember
 

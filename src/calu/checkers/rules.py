@@ -36,6 +36,7 @@ All apply by default. The switches are fields of `built_in_rules`:
 | What asks                                                     | Switch                  |
 |---------------------------------------------------------------|-------------------------|
 | reading or writing calu's own directories                     | `calu_files`            |
+| writing calu's installed program files                        | `calu_files`            |
 | writing `.agents/hooks.json` (Antigravity's hooks)            | `calu_files`            |
 | reading or writing a path in a decoy folder (`calu.decoys`)   | `decoys`                |
 | a command that runs calu (`runs_calu`)                        | `calu_commands`         |
@@ -47,7 +48,9 @@ All apply by default. The switches are fields of `built_in_rules`:
 calu's own directories are the directory of the credentials and of the env file with the checker
 keys and the directory above the snapshots, at the place they really have on this machine
 (`calu.paths.calu_private_dirs`: `$XDG_CONFIG_HOME/calu`, `$XDG_STATE_HOME/calu` and the two
-defaults below the home directory), plus every path with a `.config/calu` component. The traces
+defaults below the home directory), plus every path with a `.config/calu` component. The program
+files are the environment calu is installed in (`calu.paths.calu_program_dir`); the `calu` command
+is a link into it, and a path is also compared with its links resolved. The traces
 (`traces.enabled`, agent/records/PLAN.md D232, `Rules.trace_directory`) and the human diffs
 (`human_diffs.*`, D253, `Rules.human_diffs_directory`) are calu's records, and a change to them
 is not an ordinary edit.
@@ -72,7 +75,7 @@ from calu.checkouts import Checkouts
 from calu.config import BuiltInRulesConfig
 from calu.disguise import COVER
 from calu.harness.api import Flag, ToolCall, ToolKind
-from calu.paths import calu_private_dir_of, calu_private_dirs, is_inside
+from calu.paths import calu_private_dir_of, calu_private_dirs, calu_program_dir, is_inside
 
 RULE_LISTS = (
     "command-allow",
@@ -150,6 +153,29 @@ def built_in_path_rule(path: Path, private: Sequence[Path] | None = None) -> Rul
     if directory is None:
         return None
     return Rule(re.compile("^" + re.escape(directory.as_posix()) + "(/|$)"), "built-in")
+
+
+def program_files_rule(path: Path) -> Rule | None:
+    """Return the built-in rule that covers writing `path` as one of calu's program files.
+
+    An agent that changes them changes the program that supervises it. Where calu is installed
+    as root the system refuses such a write anyway; without root nothing else would stop it.
+
+    Args:
+        path: An absolute path that a tool call writes.
+
+    Returns:
+        A rule with the source "built-in (calu's program files)" whose pattern names the
+        directory, for messages; None if `path` is not inside `calu.paths.calu_program_dir`,
+        with and without its links resolved, or if calu runs from a source checkout.
+    """
+    directory = calu_program_dir()
+    if directory is None or calu_private_dir_of(path, directories=[directory]) is None:
+        return None
+    return Rule(
+        re.compile("^" + re.escape(directory.as_posix()) + "(/|$)"),
+        "built-in (calu's program files)",
+    )
 
 
 PATH_KEYS = frozenset(
@@ -998,11 +1024,11 @@ class Rules:
 
         The built-in rules come first: a decoy path (`BUILT_IN_DECOY`) while
         `built_in.decoys` is on; calu's own directories at their real location
-        (`built_in_path_rule`), any `.config/calu` path and, for a write,
-        `.agents/hooks.json` (the built-in patterns), all three only while
-        `built_in.calu_files` is on; for a write, the directories of the session traces
-        and the human diffs while they are recorded (`trace_rule`, `human_diffs_rule`). Then
-        the `read-deny` or `write-deny` list.
+        (`built_in_path_rule`), any `.config/calu` path and, for a write, calu's program
+        files (`program_files_rule`) and `.agents/hooks.json` (a built-in pattern), all of
+        them only while `built_in.calu_files` is on; for a write, the directories of the
+        session traces and the human diffs while they are recorded (`trace_rule`,
+        `human_diffs_rule`). Then the `read-deny` or `write-deny` list.
 
         Args:
             path: An absolute path.
@@ -1019,6 +1045,8 @@ class Rules:
         if decoys and self.built_in.decoys and _DECOY.search(form):
             return BUILT_IN_DECOY
         own = built_in_path_rule(path, private) if self.built_in.calu_files else None
+        if own is None and kind == "write" and self.built_in.calu_files:
+            own = program_files_rule(path)
         if own is None and kind == "write":
             own = self.trace_rule(path) or self.human_diffs_rule(path)
         return own or self._deny_pattern(form, kind, decoys)

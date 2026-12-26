@@ -1548,6 +1548,9 @@ broken down or extended. Derived requirements and design decisions belong in
     right now." On Start in the live view of `calu web`, asked whether it should resume the conversation, with a
     separate "New conversation" button: "Do this".
 
+149. A write to calu's program files asks a person (stated 2026-12-26, asked whether calu should always ask before the
+    agent writes to them): "Rule for calu files: Yes, escalate these."
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go
