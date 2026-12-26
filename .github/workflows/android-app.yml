@@ -73,14 +73,27 @@ jobs:
             echo "::warning::The secret ANDROID_DEBUG_KEYSTORE is not set: this APK gets a key of its own and cannot update an installed app."
             exit 0
           fi
-          # Where the Android Gradle Plugin looks for the debug key.
-          mkdir -p "$HOME/.android"
-          (umask 077; base64 -d <<<"$KEYSTORE" > "$HOME/.android/debug.keystore")
+          # The Android Gradle Plugin takes debug.keystore from this directory. Without the
+          # variable it prefers $XDG_CONFIG_HOME/.android to ~/.android if that has any file,
+          # as on GitHub's runner, and makes a new key there.
+          folder="$RUNNER_TEMP/android-user-home"
+          mkdir -p "$folder"
+          (umask 077; base64 -d <<<"$KEYSTORE" > "$folder/debug.keystore")
+          echo "ANDROID_USER_HOME=$folder" >> "$GITHUB_ENV"
       - run: ./gradlew --no-daemon --console=plain testDebugUnitTest assembleDebug
       - run: cp app/build/outputs/apk/debug/app-debug.apk calu-debug.apk
-      - name: show the certificate the APK is signed with
+      - name: show the certificate of the APK, which must be the secret's if there is one
         run: |
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs calu-debug.apk
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs calu-debug.apk | tee certs.txt
+          if [ -n "${ANDROID_USER_HOME:-}" ]; then
+            expected="$("$JAVA_HOME/bin/keytool" -exportcert -keystore "$ANDROID_USER_HOME/debug.keystore" \
+              -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)"
+            grep -q "SHA-256 digest: $expected" certs.txt || {
+              echo "::error::The APK is not signed with the key of the secret ANDROID_DEBUG_KEYSTORE."
+              exit 1
+            }
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: calu-apk
