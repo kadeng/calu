@@ -1,0 +1,121 @@
+# Build the Android app as calu-debug.apk and make it downloadable.
+#
+# Every run that builds it runs the app's JVM tests, builds the debug APK and keeps it as the
+# run's artifact `calu-apk`. The screen tests need an emulator and do not run here
+# (docs/TESTING.md, "The Android app").
+#
+# A push to `main` also puts calu-debug.apk on the pre-release `android-app-latest`, replacing
+# the file there, and moves that tag to the pushed commit. The newest build of `main` therefore
+# always has the same address, which needs no sign-in:
+#
+#   https://github.com/OWNER/REPOSITORY/releases/download/android-app-latest/calu-debug.apk
+#
+# The pre-release is never marked as the repository's latest release.
+#
+# release.yml calls this workflow (`workflow_call`) for a version tag and attaches the artifact
+# to the tag's draft release. In a called workflow `github.ref` is the caller's tag, so the
+# pre-release job does not run then.
+#
+# The signing key: Android installs an APK over an installed app only if both are signed with
+# the same key. The secret ANDROID_DEBUG_KEYSTORE holds one, a debug keystore in base64
+# (extensions/android/README.md, "The signing key of the builds on GitHub"). Without the
+# secret the build works and prints a warning: Gradle makes a new key in each run, and the
+# app has to be uninstalled before the next build can be installed. A build of a pull request
+# never gets the key.
+name: android-app
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "extensions/android/**"
+      # The module `sessionview` compiles sources of the PyCharm plugin.
+      - "extensions/jetbrains/shared/src/main/**"
+      - ".github/workflows/android-app.yml"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+  workflow_call:
+    secrets:
+      ANDROID_DEBUG_KEYSTORE:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build calu-debug.apk
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extensions/android
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+      # The runner has Java and Google's command-line tools. The versions are those of
+      # extensions/android/docker/Dockerfile.
+      - name: choose Java 21 and install the Android SDK packages
+        run: |
+          set -euo pipefail
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          # `yes` ends on a closed pipe, which pipefail would report as a failure.
+          (yes || true) | "$sdkmanager" --licenses >/dev/null
+          "$sdkmanager" "platforms;android-37.1" "build-tools;36.0.0" >/dev/null
+      - name: take the signing key from the secret
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::The secret ANDROID_DEBUG_KEYSTORE is not set: this APK gets a key of its own and cannot update an installed app."
+            exit 0
+          fi
+          # Where the Android Gradle Plugin looks for the debug key.
+          mkdir -p "$HOME/.android"
+          (umask 077; base64 -d <<<"$KEYSTORE" > "$HOME/.android/debug.keystore")
+      - run: ./gradlew --no-daemon --console=plain testDebugUnitTest assembleDebug
+      - run: cp app/build/outputs/apk/debug/app-debug.apk calu-debug.apk
+      - name: show the certificate the APK is signed with
+        run: |
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs calu-debug.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: calu-apk
+          path: extensions/android/calu-debug.apk
+          if-no-files-found: error
+
+  latest:
+    name: put calu-debug.apk on the pre-release android-app-latest
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Two pushes in a row must not move the tag and upload the file in an interleaved order.
+    concurrency:
+      group: android-app-latest
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: android-app-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: calu-apk
+          path: upload
+      - name: create the pre-release or move its tag to this commit
+        run: |
+          set -euo pipefail
+          notes="A debug build of the Android app from ${GITHUB_SHA} on main. Replaced by every push to main that changes the app. How to install it on a phone, and what a debug build means: extensions/android/README.md, \"Building and installing\"."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release edit "$TAG" --prerelease --latest=false --notes "$notes"
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Android app (latest debug build of main)" --notes "$notes"
+          fi
+      - run: gh release upload "$TAG" upload/calu-debug.apk --clobber

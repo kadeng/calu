@@ -61,12 +61,40 @@ always.
 
 ## Building and installing
 
-The app is not in a store. You build the APK yourself and install it in one of two ways: with
-`adb` from a computer (fewer protections to lower), or as a download in Chrome.
+The app is not in a store. You download a debug build from GitHub or build the APK yourself, and
+install it in one of two ways: with `adb` from a computer (fewer protections to lower), or as a
+download in Chrome.
 
 None of the steps on a phone below has been tried on a phone yet. The menu names are those of
 Samsung's One UI and of Google's documentation as of December 2026, and can differ on other
 phones and versions.
+
+### Downloading the APK
+
+GitHub builds the app from every change of it on `main` and puts it on the pre-release
+`android-app-latest` (`.github/workflows/android-app.yml`). The draft release of a version tag has
+it too. The address is always the same:
+
+    https://github.com/kadeng/calu/releases/download/android-app-latest/calu-debug.apk
+
+It is a debug build, like the one you build yourself; what that means is said below. The two are
+signed with different keys, so changing from one to the other needs an uninstall first.
+
+#### The signing key of the builds on GitHub
+
+The workflow signs with the debug keystore in the repository's secret `ANDROID_DEBUG_KEYSTORE`.
+Without the secret each build gets a new key, and a new build installs only after the old app is
+uninstalled. To set it, once (for a fork too), make a keystore and keep a copy of the file: a
+secret cannot be read back, and a lost key means one more uninstall.
+
+    keytool -genkeypair -keystore calu-debug.keystore -storepass android -keypass android \
+        -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" \
+        -keyalg RSA -keysize 2048 -validity 10950
+    base64 -w0 calu-debug.keystore | gh secret set ANDROID_DEBUG_KEYSTORE
+
+The alias and the password `android` are what the Android tools expect of a debug key. So the
+file itself is the secret: whoever has it can sign an APK that Android accepts as an update of
+the app. Keep it out of the repository.
 
 ### Building the APK
 
@@ -126,8 +154,8 @@ unverified developers (step 5 of the Chrome install), as far as is reported.
 
 ### Installing from a download in Chrome
 
-Put the APK where the phone can fetch it, e.g. a file share of your own or a release of your
-fork on GitHub, and open the link in Chrome on the phone. Then:
+Open the address above in Chrome on the phone, or put an APK you built where the phone can fetch
+it, e.g. a file share of your own. Then:
 
 1. **Chrome warns** that this type of file can harm the device. Choose **Download anyway**,
    then open the file from Chrome's message or its Downloads.

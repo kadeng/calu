@@ -2,9 +2,9 @@
 # repository with install.sh, which also builds codalu; there is no package on PyPI (the owner,
 # 2026-12-26, requirement 146).
 #
-# A tag builds and runs the wheel and puts calu.vsix, the VSCode extension, on a **draft**
-# release. A draft, because nobody should publish a release by pushing a tag alone; a person
-# opens it and presses publish.
+# A tag builds and runs the wheel and puts calu.vsix, the VSCode extension, and calu-debug.apk,
+# a debug build of the Android app, on a **draft** release. A draft, because nobody should
+# publish a release by pushing a tag alone; a person opens it and presses publish.
 #
 # A manual run from the Actions tab (`workflow_dispatch`) builds and verifies everything and
 # publishes nothing, so it is the way to check this workflow.
@@ -65,9 +65,18 @@ jobs:
     permissions:
       contents: write
 
+  apk:
+    name: the Android app
+    uses: ./.github/workflows/android-app.yml
+    # As for the VSCode extension: the job that writes does not run here.
+    permissions:
+      contents: write
+    secrets:
+      ANDROID_DEBUG_KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+
   draft:
-    name: attach the VSCode extension to a draft release
-    needs: [build, vsix]
+    name: attach the VSCode extension and the Android app to a draft release
+    needs: [build, vsix, apk]
     # A tag only. It needs nothing but the token every run already has.
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -77,10 +86,16 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         with:
           name: calu-vsix
-          path: vsix
+          path: files
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: calu-apk
+          path: files
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2
         with:
-          files: vsix/calu.vsix
+          files: |
+            files/calu.vsix
+            files/calu-debug.apk
           fail_on_unmatched_files: true
           # A person looks at the release before anybody can download it.
           draft: true

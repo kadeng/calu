@@ -604,7 +604,9 @@ session from several clients at once.
   selection, settings, herd overview, escalations, and ARC across every connected machine.
 - **Terminal UI (`calu attach`)**: full-screen Textual client, plus a plain line mode for
   pipes.
-- **[Android app](extensions/android)**: mobile approval and chat over SSH (emulator-tested).
+- **[Android app](extensions/android)**: mobile approval and chat over SSH (emulator-tested);
+  a debug build is on the pre-release
+  [`android-app-latest`](https://github.com/kadeng/calu/releases/tag/android-app-latest).
 - **[PyCharm plugin](extensions/jetbrains)** and **ACP (`calu acp`)**: experimental.
 
 Download the latest VSCode `.vsix` from the pre-release or build it locally:

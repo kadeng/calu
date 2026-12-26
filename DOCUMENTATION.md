@@ -471,7 +471,9 @@ cd ~/projects/shop && calu project add . --name shop
   project, and a comment on a line of a diff goes into the chat. You can also start a new session
   in a directory on the server. It logs in to the server through SSH with a key of its own and opens no port. A
   first version, tested in an emulator only; how to build and set it up is in
-  [extensions/android](extensions/android/README.md).
+  [extensions/android](extensions/android/README.md). GitHub builds it from every change on `main`:
+  [calu-debug.apk](https://github.com/kadeng/calu/releases/download/android-app-latest/calu-debug.apk),
+  a debug build.
 
 ### Check the result
 
