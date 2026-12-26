@@ -42,7 +42,8 @@
 
 <div class="card" id="controls">
   <div class="row">
-    <button id="start" disabled title="Start a session here (possible when none runs)">Start</button>
+    <button id="start" disabled title="Start the stopped session again">Start</button>
+    <button id="start-new" disabled hidden title="Start the stopped session with a new conversation; the old one can be resumed later">New conversation</button>
     <select id="model" title="the session's model; a change applies from its next request" aria-label="the session's model" disabled>
       <option value="">(configured model)</option>
     </select>

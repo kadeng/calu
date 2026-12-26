@@ -15,7 +15,7 @@ Nobody starts these on their own, also not as a part of other work.
 
 ## Scheduled after the honesty work
 
-1. **Dev containers, steps B3 and B4** (requirements 96 and 97, `PLAN.md` D324: part of the first release). Not built: a
+1. **Dev containers, steps B3 and B4** (requirements 96 and 97; not a priority since 2026-12-26, requirement 148). Not built: a
    devcontainer that is joined again after a rebuild (`calu container init`, `dev-containers-design.md` section 6), and the
    host's `calu web` and `calu attach` reaching a container's sessions live. The skill of `calu wizard` says to run
    `calu container join` again after every rebuild.
@@ -309,8 +309,6 @@ code or work to a central place than the case is worth. They are on the local br
     with SIGKILL. Within the sandbox the command dies with calu.
   - A deny or ask rule that decides a step on the command or edit route is shown under that checker's name: `check.result`
     does not say who decided.
-  - Start on the live page of `calu web` begins a new conversation, while every other client resumes the stopped one. A
-    resume there with a separate "New conversation" would be the same everywhere; it waits for the owner.
   - `/honesty` in the terminal client changes the stored setting; the other clients change the conversation's only.
   - The PyCharm plugin has the old order of values for `/honesty` and the old text of the level Unchecked (dormant).
 - Claude Code cuts a long `AGENTS.md` in a subdirectory (40,000 to 200,000 characters, by its documentation), and calu does

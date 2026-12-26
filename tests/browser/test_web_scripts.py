@@ -65,6 +65,10 @@ class Live:
         """Send one event of the session to the page."""
         self.socket.send(json.dumps({"type": "event", "method": method, "params": params}))
 
+    def sent(self, method: str) -> list[dict[str, Any]]:
+        """The parameters of each request of one method that the page sent, in order."""
+        return [m["params"] for m in self.received if m["method"] == method]
+
     def result(self, method: str, result: dict[str, Any]) -> None:
         """Send the result of one request of the page."""
         self.socket.send(json.dumps({"type": "result", "method": method, "result": result}))
@@ -501,6 +505,39 @@ async def test_a_numbered_list_keeps_its_numbers_across_blank_lines_and_code(
         ["OL", 3, 2],
         ["UL", None, 1],
     ]
+
+
+async def test_a_stopped_session_resumes_its_conversation_or_begins_a_new_one(
+    page: Any, base: str, live: Live
+) -> None:
+    """As in the other clients, the first button goes on with the conversation (the owner,
+    2026-12-26). It began a new one before, and said only "Start"."""
+    conversation, later = (f"{n}2345678-0000-4000-8000-000000000000" for n in "12")
+    live.snapshot |= {"state": "stopped", "claude_session_id": conversation}
+    await attached(page, base)
+    assert await page.inner_text("#start") == "Resume the conversation"
+    await page.click("#start")
+    await page.click("#start-new")
+    # The session is up again with another conversation, and stops: that one is resumed.
+    live.event("session.state", state="running", session_id=later)
+    await page.wait_for_function("document.getElementById('start').disabled")
+    assert await page.is_disabled("#start-new")
+    live.event("session.state", state="stopped", session_id=None)
+    await page.wait_for_function("!document.getElementById('start').disabled")
+    await page.click("#start")
+    assert live.sent("session.start") == [{"resume_id": conversation}, {}, {"resume_id": later}]
+
+
+async def test_a_session_without_a_conversation_offers_only_to_start(
+    page: Any, base: str, live: Live
+) -> None:
+    """There is nothing to resume before the first conversation."""
+    live.snapshot |= {"state": "stopped", "claude_session_id": None}
+    await attached(page, base)
+    assert await page.inner_text("#start") == "Start"
+    assert not await page.is_visible("#start-new")
+    await page.click("#start")
+    assert live.sent("session.start") == [{}]
 
 
 async def test_start_opens_the_live_view_of_the_session_it_began(

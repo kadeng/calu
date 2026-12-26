@@ -24,18 +24,15 @@ faults in stopping and resuming a session.
 1. **The push** of `release/readiness` to `main`.
 2. **A built-in rule for calu's own program files.** Installing as root is the default since D381. Where calu is installed without
    root, no rule asks before a tool call writes to its files; the checkers' judgement decides.
-3. **Dev containers**, which requirement 97 counts into the first release: a devcontainer that is joined again after a rebuild
-   (`calu container init`) and live access from the host are not built. `dev-containers-design.md`, sections 6 and 10.
-4. Whether Start on the live page of `calu web` resumes the conversation, with a separate "New conversation".
-5. Q38 (when `claude_session_id` is renamed); whether `src/calu/refindex/lsp.py` and most of `servers.py` can go; whether `/honesty` in the
+3. Q38 (when `claude_session_id` is renamed); whether `src/calu/refindex/lsp.py` and most of `servers.py` can go; whether `/honesty` in the
    terminal client sets the conversation's mode as in the other clients.
-6. The key and the Antigravity login in the container `calu-uitest-4`: an agent was refused their removal. The owner removes them.
+4. The key and the Antigravity login in the container `calu-uitest-4`: an agent was refused their removal. The owner removes them.
 
-Not for this release: the ChatGPT login (Q37). On hold until the owner says so: folding "edits" and "units" (D359). No PyPI package (D380).
+Not for this release: the ChatGPT login (Q37); the rest of the dev containers (requirement 148). On hold until the owner says so: folding "edits" and "units" (D359). No PyPI package (D380).
 
 ## Next steps
 
-1. After the owner's answers: build what they choose of 2 to 4, then the affected test layers again.
+1. After the owner's answers: build what they choose of 2, then the affected test layers again.
 2. After the push: install from GitHub once more by the README, in both ways, with a database server that requires TLS (RI1, RI2).
 3. The release itself: a version number, a `v*` tag, the draft on GitHub. Only on the owner's word.
 

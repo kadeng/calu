@@ -1886,6 +1886,9 @@ open in the web-based git browser that your project already uses (`web.git_url_t
   first silently. The page refuses the second save once, keeps its text and names the stored
   version. Saving again replaces the stored text.
 
+A stopped session has two buttons in the live view: **Resume the conversation** goes on where it stopped, and
+**New conversation** starts with an empty one. The old conversation can still be resumed later.
+
 **Starting a session from the web interface**
 
 The sessions page lists the running sessions and, greyed below them, the 10 sessions that

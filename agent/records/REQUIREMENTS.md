@@ -1543,6 +1543,11 @@ broken down or extended. Derived requirements and design decisions belong in
     On the installer: "When refusing Installation without root, the install script should print instructions how to
     override that if really intended."
 
+148. Two decisions about the first release (stated 2026-12-26). On devcontainers that survive a rebuild and live access
+    from the host to a container's sessions, which requirement 97 had counted into it: "Devcontainers, not a priority
+    right now." On Start in the live view of `calu web`, asked whether it should resume the conversation, with a
+    separate "New conversation" button: "Do this".
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

@@ -685,9 +685,12 @@
     checking: "A checker is judging a step.",
     tool_call: "A tool call is running.",
     escalated: "The session waits for you: see the card above the stream.",
-    stopped: "No session is running here. Start one with “Start”, or open the recorded history.",
-    failed: "The session ended with an error. “Start” starts a new one.",
+    stopped: "The session is stopped. Its buttons above start it again.",
+    failed: "The session ended with an error. Its buttons above start it again.",
   };
+
+  // The conversation of the session, which a stopped one resumes; null before it has one.
+  let conversation = null;
 
   // Shows the session's state and enables exactly the controls that can act in it.
   function onState(state) {
@@ -700,6 +703,9 @@
     el("state").className = `state ${state.replace(/\s+/g, "-")}`;
     el("words").textContent = attached ? (STATE_WORDS[state] || "") : "";
     el("start").disabled = !attached || !ENDED.includes(state);
+    el("start").textContent = conversation ? "Resume the conversation" : "Start";
+    el("start-new").disabled = el("start").disabled;
+    el("start-new").hidden = !conversation;
     el("model").disabled = !attached;
     el("effort").disabled = el("start").disabled;
     el("interrupt").disabled = !attached || !BUSY.includes(state);
@@ -880,7 +886,10 @@
   function onEvent(method, params) {
     const agent = params.agent_id || null;
     switch (method) {
-      case "session.state": onState(params.state); break;
+      case "session.state":
+        conversation = params.session_id || conversation;
+        onState(params.state);
+        break;
       // A fragment of thinking streams into a thinking line, which `assistant.thinking`
       // then completes; it is not shown as Claude's text.
       case "assistant.delta":
@@ -1008,6 +1017,7 @@
       case "permission_mode.changed": renderPermission(params.mode, params.client); break;
       case "usage.update": limits = params.rate_limits || []; renderUsage(); break;
       case "turn.result": {
+        conversation = params.session_id || conversation;
         // Background tasks still running: Claude Code continues by itself when they end (D158).
         const waiting = params.background_tasks
           ? `; ${params.background_tasks} background task(s) still running, the agent continues when they finish`
@@ -1052,7 +1062,7 @@
     showUnseen();
   }
 
-  // Opens the live view of the session that "Start" began. It runs in the same process but has
+  // Opens the live view of the session that a start began. It runs in the same process but has
   // an id of its own: the address, the recorded history, the connection's token and a reload of
   // this page would still belong to the session that stopped.
   function openStarted(id) {
@@ -1103,6 +1113,7 @@
       // Before the cards, which say whether a checker saw the step.
       renderSupervision(data.snapshot.auto_escalate);
       for (const request of data.snapshot.escalations || []) addEscalation(request);
+      conversation = data.snapshot.claude_session_id || null;
       onState(data.snapshot.state);
       renderChoices(data.snapshot.capabilities, data.snapshot.model);
       renderPermission(data.snapshot.permission_mode, null);
@@ -1455,12 +1466,15 @@
       send("session.stop", {});
     }
   };
-  el("start").onclick = () => {
-    const params = {};
+  // Starts the stopped session: with the id of its conversation, or without one for a new one.
+  function start(resumed) {
+    const params = resumed ? { resume_id: resumed } : {};
     if (el("model").value) params.model = el("model").value;
     if (el("effort").value) params.effort = el("effort").value;
     send("session.start", params);
-  };
+  }
+  el("start").onclick = () => start(conversation);
+  el("start-new").onclick = () => start(null);
   el("text").addEventListener("keydown", (event) => {
     if (event.key === "Enter" && event.ctrlKey) {
       event.preventDefault();
