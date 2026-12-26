@@ -4901,7 +4901,7 @@ the container, where it waits for the calu user password. Attach, type it, and d
 
 ```bash
 docker exec -it mydev tmux attach -t calu          # back to the server; detach with Ctrl-b d
-docker exec -it -w /projects/shop mydev calu start # a session
+docker exec -it -w /projects/shop mydev calu start --user dev # a session on the server of `--user dev`
 ```
 
 The session's window stays after the server ends, with its last output. After a restart of the
@@ -5027,7 +5027,7 @@ Copy the entry, which stays encrypted with the user password, into `dev`'s store
 join (the second command prints `user  (password)`):
 
 ```bash
-docker exec mydev python3 -c 'import json; print(json.dumps(json.load(open("/etc/calu/credentials.json"))["entries"]["user"]))' \
+docker exec mydev /usr/local/lib/calu/calu/bin/python -c 'import json; print(json.dumps(json.load(open("/etc/calu/credentials.json"))["entries"]["user"]))' \
   | docker exec -i -u dev mydev calu credential set user --entry
 docker exec -u dev mydev calu credential list
 ```
@@ -6281,10 +6281,12 @@ database.
 **Upgrade Calu.**
 
 ```bash
-uv tool upgrade calu          # the newest commit
+calu upgrade                  # the newest commit, with Codalu; `sudo calu upgrade` for the root installation
 calu db migrate               # new schema versions (`calu setup` applies them too)
 ```
 
+- **A version from before 2026-12-17 has no `calu upgrade`.** Run the install script again instead
+  ([Installation](#installation)). It keeps the settings, the logins and the database.
 - **Stop the running sessions before a migration.** A migration has changed how a session
   proves its identity to the database. A session that runs across such a migration loses
   access to its rows and stops.

@@ -20,6 +20,7 @@ transaction-level advisory lock keeps two processes from migrating at the same t
 """
 
 import ctypes
+import functools
 import logging
 import os
 import re
@@ -29,6 +30,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from importlib import resources
+from pathlib import Path
 from typing import Any
 
 import anyio
@@ -37,6 +39,7 @@ import psycopg
 from psycopg import pq
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
+from calu import asuser
 from calu.db.target import RdsIamAuth, Target, TargetError
 
 log = logging.getLogger(__name__)
@@ -237,10 +240,63 @@ def _login_answer(conninfo: str, timeout: float) -> str | None:
         os.close(trace)
 
 
-async def connect(url: str | bytes | bytearray) -> psycopg.AsyncConnection:
-    """Open an async connection in autocommit mode, with the `LIVENESS` parameters.
+@functools.cache
+def _authority_in_memory(path: str) -> str:
+    """Copy root's certificate authority file into memory, where libpq can read it.
 
-    The string's own parameters win over the `LIVENESS` values of the same name.
+    Side effects: reads the file with root's file access (`asuser.as_root`) and keeps the
+    copy open until the process ends. A path is read once.
+
+    Args:
+        path: The file, from a login in root's credential store.
+
+    Returns:
+        The path of the copy, valid in this process only.
+
+    Raises:
+        OSError: If the file cannot be read or this machine offers no memory file.
+    """
+    content = asuser.as_root(Path(path).read_bytes)
+    descriptor = _memory_file("calu-db-ca")
+    with os.fdopen(os.dup(descriptor), "wb") as file:
+        file.write(content)
+    return f"/proc/self/fd/{descriptor}"
+
+
+def _parameters(conninfo: str) -> dict[str, Any]:
+    """Return what libpq is given for a login: the string's own parameters over `LIVENESS`.
+
+    After `asuser.enter` this process is root with the user's file access, and `HOME` is still
+    root's. libpq would look there for a client certificate and give up, because it may not
+    look. calu's logins use none, so none is sent then. The file with the server's certificate
+    authority is in root's directory too and is passed on as a copy.
+
+    Args:
+        conninfo: A libpq connection string or URL.
+
+    Returns:
+        The parameters.
+
+    Raises:
+        psycopg.ProgrammingError: If the string cannot be parsed.
+        psycopg.OperationalError: If the authority file cannot be read.
+    """
+    params: dict[str, Any] = {**LIVENESS, **conninfo_to_dict(conninfo)}
+    if asuser.active() is not None:
+        params["sslcertmode"] = "disable"
+        authority = params.get("sslrootcert")
+        if authority and authority != "system":
+            try:
+                params["sslrootcert"] = _authority_in_memory(authority)
+            except OSError as exc:
+                raise psycopg.OperationalError(
+                    f"cannot read the CA file {authority}: {exc}"
+                ) from exc
+    return params
+
+
+async def connect(url: str | bytes | bytearray) -> psycopg.AsyncConnection:
+    """Open an async connection in autocommit mode, with the parameters of `_parameters`.
 
     Args:
         url: A libpq connection string or URL, e.g. "postgresql://user:pw@host:5432/calu".
@@ -249,12 +305,12 @@ async def connect(url: str | bytes | bytearray) -> psycopg.AsyncConnection:
         The open connection; the caller closes it.
 
     Raises:
-        psycopg.OperationalError: If the string cannot be parsed, the server cannot be reached
-            within the connect timeout, or it rejects the login.
+        psycopg.OperationalError: If the string cannot be parsed, its CA file cannot be read,
+            the server cannot be reached within the connect timeout, or it rejects the login.
     """
     conninfo = url if isinstance(url, str) else bytes(url).decode()
     try:
-        params: dict[str, Any] = {**LIVENESS, **conninfo_to_dict(conninfo)}
+        params = _parameters(conninfo)
     except psycopg.ProgrammingError as exc:
         raise psycopg.OperationalError(f"invalid connection string: {exc}") from exc
     return await psycopg.AsyncConnection.connect(autocommit=True, **params)
@@ -349,7 +405,7 @@ class ConnectionSource:
         try:
             if conninfo is None:
                 conninfo = await self._target.conninfo_now()
-            params = {**LIVENESS, **conninfo_to_dict(conninfo)}
+            params = _parameters(conninfo)
         except psycopg.ProgrammingError, psycopg.OperationalError:
             return None
         return await anyio.to_thread.run_sync(

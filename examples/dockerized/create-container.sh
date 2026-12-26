@@ -172,7 +172,7 @@ Next (examples/dockerized/README.md explains each step):
   docker exec -it $name $serve
 
   # in a second terminal: a session in the checkout
-  docker exec -it -w $target $name calu start
+  docker exec -it -w $target $name calu start${user:+ --user $user}
 
 A shell in the container: docker exec -it ${user:+-u $user }$name bash
 EOF

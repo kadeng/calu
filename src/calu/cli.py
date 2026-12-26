@@ -1364,7 +1364,13 @@ async def _check_owner_login(owner: Target) -> None:
     try:
         conn = await open_stored(owner)
     except psycopg.OperationalError as exc:
-        raise CliError(f"cannot connect to {owner.place} as {owner.user}: {exc}") from exc
+        hint = (
+            "\n`--sslmode disable` connects without TLS. The password and all data then cross the "
+            "network unencrypted."
+            if "does not support SSL" in str(exc)
+            else ""
+        )
+        raise CliError(f"cannot connect to {owner.place} as {owner.user}: {exc}{hint}") from exc
     try:
         problems = await preflight(conn)
     finally:
@@ -3733,7 +3739,10 @@ def cmd_start(args: argparse.Namespace, store: CredentialStore) -> None:
             db,
             wanted,
             f"no `calu serve` answered for {user} on {host}: start it in a terminal with "
-            "`calu serve`, or run this one session with `calu run`",
+            "`calu serve`, or run this one session with `calu run`"
+            + (
+                "; `calu start --user NAME` asks a server of another user" if user == "root" else ""
+            ),
         )
         row = await db.one(
             "SELECT coalesce(address, ''), coalesce(claude_session_id, '') "

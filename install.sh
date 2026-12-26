@@ -549,6 +549,7 @@ build_codalu() {
     if [ "$CODALU" = "must" ]; then
         fail "codalu could not be built; calu itself is installed"
     fi
+    CODALU="failed"
     say "warning: codalu could not be built (see above). calu itself is installed and works without it: an honesty review then judges every changed file whole. Run this script again when the cause is fixed; --without-codalu skips the build."
 }
 
@@ -704,6 +705,8 @@ say_next() {
     calu_cmd="$bin_dir/calu"
     [ -x "$calu_cmd" ] || fail "calu was installed, but $calu_cmd is missing"
     say "done: $("$calu_cmd" --version 2>/dev/null || echo calu)"
+    [ "$CODALU" != "failed" ] \
+        || say "warning: without codalu, which could not be built. The reason is above; \`calu upgrade\` tries again"
     if is_root; then
         cat >&2 <<'EOF'
 
@@ -721,7 +724,7 @@ EOF
 Next steps:
   calu setup         the database and your calu user password
   calu serve --web   the server and the web interface; or the VSCode extension, calu attach
-  calu doctor        what is in place and what is missing
+  calu doctor .      what is in place and what is missing
 `calu upgrade` updates calu from the same repository and branch; `calu uninstall` removes it.
 EOF
     fi

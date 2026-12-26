@@ -65,8 +65,8 @@ cd ~/projects && calu serve --sudo --web
 ### Without root: Calu as your own user
 
 ```bash
-# 1. Install the sandbox tools and Calu.
-sudo apt install bubblewrap socat
+# 1. Install the sandbox tools, a C compiler (the script builds Codalu with it) and Calu.
+sudo apt install bubblewrap socat gcc
 curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | bash
 
 # 2. Give the checkers their API key, and Calu's own agent the key of its provider.

@@ -130,7 +130,7 @@ docker exec -it -w /projects/shop calu-shop calu project add . --name shop
 In a second terminal, in the container:
 
 ```bash
-docker exec -it -w /projects/shop calu-shop calu start     # a new session, full-screen client
+docker exec -it -w /projects/shop calu-shop calu start     # a new session, full-screen client (add --user dev if the server has it)
 docker exec -it -w /projects/shop calu-shop calu attach    # back to a running one
 ```
 

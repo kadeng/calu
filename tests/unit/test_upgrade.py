@@ -483,7 +483,7 @@ def test_clear_stale_commands_removes_calus_links_only(tmp_path: Path) -> None:
 
 
 def finish_with_install_sh(
-    tmp_path: Path, bin_dir: Path | str, path: str = "", root: bool = False
+    tmp_path: Path, bin_dir: Path | str, path: str = "", root: bool = False, codalu: str = "try"
 ) -> subprocess.CompletedProcess[str]:
     """Run `say_next` and `offer_setup` of `install.sh`, with yes as the answer to its question.
 
@@ -495,6 +495,7 @@ def finish_with_install_sh(
         bin_dir: What `uv tool dir --bin` answers.
         path: A directory to have on the PATH as well.
         root: Whether the script takes itself for root, with `tmp_path/root_bin` as ROOT_BIN.
+        codalu: What the build before left in CODALU: "failed" if codalu could not be built.
 
     Returns:
         The finished bash process.
@@ -508,7 +509,7 @@ def finish_with_install_sh(
     functions = functions.replace("</dev/tty", f'<"{tmp_path}/tty"')
     functions = functions.replace(">/dev/tty", ">/dev/null")
     setup = [f'UV="{uv}"', f"is_root() {{ {'true' if root else 'false'}; }}"]
-    setup.append(f'ROOT_BIN="{tmp_path / "root_bin"}"')
+    setup.append(f'ROOT_BIN="{tmp_path / "root_bin"}"; CODALU="{codalu}"')
     return subprocess.run(
         ["bash", "-c", "\n".join([functions, *setup, "say_next", "offer_setup"])],
         capture_output=True,
@@ -524,6 +525,15 @@ def write_calu(directory: Path, version: str) -> None:
     calu = directory / "calu"
     calu.write_text(f'#!/bin/sh\n[ "$1" = setup ] && echo "setup of {version}" || echo {version}\n')
     calu.chmod(0o755)
+
+
+def test_the_installer_ends_with_a_warning_when_codalu_is_missing(tmp_path: Path) -> None:
+    """The reason of the failed build is far up by then, and calu works on without a word."""
+    directory = tmp_path / "home" / "bin"
+    write_calu(directory, "new")
+    warning = "warning: without codalu, which could not be built."
+    assert warning in finish_with_install_sh(tmp_path, directory, codalu="failed").stderr
+    assert warning not in finish_with_install_sh(tmp_path, directory).stderr
 
 
 def test_the_installer_ends_with_the_calu_where_uv_put_it(tmp_path: Path) -> None:

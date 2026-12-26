@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import shlex
 import stat
 import subprocess
 import sys
@@ -211,6 +212,74 @@ def test_after_enter_calu_touches_files_as_the_user_and_stays_root(shared_dir: P
         status = directory.stat()
         assert (status.st_uid, status.st_gid) == (OTHER_UID, OTHER_UID)
         assert stat.S_IMODE(status.st_mode) == 0o700
+
+
+@pytest.mark.parametrize("sslmode", ["require", "verify-ca"])
+def test_after_enter_calu_still_logs_in_to_a_database_that_requires_tls(
+    shared_dir: Path, sslmode: str
+) -> None:
+    """libpq looks for a client certificate in root's home, and calu keeps the authority of the
+    server's certificate in a directory of root's. After the switch neither can be read, and
+    neither may stop the login. A wrong authority still stops it, and so does a wrong password."""
+    private = shared_dir / "of-root"
+    private.mkdir(mode=0o700)
+    authority = private / "db-ca.pem"
+    authority.write_bytes(Path("/etc/ssl/certs/ssl-cert-snakeoil.pem").read_bytes())
+    wrong = private / "wrong.pem"
+    subprocess.run(
+        shlex.split(
+            "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes "
+            f"-subj /CN=other -keyout /dev/null -out {wrong}"
+        ),
+        check=True,
+        capture_output=True,
+    )
+    code = f"""
+        import asyncio, json, os, psycopg
+        from pathlib import Path
+        from calu import asuser
+        from calu.db.connection import ConnectionSource, LoginRefused
+
+        async def answer(authority, password=None):
+            more = {{"sslmode": "{sslmode}"}}
+            if "{sslmode}" != "require":
+                more["sslrootcert"] = authority
+            if password:
+                more["password"] = password
+            dsn = psycopg.conninfo.make_conninfo(os.environ["CALU_TEST_DSN"], **more)
+            try:
+                connection = await ConnectionSource(dsn).open()
+            except LoginRefused as exc:
+                return "refused " + exc.code
+            except psycopg.OperationalError as exc:
+                return "certificate verify failed" if "verify failed" in str(exc) else str(exc)
+            row = await (await connection.execute(
+                "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")).fetchone()
+            await connection.close()
+            return row[0]
+
+        async def main():
+            return [
+                await answer("{authority}"), await answer("{authority}"),
+                await answer("{authority}", "wrong"), await answer("{wrong}"),
+            ]
+
+        run_as = asuser.resolve("{OTHER_UID}:{OTHER_UID}", Path("{shared_dir}/sr"))
+        asuser.prepare(run_as, Path("{shared_dir}/sr"))
+        asuser.enter(run_as, Path("{shared_dir}/sr"))
+        print(json.dumps(asyncio.run(main())))
+    """
+    done = subprocess.run(
+        [sys.executable, "-c", textwrap.dedent(code)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+        env={**os.environ, "HOME": "/root"},
+    )
+    assert done.returncode == 0, done.stderr
+    last = True if sslmode == "require" else "certificate verify failed"
+    assert json.loads(done.stdout) == [True, True, "refused 28P01", last]
 
 
 def test_the_root_socket_is_roots_alone_and_another_user_cannot_connect(

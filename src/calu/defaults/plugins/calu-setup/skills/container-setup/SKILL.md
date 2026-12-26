@@ -122,13 +122,13 @@ Neither command needs a password, so the wizard runs them. First check what prot
 entry:
 
 ```bash
-docker exec NAME python3 -c 'import json; print(json.load(open("/etc/calu/credentials.json"))["entries"]["user"]["kdf"])'
+docker exec NAME /usr/local/lib/calu/calu/bin/python -c 'import json; print(json.load(open("/etc/calu/credentials.json"))["entries"]["user"]["kdf"])'
 ```
 
 - `argon2id`: the user password encrypts it. Copy it; the entry stays encrypted on its way:
 
   ```bash
-  docker exec NAME python3 -c 'import json; print(json.dumps(json.load(open("/etc/calu/credentials.json"))["entries"]["user"]))' \
+  docker exec NAME /usr/local/lib/calu/calu/bin/python -c 'import json; print(json.dumps(json.load(open("/etc/calu/credentials.json"))["entries"]["user"]))' \
     | docker exec -i -u USER NAME calu credential set user --entry
   docker exec -u USER NAME calu credential list     # shows: user  (password)
   ```
@@ -251,7 +251,7 @@ Tell the person, with the real names filled in:
 
 ```bash
 docker exec -it NAME tmux attach -t calu           # the server; detach with Ctrl-b d
-docker exec -it -u USER -w /projects/shop NAME calu start  # a session (as root: no -u)
+docker exec -it -u USER -w /projects/shop NAME calu start  # a session (as root: no -u, but --user USER)
 docker exec -it [-u USER] NAME bash                # a shell
 ```
 
