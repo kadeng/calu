@@ -3997,3 +3997,18 @@ a client that closes only its sending half (a web view does not), another app on
 not read it), addresses with a slash at the end (nothing links to them).
 
 Not tried: a real phone, Android 12 to 15, a `calu web` reached by several phones at once.
+
+## BZ. The app signs in to the web interface; the live view from a chat (2026-12-26, requirement 152, D386)
+
+Android JVM 181, emulator 51 (5 more need a server), `scripts/e2e.sh` with and without a password.
+
+| Case | Result |
+|---|---|
+| With a calu user password: the settings' **Open** and a chat's **Live view** | no sign-in page; the live view attaches the session |
+| Without one | the sign-in page of `calu web`, then the page asked for |
+| `WebView.postUrl` for the sign-in | refused by `calu web` (`Origin: null`); replaced by a form of the app |
+| Android's back from the live view | the chat at once, with its unsent text |
+| By hand at 1080x2340, with password | the live view is there after 2 to 3 s; the first one after the app's start took about 8 s in the emulator |
+
+`thePublicKeyIsShownAndCopied` and `aDecisionThatCannotBeSentKeepsItsViewAndTheNote` failed at first, also on `main`: Android's dialog
+"System UI isn't responding" covered the app. They pass after it was closed.

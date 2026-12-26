@@ -114,11 +114,11 @@ fun SettingsScreen(
                 Text("Web interface", style = MaterialTheme.typography.titleSmall)
                 Text(
                     "All pages of calu web on the server, for what this app does not have: the settings, " +
-                        "the rules, the checkers' instructions, the full history. It asks for the calu password.",
+                        "the rules, the checkers' instructions, the full history.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedButton(
-                    onClick = controller::openWeb,
+                    onClick = { controller.openWeb() },
                     enabled = state.link is Link.Online,
                     modifier = Modifier.testTag(Tags.OPEN_WEB),
                 ) { Text("Open") }

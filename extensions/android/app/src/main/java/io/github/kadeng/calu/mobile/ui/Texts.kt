@@ -31,6 +31,7 @@ object Tags {
     const val TAB_SETTINGS = "tab-settings"
     const val OPEN_WEB = "open-web"
     const val WEB = "web"
+    const val OPEN_LIVE = "open-live"
     const val WEB_PORT = "web-port"
     const val WAITING_LIST = "waiting-list"
     const val STEP = "step"

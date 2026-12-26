@@ -101,8 +101,11 @@ data class HistoryState(val session: SessionInfo, val turns: List<Turn>?, val to
  *
  * @property address The address of the app's own proxy ([LocalWebProxy.address]).
  * @property identity The certificate that both the web view and the proxy show.
+ * @property path The page that is opened first, a path on that address, e.g. "/".
+ * @property password The calu user password the app logged in with, which signs in to `calu web` as
+ *   well; null if the server asked the app for none, and then `calu web` asks for its own.
  */
-class WebAccess(val address: String, val identity: WebIdentity)
+class WebAccess(val address: String, val identity: WebIdentity, val path: String = "/", val password: String? = null)
 
 /**
  * Everything the screens show.
@@ -198,6 +201,9 @@ class Controller(
     @Volatile
     private var opened: Connected? = null
 
+    /** The password that unlocked the database on the open connection; null if none was needed. */
+    private var password: String? = null
+
     /** The proxy of the open web interface; null for none. */
     private var web: LocalWebProxy? = null
     private var connection: Job? = null
@@ -289,6 +295,7 @@ class Controller(
             current.update { it.copy(link = Link.Connecting) }
             guarded(open) {
                 if (open.herd.unlock(password)) {
+                    this@Controller.password = password
                     if (remember) remember(password)
                     serve(open)
                 } else {
@@ -499,8 +506,11 @@ class Controller(
         scope.launch { showKey { vault.regenerate() } }
     }
 
-    /** Forget the remembered calu user password. */
-    fun forgetPassword() = remember(null)
+    /** Forget the calu user password: the remembered one, and the one the web interface would sign in with. */
+    fun forgetPassword() {
+        password = null
+        remember(null)
+    }
 
     /** Store the calu user password in the settings, or remove it with null, and say so in the state. */
     private fun remember(password: String?) {
@@ -537,11 +547,12 @@ class Controller(
         connection = scope.launch { open() }
     }
 
-    /** Close the open connection, if there is one. An open chat stays, without a connection. */
+    /** Close the open connection, if there is one, and forget its password. An open chat stays, without a connection. */
     private fun drop() {
         if (opened != null) chat?.offline()
         opened?.herd?.close()
         opened = null
+        password = null
         // A detach that was on its way went with the connection.
         detaching = null
     }
@@ -618,6 +629,7 @@ class Controller(
                 current.update { it.copy(link = Link.Password(wrong = remembered != null)) }
                 return
             }
+            password = remembered
             reload(herd)
         }
         attempts = 0
@@ -749,8 +761,10 @@ class Controller(
      * Open the server's web interface: start the proxy its web view needs ([LocalWebProxy]) and
      * put it into [AppState.web]. Does nothing if it is open. Without an online connection the
      * state gets "Not connected.".
+     *
+     * @param path The page to open, see [WebAccess.path].
      */
-    fun openWeb() {
+    fun openWeb(path: String = "/") {
         if (current.value.link !is Link.Online) return say("Not connected.")
         scope.launch {
             val (identity, proxy) = try {
@@ -769,7 +783,7 @@ class Controller(
             // Meanwhile a second tap may have opened it, or the user has disconnected.
             if (web != null || !wanted) return@launch proxy.close()
             web = proxy
-            current.update { it.copy(web = WebAccess(proxy.address, identity)) }
+            current.update { it.copy(web = WebAccess(proxy.address, identity, path, password)) }
         }
     }
 

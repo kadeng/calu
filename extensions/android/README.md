@@ -6,7 +6,7 @@ opens a session as a chat: you read what Claude does, see the diff of every edit
 steps that wait there, write to Claude and stop a turn. For everything else it shows the server's
 web interface. It reaches calu through SSH with a key of its own.
 
-State: version 0.3.0, built and tested in an emulator with the screen of a Samsung Galaxy A36
+State: version 0.4.0, built and tested in an emulator with the screen of a Samsung Galaxy A36
 (1080x2340, Android 16). It has not run on a real phone yet; "What is not tested" at the end
 says what that leaves open. It runs on Android 12 and later.
 
@@ -256,12 +256,17 @@ flow](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-ad
 **Settings > Web interface > Open** shows all pages of `calu web` on the server: the settings and
 rules, the checkers' instructions, the full history, ARC, the live view and the chat pane. It is
 there for what the app's own screens don't have. `calu serve` runs it by default; if yours uses
-another port (`--web-port`), enter it on the connection screen.
+another port (`--web-port`), enter it on the connection screen. **Live view**, at the top of a chat,
+opens the live view of that session directly.
 
-The page asks for the calu user password (or the password of `calu web`), also if the app
-remembers it for its own connection: its settings can switch the checks off. Leaving the web interface
-signs out. Android's back goes back in the pages, and from the first one to the app; the arrow
-leaves at once. A link to another site opens in the phone's browser.
+The app signs in with the calu user password you gave it for the connection, so you don't type it
+twice. It holds that password in memory until the connection ends, or stored on the phone if you chose
+"Remember on this phone". Keep in mind that these pages can switch the checks off: whoever can use the
+unlocked app can do that, too. If your calu has no user password, `calu web` has one of its own, which
+the app doesn't know; then its sign-in page asks each time.
+
+Leaving the web interface signs out. Android's back goes back in the pages, and from the first one to
+where you came from; the arrow leaves at once. A link to another site opens in the phone's browser.
 
     web view ── TLS on 127.0.0.1 ──> the app's proxy ── SSH channel ──> calu web on the server
               both ends show the         (a random port, only while
@@ -280,8 +285,8 @@ says so.
 ## The chat
 
     ┌──────────────────────────────┐
-    │ ←  project                   │  the session and where it runs
-    │    buildbox:/home/you/project│
+    │ ←  project Live view Changes │  the session and where it runs, its live view in the web
+    │    buildbox:/home/…          │  interface, and the changes in its directory
     ├──────────────────────────────┤
     │              Rename the flag │  your message
     │ I will rename it.            │  Claude's text
@@ -401,7 +406,7 @@ Three layers of tests:
 |---|---|---|
 | JVM | `app/src/test` | the JSON-RPC client, the bridge requests, the SSH key and signature formats (against a key made by OpenSSH), the controller with its host key, password, retry and notification rules, the texts; the chat with a scripted session (`ChatSessionTest`) and with what a real bridge answered (`RecordedSessionTest`), the line diff, the Markdown blocks; the review with a scripted server; the web interface's proxy with a TLS client of the JVM, with and without the right certificate |
 | Emulator | `app/src/androidTest` | the real screens and controller against a scripted server (`ScreensTest`, the chat included), the activity, the foreground service and Android's notifications (`NotificationsTest`), the Keystore key and the encrypted password (`KeystoreTest`), a real web view with its WebSocket behind the proxy (`WebInterfaceTest`) |
-| End to end | `scripts/e2e.sh` | the app in the emulator against the SSH test box of `uitest/sshbox`: real sshd, `calu ide`, PostgreSQL and three scripted sessions. One step is denied through the bridge and one allowed through the list of waiting steps. In the chat with the second session three steps are allowed, each on its own card, and a message is sent, which the session answers. The changes in that session's directory are opened, and a comment on a changed line goes into the chat. A new session is started from the session list in the directory of the third, which the server then ends; the test writes to the new one and reads the recorded turns of the ended one. The decisions and the two sessions are read back from the database. In the web interface of a real `calu web` it signs in, attaches a session in the live view and renames it. `--password` runs it against the store that asks for the calu user password |
+| End to end | `scripts/e2e.sh` | the app in the emulator against the SSH test box of `uitest/sshbox`: real sshd, `calu ide`, PostgreSQL and three scripted sessions. One step is denied through the bridge and one allowed through the list of waiting steps. In the chat with the second session three steps are allowed, each on its own card, and a message is sent, which the session answers. The changes in that session's directory are opened, and a comment on a changed line goes into the chat. A new session is started from the session list in the directory of the third, which the server then ends; the test writes to the new one and reads the recorded turns of the ended one. The decisions and the two sessions are read back from the database. In the web interface of a real `calu web` it attaches a session in the live view and renames it, and opens the live view from that session's chat. `--password` runs it against the store that asks for the calu user password |
 
     CALU_SSHBOX_NAME=calu-sshbox-android CALU_SSHBOX_PORT=56531 uitest/sshbox/run.sh
     extensions/android/scripts/e2e.sh

@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
@@ -400,9 +401,13 @@ class EndToEndTest {
     /**
      * The real `calu web` in the app's web view, through the app's proxy and the SSH connection.
      *
-     * It opens the web interface from the settings, signs in with `caluWebPassword`, opens the live view
-     * of the first session that has one and waits until its WebSocket has attached the session.
-     * Then it renames that session on its page, with a form, and reads the name in the app.
+     * It opens the web interface from the settings, opens the live view of the first session that has
+     * one and waits until its WebSocket has attached the session. Then it renames that session on its
+     * page, with a form, reads the name in the app and opens its chat. From there it opens the live
+     * view directly, and Android's back returns to the chat.
+     *
+     * If the server asked for the calu user password, the app signs in each time. Otherwise the test
+     * types `caluWebPassword` into the sign-in page.
      */
     @Test
     fun theWebInterfaceSignsInAttachesASessionAndNamesIt() = connected { app ->
@@ -410,8 +415,7 @@ class EndToEndTest {
         compose.onNodeWithTag(Tags.OPEN_WEB).performScrollTo().performClick()
         compose.waitUntil(30_000) { app.controller.state.value.web != null }
 
-        waitForPage("!!document.getElementById('password')")
-        inPage("document.getElementById('password').value = '$webPassword'; document.querySelector('form button').click()")
+        if (password == null) signIn()
         waitForPage("location.pathname === '/' && !!document.querySelector('a[href$=\"/live\"]')")
         inPage("document.querySelector('a[href$=\"/live\"]').click()")
         // "Stop the session" is enabled only while the page's WebSocket is attached to the session.
@@ -427,7 +431,30 @@ class EndToEndTest {
         compose.onNodeWithTag(Tags.BACK).performClick()
         compose.onNodeWithTag(Tags.TAB_SESSIONS).performClick()
         compose.waitUntil(30_000) { app.controller.state.value.sessions.any { it.name == WEB_NAME } }
+
+        val named = app.controller.state.value.sessions.first { it.name == WEB_NAME }
+        compose.onNodeWithTag(Tags.SESSION_LIST).performScrollToKey(named.id)
+        compose.onNodeWithTag(Tags.session(named.id)).performClick()
+        compose.waitUntil(30_000) { app.controller.state.value.chat?.phase == ChatPhase.Attached }
+        compose.onNodeWithTag(Tags.OPEN_LIVE).performClick()
+        if (password == null) signIn()
+        waitForPage("location.pathname === '/sessions/${named.id}/live' && document.getElementById('stop').disabled === false")
+        instrumentation.runOnMainSync { activity()!!.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(30_000) { app.controller.state.value.web == null }
+        compose.onNodeWithTag(Tags.CHAT_INPUT).assertIsDisplayed()
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        compose.waitUntil(30_000) { compose.onAllNodesWithTag(Tags.TAB_SETTINGS).fetchSemanticsNodes().isNotEmpty() }
     }
+
+    /** Type `caluWebPassword` into the sign-in page of the web interface. */
+    private fun signIn() {
+        waitForPage("!!document.getElementById('password')")
+        inPage("document.getElementById('password').value = '$webPassword'; document.querySelector('form button').click()")
+    }
+
+    /** The activity on screen, or null. Called on the main thread. */
+    private fun activity(): ComponentActivity? =
+        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() as? ComponentActivity
 
     /** Wait up to 30 seconds until [condition], a JavaScript expression, is true in the app's web view. */
     private fun waitForPage(condition: String) {
@@ -442,8 +469,7 @@ class EndToEndTest {
     private fun inPage(script: String): String {
         val value = CompletableFuture<String>()
         instrumentation.runOnMainSync {
-            val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()
-            val view = activity?.window?.decorView?.let(::webViewIn)
+            val view = activity()?.window?.decorView?.let(::webViewIn)
             if (view == null) value.complete("null") else view.evaluateJavascript(script) { value.complete(it) }
         }
         return value.get(30, TimeUnit.SECONDS)

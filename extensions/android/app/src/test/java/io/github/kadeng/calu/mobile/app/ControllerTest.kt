@@ -818,6 +818,42 @@ class ControllerTest {
     }
 
     @Test
+    fun theWebInterfaceSignsInWithThePasswordOfTheOpenConnection() = runTest {
+        settings.trustHostKey("box", 22, HOST_KEY)
+        val controller = controller(FakeConnector(HOST_KEY, FakeHerd("secret"), FakeHerd("secret"), FakeHerd()))
+        fun opened(path: String = "/"): String? {
+            controller.openWeb(path)
+            runCurrent()
+            val web = controller.state.value.web!!
+            assertEquals(path, web.path)
+            controller.closeWeb()
+            return web.password
+        }
+        // Typed and not remembered.
+        controller.connect()
+        runCurrent()
+        controller.submitPassword("guess", remember = false)
+        runCurrent()
+        controller.submitPassword("secret", remember = false)
+        runCurrent()
+        assertEquals("secret", opened("/sessions/a/live"))
+        controller.forgetPassword()
+        assertNull(opened())
+
+        // Remembered, on the next connection.
+        settings.password = "secret"
+        controller.connect()
+        runCurrent()
+        assertEquals("secret", opened())
+
+        // A server that asks for none: the app does not offer it the password of another one.
+        controller.connect()
+        runCurrent()
+        assertNull(opened())
+        controller.disconnect()
+    }
+
+    @Test
     fun aWebInterfaceWithoutAKeyIsReported() = runTest {
         webIdentity = { throw GeneralSecurityException("the key store is locked") }
         val (controller, _) = online(FakeHerd())

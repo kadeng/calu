@@ -32,7 +32,8 @@
 #      message, which the session answers. It reviews the changes in that session's directory
 #      and sends a comment on a changed line. From the session list it starts a session in
 #      ~/phone-project, writes to it, and reads the history of the session that ran there.
-#      In the web interface it signs in, attaches a session and renames it.
+#      In the web interface it attaches a session and renames it, and it opens the live view from that
+#      session's chat. With --password the app signs in by itself; otherwise the test types the password.
 #   6. Reads the decisions back from the box's database.
 #   7. Checks there that the session in ~/phone-project is the one the test started.
 #

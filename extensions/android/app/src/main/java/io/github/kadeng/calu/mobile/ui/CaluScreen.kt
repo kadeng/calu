@@ -27,12 +27,14 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,13 +79,17 @@ fun CaluScreen(controller: Controller, notificationsAllowed: Boolean = true, onA
         val web = state.web
         // The chosen tab is kept here, so that it is the same again after a chat was closed.
         var tab by rememberSaveable { mutableStateOf(Tab.WAITING) }
+        // The review and the web interface cover the chat. Its unsent text and its place are there again after them.
+        val covered = rememberSaveableStateHolder()
+        val inChat = chat?.session?.id
+        DisposableEffect(inChat) { onDispose { inChat?.let(covered::removeState) } }
         val messages = messagesOf(state, controller)
         when {
             !state.loaded -> Box(Modifier.fillMaxSize()) {
                 ConnectScreen(state, controller)
                 SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
             }
-            web != null -> WebScreen(web.address, web.identity, controller::closeWeb) {
+            web != null -> WebScreen(web, controller::closeWeb) {
                 if (state.link !is Link.Online) OfflineLine(state.link, controller)
             }
             chat != null && review != null -> controller.review?.let {
@@ -91,7 +97,9 @@ fun CaluScreen(controller: Controller, notificationsAllowed: Boolean = true, onA
                     OfflineLine(state.link, controller)
                 }
             }
-            chat != null -> ChatScreen(chat, state.link, messages, controller, state.canReview)
+            chat != null -> covered.SaveableStateProvider(chat.session.id) {
+                ChatScreen(chat, state.link, messages, controller, state.canReview)
+            }
             else -> MainScreen(state, controller, tab, { tab = it }, messages, notificationsAllowed, onAllowNotifications)
         }
         LinkQuestions(state.link, controller)

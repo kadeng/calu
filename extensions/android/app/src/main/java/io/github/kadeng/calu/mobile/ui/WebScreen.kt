@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.net.http.SslError
+import android.text.TextUtils
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.ClientCertRequest
@@ -42,23 +43,27 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.kadeng.calu.mobile.R
+import io.github.kadeng.calu.mobile.app.WebAccess
 import io.github.kadeng.calu.mobile.web.WebIdentity
+
+/** Where the sign-in page of `calu web` sends its form (`calu.web.app.LOGIN_PATH`). */
+private const val LOGIN_PATH = "/_login"
 
 /**
  * The server's web interface in a web view, under a bar with "Back to the app" and "Reload".
  *
- * Android's back goes back in the pages, and from the first page to the app. Each opening
- * starts signed out: the cookies and the storage of the app's web views are cleared before
- * the first page and when the screen is left.
+ * Android's back goes back in the pages, and from the first page to where the user came from. Each
+ * opening clears the cookies and the storage of the app's web views and signs in anew
+ * ([openFirstPage]); leaving the screen clears them, too.
  *
- * @param address The address of the app's proxy ([io.github.kadeng.calu.mobile.web.LocalWebProxy]).
- * @param identity The certificate the web view shows the proxy and accepts from it.
+ * @param access The proxy's address and certificate, the first page and the password.
  * @param offline The line about a lost connection, shown above the page; empty while online.
  * @param onClose Called when the user leaves the web interface.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WebScreen(address: String, identity: WebIdentity, onClose: () -> Unit, offline: @Composable () -> Unit = {}) {
+fun WebScreen(access: WebAccess, onClose: () -> Unit, offline: @Composable () -> Unit = {}) {
+    val address = access.address
     // The page is loaded again after Android recreated the activity, e.g. on a rotation.
     var page by rememberSaveable(address) { mutableStateOf<String?>(null) }
     var view by remember { mutableStateOf<WebView?>(null) }
@@ -90,7 +95,7 @@ fun WebScreen(address: String, identity: WebIdentity, onClose: () -> Unit, offli
             offline()
             AndroidView(
                 factory = { context ->
-                    webView(context, address, identity, onPage = { page = it }) { callback, intent ->
+                    webView(context, address, access.identity, onPage = { page = it }) { callback, intent ->
                         answer?.onReceiveValue(null)
                         answer = callback
                         try {
@@ -108,7 +113,7 @@ fun WebScreen(address: String, identity: WebIdentity, onClose: () -> Unit, offli
                         } else {
                             it.clearCache(true)
                             // Not before the old sign-in is gone. The screen may have been left meanwhile.
-                            signOut { if (view === it) it.loadUrl("$address/") }
+                            signOut { if (view === it) it.openFirstPage(access) }
                         }
                     }
                 },
@@ -120,6 +125,28 @@ fun WebScreen(address: String, identity: WebIdentity, onClose: () -> Unit, offli
             )
         }
     }
+}
+
+/**
+ * Open the first page of [access]. With a password the web view first gets a page of the app that sends
+ * it as the sign-in page of `calu web` would. `calu web` answers with the login of this web view and
+ * leads on to the first page. If it refuses the password, or there is none, its own sign-in page asks
+ * the user and leads on in the same way.
+ *
+ * A form is needed because `calu web` refuses a POST that none of its own pages sent, and the one of
+ * [WebView.postUrl] says `Origin: null`. The app's page has the origin of [WebAccess.address].
+ */
+private fun WebView.openFirstPage(access: WebAccess) {
+    val password = access.password ?: return loadUrl(access.address + access.path)
+    val page = """
+        <!doctype html><meta name="viewport" content="width=device-width"><title>calu web</title>
+        <style>:root { color-scheme: light dark }</style>
+        <form method="post" action="$LOGIN_PATH">
+        <input type="hidden" name="password" value="${TextUtils.htmlEncode(password)}">
+        <input type="hidden" name="onward" value="${TextUtils.htmlEncode(access.path)}">
+        </form><script>document.forms[0].submit()</script>
+    """.trimIndent()
+    loadDataWithBaseURL(access.address + "/", page, "text/html", "utf-8", null)
 }
 
 /**
@@ -137,7 +164,7 @@ private fun signOut(done: () -> Unit) {
  * content of the phone, and shows only pages of [address]; a link to another site opens in
  * the phone's browser.
  *
- * @param onPage Called with the address of each page that is shown.
+ * @param onPage Called with the address of each page that is shown, except the answer to a sign-in.
  * @param onChoose Called when a page asks for files, with the callback for the chosen ones and
  *   the intent that lets the user choose. It returns whether the question was asked.
  */
@@ -192,7 +219,7 @@ private fun webView(
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-            if (url.startsWith("$address/")) onPage(url)
+            if (url.startsWith("$address/") && url != address + LOGIN_PATH) onPage(url)
         }
     }
 }

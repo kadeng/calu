@@ -1562,6 +1562,15 @@ broken down or extended. Derived requirements and design decisions belong in
     working as usual without client certificate, so I guess we need a thin authenticating proxy or an additional port
     that it listens on where it requires the client certificate."
 
+152. Changes to the Android app (stated 2026-12-26): "1.) Logging into the app and connecting to the remote calu instance
+    should also authenticate the web app. (Token auth?). The live chat should be available from the corresponding chat
+    session directly."
+
+153. Recording and routing the agent's tools (stated 2026-12-26): "We should collect (log into DB) the names of tools used
+    by the LLM. Then we can also configure which tools are safe by design and which ones trigger checkers. Recording
+    first, then the routing. Did we test the behavior of the command checker when the LLM calls other tools than just
+    bash ? Does it properly get the tool API docs together with the passed tool argument values?"
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

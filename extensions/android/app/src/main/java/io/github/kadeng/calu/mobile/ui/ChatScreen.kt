@@ -80,7 +80,8 @@ import kotlinx.coroutines.launch
  * The chat with one session, over the whole screen.
  *
  *     ┌──────────────────────────────┐
- *     │ ←  project         Changes   │  the session, where it runs, and the way to the review
+ *     │ ←  project Live view Changes │  the session, where it runs, its page in the web interface,
+ *     │                              │  and the way to the review
  *     ├──────────────────────────────┤
  *     │            the user's text ▐ │  the transcript: messages, tool calls with the
  *     │ Claude's answer              │  checkers' decisions, diffs, steps that wait
@@ -150,6 +151,14 @@ fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, control
                     }
                 },
                 actions = {
+                    // A new session has no id, and so no page, until the server has started it.
+                    if (agent == MAIN && shown.isNotEmpty()) {
+                        TextButton(
+                            onClick = { controller.openWeb("/sessions/$shown/live") },
+                            enabled = link is Link.Online,
+                            modifier = Modifier.testTag(Tags.OPEN_LIVE),
+                        ) { Text("Live view") }
+                    }
                     // The review needs the attached session: it reads that session's directory.
                     if (canReview && agent == MAIN && chat.phase == ChatPhase.Attached) {
                         TextButton(onClick = controller::openReview, modifier = Modifier.testTag(Tags.OPEN_REVIEW)) {
