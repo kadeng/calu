@@ -84,17 +84,19 @@ signed with different keys, so changing from one to the other needs an uninstall
 
 The workflow signs with the debug keystore in the repository's secret `ANDROID_DEBUG_KEYSTORE`.
 Without the secret each build gets a new key, and a new build installs only after the old app is
-uninstalled. To set it, once (for a fork too), make a keystore and keep a copy of the file: a
-secret cannot be read back, and a lost key means one more uninstall.
+uninstalled. To set it, once (for a fork too), make a keystore, store it and delete the file. A
+secret cannot be read back. If it is ever lost, make a new one; the app then has to be
+uninstalled once more.
 
     keytool -genkeypair -keystore calu-debug.keystore -storepass android -keypass android \
         -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" \
         -keyalg RSA -keysize 2048 -validity 10950
     base64 -w0 calu-debug.keystore | gh secret set ANDROID_DEBUG_KEYSTORE
+    rm calu-debug.keystore
 
 The alias and the password `android` are what the Android tools expect of a debug key. So the
 file itself is the secret: whoever has it can sign an APK that Android accepts as an update of
-the app. Keep it out of the repository.
+the app.
 
 ### Building the APK
 

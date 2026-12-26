@@ -23,8 +23,7 @@ faults in stopping and resuming a session.
 
 1. Q38 (when `claude_session_id` is renamed); whether `src/calu/refindex/lsp.py` and most of `servers.py` can go; whether `/honesty` in the
    terminal client sets the conversation's mode as in the other clients.
-2. The push of the workflow that builds a debug APK (D383), and the secret `ANDROID_DEBUG_KEYSTORE` for it.
-3. The key and the Antigravity login in the container `calu-uitest-4`: an agent was refused their removal. The owner removes them.
+2. The key and the Antigravity login in the container `calu-uitest-4`: an agent was refused their removal. The owner removes them.
 
 Not for this release: the ChatGPT login (Q37); the rest of the dev containers (requirement 148). On hold until the owner says so: folding "edits" and "units" (D359). No PyPI package (D380).
 
