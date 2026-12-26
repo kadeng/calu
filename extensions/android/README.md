@@ -3,10 +3,10 @@
 A phone app for calu's sessions. It lists the tool calls of every session that need a person's
 decision and lets you allow or deny them, and it notifies you when a new step waits. It also
 opens a session as a chat: you read what Claude does, see the diff of every edit, decide the
-steps that wait there, write to Claude and stop a turn. It reaches calu through SSH with a key
-of its own.
+steps that wait there, write to Claude and stop a turn. For everything else it shows the server's
+web interface. It reaches calu through SSH with a key of its own.
 
-State: version 0.2.0, built and tested in an emulator with the screen of a Samsung Galaxy A36
+State: version 0.3.0, built and tested in an emulator with the screen of a Samsung Galaxy A36
 (1080x2340, Android 16). It has not run on a real phone yet; "What is not tested" at the end
 says what that leaves open. It runs on Android 12 and later.
 
@@ -27,8 +27,9 @@ line) on the streams of that SSH channel. Two groups of requests are used:
   `interrupt`, `escalation.decide`, `session.history`. `ide.start` asks the calu server for
   a new session in a directory the app names.
 
-- **No port is opened**, on the phone or on the server. No SSH port forwarding is used, so no
-  other app on the phone can reach the database or calu.
+- **Neither opens a port**, on the phone or on the server, so no other app on the phone can
+  reach the database or calu this way. The web interface needs one on the phone; "The web interface"
+  below says what protects it.
 - **The database login never leaves the server.** `calu ide` uses the login of the SSH user
   there. The app holds no database password and no database address.
 - The server needs a calu that has the `herd` requests (this branch or later) and a `calu
@@ -43,7 +44,8 @@ line) on the streams of that SSH channel. Two groups of requests are used:
 |---|---|---|
 | The SSH private key (ECDSA P-256) | Android Keystore, generated there, not exportable | never; signing happens in the Keystore |
 | The SSH public key | shown in the app, "Copy" puts the `authorized_keys` line on the clipboard | by your hand only; the app uploads nothing |
-| The server, port, user, calu command | the app's private settings | no |
+| The key and certificate of the web interface's connection inside the phone | Android Keystore, generated there, not exportable | never |
+| The server, port, user, calu command, port of the web interface | the app's private settings | no |
 | The fingerprints of the host keys you accepted | the app's private settings | no |
 | The calu user password, only if you tick "Remember on this phone" | the app's private settings, encrypted with an AES-256-GCM key of the Android Keystore | sent to `calu ide` over the SSH channel when it asks |
 
@@ -211,6 +213,11 @@ flow](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-ad
 
        restrict,command="/home/you/.local/bin/calu ide" ecdsa-sha2-nistp256 AAAA... calu-android
 
+   The app's web interface needs one more right, a connection to the port of `calu web` on the
+   server (tested):
+
+       restrict,port-forwarding,permitopen="127.0.0.1:8800",command="/home/you/.local/bin/calu ide" ecdsa-sha2-nistp256 AAAA... calu-android
+
 3. In the app enter the server, the user and the port, then **Connect**.
 4. The app shows the fingerprint of the server's host key. Compare it with
    `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server (or the `ecdsa` or `rsa`
@@ -242,7 +249,31 @@ flow](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-ad
   default a calu server ends the session that runs in a directory when a new one starts
   there; the dialog says so when you choose such a directory. The session opens as a chat.
 - **Settings**: mute the notifications (1 hour, 8 hours, or until you unmute), disconnect,
-  forget the remembered password, the key.
+  forget the remembered password, the key, and **Open** for the web interface.
+
+## The web interface
+
+**Settings > Web interface > Open** shows all pages of `calu web` on the server: the settings and
+rules, the checkers' instructions, the full history, ARC, the live view and the chat pane. It is
+there for what the app's own screens don't have. `calu serve` runs it by default; if yours uses
+another port (`--web-port`), enter it on the connection screen.
+
+The page asks for the calu user password (or the password of `calu web`), also if the app
+remembers it for its own connection: its settings can switch the checks off. Leaving the web interface
+signs out. Android's back goes back in the pages, and from the first one to the app; the arrow
+leaves at once. A link to another site opens in the phone's browser.
+
+    web view ── TLS on 127.0.0.1 ──> the app's proxy ── SSH channel ──> calu web on the server
+              both ends show the         (a random port, only while
+              app's own certificate       the web interface is open)
+
+Android gives a web view no other way than a port, and every app on the phone can connect to a port
+of the loopback interface. So the proxy asks for a client certificate. Its key was made in the
+Android Keystore, only this app can use it, and a connection without it ends in the TLS handshake. The
+web view accepts exactly that certificate from the proxy, so another app cannot pose as calu
+to get your password. `calu web` itself is unchanged and knows of none of this.
+
+Not supported: a `calu web` that serves HTTPS itself (`--web-tls-cert`). The app says so.
 
 ## The chat
 
@@ -366,9 +397,9 @@ Three layers of tests:
 
 | Layer | Where | What |
 |---|---|---|
-| JVM | `app/src/test` | the JSON-RPC client, the bridge requests, the SSH key and signature formats (against a key made by OpenSSH), the controller with its host key, password, retry and notification rules, the texts; the chat with a scripted session (`ChatSessionTest`) and with what a real bridge answered (`RecordedSessionTest`), the line diff, the Markdown blocks; the review with a scripted server |
-| Emulator | `app/src/androidTest` | the real screens and controller against a scripted server (`ScreensTest`, the chat included), the activity, the foreground service and Android's notifications (`NotificationsTest`), the Keystore key and the encrypted password (`KeystoreTest`) |
-| End to end | `scripts/e2e.sh` | the app in the emulator against the SSH test box of `uitest/sshbox`: real sshd, `calu ide`, PostgreSQL and three scripted sessions. One step is denied through the bridge and one allowed through the list of waiting steps. In the chat with the second session three steps are allowed, each on its own card, and a message is sent, which the session answers. The changes in that session's directory are opened, and a comment on a changed line goes into the chat. A new session is started from the session list in the directory of the third, which the server then ends; the test writes to the new one and reads the recorded turns of the ended one. The decisions and the two sessions are read back from the database. `--password` runs it against the store that asks for the calu user password |
+| JVM | `app/src/test` | the JSON-RPC client, the bridge requests, the SSH key and signature formats (against a key made by OpenSSH), the controller with its host key, password, retry and notification rules, the texts; the chat with a scripted session (`ChatSessionTest`) and with what a real bridge answered (`RecordedSessionTest`), the line diff, the Markdown blocks; the review with a scripted server; the web interface's proxy with a TLS client of the JVM, with and without the right certificate |
+| Emulator | `app/src/androidTest` | the real screens and controller against a scripted server (`ScreensTest`, the chat included), the activity, the foreground service and Android's notifications (`NotificationsTest`), the Keystore key and the encrypted password (`KeystoreTest`), a real web view with its WebSocket behind the proxy (`WebInterfaceTest`) |
+| End to end | `scripts/e2e.sh` | the app in the emulator against the SSH test box of `uitest/sshbox`: real sshd, `calu ide`, PostgreSQL and three scripted sessions. One step is denied through the bridge and one allowed through the list of waiting steps. In the chat with the second session three steps are allowed, each on its own card, and a message is sent, which the session answers. The changes in that session's directory are opened, and a comment on a changed line goes into the chat. A new session is started from the session list in the directory of the third, which the server then ends; the test writes to the new one and reads the recorded turns of the ended one. The decisions and the two sessions are read back from the database. In the web interface of a real `calu web` it signs in, attaches a session in the live view and renames it. `--password` runs it against the store that asks for the calu user password |
 
     CALU_SSHBOX_NAME=calu-sshbox-android CALU_SSHBOX_PORT=56531 uitest/sshbox/run.sh
     extensions/android/scripts/e2e.sh
@@ -399,10 +430,11 @@ in the file change with a new recording, and the test names two of them.
 | `ssh/SshKeys.kt` | the SSH forms of a P-256 key and signature, the fingerprint |
 | `ssh/KeyVault.kt` | the app's key in the Android Keystore |
 | `ssh/SshBridge.kt` | the SSH connection, the host key check, `calu ide` on an exec channel |
+| `web/LocalWebProxy.kt`, `web/WebIdentity.kt` | the web interface's proxy on the phone, and the certificate both of its ends show |
 | `data/Settings.kt` | what the app remembers; the encryption of the remembered password |
 | `app/Controller.kt`, `app/Connector.kt` | the app's state and everything that changes it |
 | `notify/` | the notifications and the foreground service |
-| `ui/` | the screens (Jetpack Compose); the chat is `ChatScreen.kt`, `ChatRows.kt`, `DiffView.kt` and `EscalationCard.kt`, and `Markdown.kt` draws Claude's text; the review is `ReviewScreen.kt` |
+| `ui/` | the screens (Jetpack Compose); the chat is `ChatScreen.kt`, `ChatRows.kt`, `DiffView.kt` and `EscalationCard.kt`, and `Markdown.kt` draws Claude's text; the review is `ReviewScreen.kt`, the web interface `WebScreen.kt` |
 
 The view model of a session (the transcript, the tool calls with their decisions, the
 escalations, built from the session's events) is not the app's own code. The Gradle module

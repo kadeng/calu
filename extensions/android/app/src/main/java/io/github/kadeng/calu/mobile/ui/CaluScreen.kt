@@ -59,7 +59,7 @@ private enum class Tab(val label: String, val icon: Int, val tag: String) {
 
 /**
  * The whole app: the connection screen until the first connection is online, then the three
- * tabs, or the chat with a session while one is open. After a failure that needs the user,
+ * tabs, the chat with a session while one is open, or the server's web interface. After a failure that needs the user,
  * the connection screen comes back. Above all of them, the questions of the connection (host
  * key, password).
  *
@@ -74,6 +74,7 @@ fun CaluScreen(controller: Controller, notificationsAllowed: Boolean = true, onA
     CaluTheme {
         val chat = state.chat
         val review = state.review
+        val web = state.web
         // The chosen tab is kept here, so that it is the same again after a chat was closed.
         var tab by rememberSaveable { mutableStateOf(Tab.WAITING) }
         val messages = messagesOf(state, controller)
@@ -81,6 +82,9 @@ fun CaluScreen(controller: Controller, notificationsAllowed: Boolean = true, onA
             !state.loaded -> Box(Modifier.fillMaxSize()) {
                 ConnectScreen(state, controller)
                 SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
+            }
+            web != null -> WebScreen(web.address, web.identity, controller::closeWeb) {
+                if (state.link !is Link.Online) OfflineLine(state.link, controller)
             }
             chat != null && review != null -> controller.review?.let {
                 ReviewScreen(review, tickingNow(), state.link, messages, it, controller::closeReview) {

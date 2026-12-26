@@ -25,6 +25,7 @@ import io.github.kadeng.calu.mobile.ssh.SshIdentity
 import io.github.kadeng.calu.mobile.ssh.SshTarget
 import io.github.kadeng.calu.mobile.ssh.UnknownHostKey
 import io.github.kadeng.calu.state.ViewEvent
+import io.github.kadeng.calu.mobile.web.Tunnel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -39,6 +40,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.put
+import java.io.IOException
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Signature
@@ -117,6 +119,9 @@ class FakeHerd(private val password: String? = null) : Herd {
 
     /** The chat side of this connection. */
     val chat = FakeSessionLink()
+
+    /** The way to `calu web`; a server without one refuses every port. */
+    var web: (Int) -> Tunnel = { port -> throw IOException("nothing listens on port $port") }
 
     /** The commits and diffs of this connection; null plays a server whose calu does not have them. */
     var review: FakeReview? = FakeReview()
@@ -463,7 +468,7 @@ class FakeConnector(private val hostKey: String = "SHA256:serverkey", vararg her
         }
         if (trustedHostKey != hostKey) throw UnknownHostKey(hostKey)
         val herd = herds.removeFirst()
-        return Connected(herd, "1.2.3", herd.chat, herd.canStart, host = "buildbox", review = herd.review)
+        return Connected(herd, "1.2.3", herd.chat, herd.web, herd.canStart, host = "buildbox", review = herd.review)
     }
 }
 

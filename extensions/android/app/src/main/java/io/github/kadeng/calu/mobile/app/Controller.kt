@@ -25,6 +25,9 @@ import io.github.kadeng.calu.mobile.ssh.UnknownHostKey
 import io.github.kadeng.calu.mobile.ssh.authorizedKeysLine
 import io.github.kadeng.calu.mobile.ssh.fingerprint
 import io.github.kadeng.calu.mobile.ssh.publicKeyBlob
+import io.github.kadeng.calu.mobile.web.LocalWebProxy
+import io.github.kadeng.calu.mobile.web.WebIdentity
+import io.github.kadeng.calu.mobile.web.keystoreWebIdentity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -94,6 +97,14 @@ sealed interface Link {
 data class HistoryState(val session: SessionInfo, val turns: List<Turn>?, val total: Int, val limit: Int)
 
 /**
+ * The way of the app's web view to the server's web interface.
+ *
+ * @property address The address of the app's own proxy ([LocalWebProxy.address]).
+ * @property identity The certificate that both the web view and the proxy show.
+ */
+class WebAccess(val address: String, val identity: WebIdentity)
+
+/**
  * Everything the screens show.
  *
  * @property loaded True from the first time the connection was online until the user
@@ -106,6 +117,8 @@ data class HistoryState(val session: SessionInfo, val turns: List<Turn>?, val to
  *   is being restored, with the transcript it had.
  * @property review The review of the changes in the open chat's project, or null. It is shown
  *   over the chat and closes with it.
+ * @property web The open web interface, or null. It is shown over everything else and stays
+ *   open while the connection is being restored.
  * @property canReview True if the server of the last online connection can show commits and diffs.
  * @property canStart True if the server of the last online connection can start a session
  *   in a directory the app names.
@@ -127,6 +140,7 @@ data class AppState(
     val history: HistoryState? = null,
     val chat: ChatState? = null,
     val review: ReviewState? = null,
+    val web: WebAccess? = null,
     val canReview: Boolean = false,
     val canStart: Boolean = false,
     val host: String = "",
@@ -151,6 +165,7 @@ data class AppState(
  * @param notifier Shows notifications about steps that wait.
  * @param scope Runs the controller's coroutines; single-threaded.
  * @param io Runs the reads of the key store.
+ * @param webIdentity Reads the app's certificate for its web view, or creates it.
  * @param compute Runs the replay of a session's events when a chat attaches.
  * @param now The clock, in milliseconds since the epoch.
  * @param retryDelaysMs The waits before the first, second, ... attempt to restore a lost
@@ -165,6 +180,7 @@ class Controller(
     private val notifier: Notifier,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val webIdentity: () -> WebIdentity = { keystoreWebIdentity() },
     private val compute: CoroutineDispatcher = Dispatchers.Default,
     private val now: () -> Long = System::currentTimeMillis,
     private val retryDelaysMs: List<Long> = listOf(5_000, 15_000, 60_000),
@@ -178,7 +194,12 @@ class Controller(
     /** What the screens show. */
     val state: StateFlow<AppState> = current
 
+    /** The open connection. The threads of [web] read it, too. */
+    @Volatile
     private var opened: Connected? = null
+
+    /** The proxy of the open web interface; null for none. */
+    private var web: LocalWebProxy? = null
     private var connection: Job? = null
     private var wanted = false
     private var attempts = 0
@@ -229,6 +250,7 @@ class Controller(
         wanted = false
         connection?.cancel()
         forgetChat()
+        closeWeb()
         drop()
         told.clear()
         notifier.keepOnly(emptySet())
@@ -666,6 +688,7 @@ class Controller(
     private fun stop(message: String) {
         wanted = false
         forgetChat()
+        closeWeb()
         drop()
         current.update { it.copy(link = Link.Failed(message, retrying = false), loaded = false, chat = null) }
     }
@@ -720,6 +743,39 @@ class Controller(
                 current.update { it.copy(busy = running > 0) }
             }
         }
+    }
+
+    /**
+     * Open the server's web interface: start the proxy its web view needs ([LocalWebProxy]) and
+     * put it into [AppState.web]. Does nothing if it is open. Without an online connection the
+     * state gets "Not connected.".
+     */
+    fun openWeb() {
+        if (current.value.link !is Link.Online) return say("Not connected.")
+        scope.launch {
+            val identity = try {
+                withContext(io) { webIdentity() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failed: Exception) {
+                return@launch say("The web interface cannot be opened: ${failed.message}")
+            }
+            // Meanwhile a second tap may have opened it, or the user has disconnected.
+            if (web != null || !wanted) return@launch
+            val proxy = LocalWebProxy(identity) {
+                val open = opened ?: throw IOException("The app has no connection to the server now.")
+                open.web(settings.connection.webPort)
+            }
+            web = proxy
+            current.update { it.copy(web = WebAccess(proxy.address, identity)) }
+        }
+    }
+
+    /** Close the web interface and its proxy; does nothing if it is not open. */
+    fun closeWeb() {
+        web?.close()
+        web = null
+        current.update { it.copy(web = null) }
     }
 
     /** Put a one-off message on the screen. */

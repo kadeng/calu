@@ -26,7 +26,7 @@ private const val HOUR_MS = 3_600_000L
 
 /**
  * The settings: the mute of the notifications, the connection with "Disconnect", the
- * remembered password and the app's key.
+ * remembered password, the way to the server's web interface and the app's key.
  *
  * @param state The app's state.
  * @param controller Applies the changes.
@@ -107,6 +107,21 @@ fun SettingsScreen(
                         OutlinedButton(onClick = controller::forgetPassword) { Text("Forget the password") }
                     }
                 }
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Web interface", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "All pages of calu web on the server, for what this app does not have: the settings, " +
+                        "the rules, the checkers' instructions, the full history. It asks for the calu password.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedButton(
+                    onClick = controller::openWeb,
+                    enabled = state.link is Link.Online,
+                    modifier = Modifier.testTag(Tags.OPEN_WEB),
+                ) { Text("Open") }
             }
         }
         KeyCard(state, controller::regenerateKey)

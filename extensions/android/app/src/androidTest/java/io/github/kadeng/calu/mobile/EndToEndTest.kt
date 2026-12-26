@@ -2,6 +2,9 @@ package io.github.kadeng.calu.mobile
 
 import android.content.Context
 import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
@@ -20,6 +23,8 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import io.github.kadeng.calu.mobile.app.Link
 import io.github.kadeng.calu.mobile.app.SshConnector
 import io.github.kadeng.calu.mobile.chat.ChatPhase
@@ -49,6 +54,8 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /** The note the bridge test records with its denial; `scripts/e2e.sh` looks for it in the database. */
 const val DENIAL_NOTE = "denied by the Android end-to-end test"
@@ -64,6 +71,9 @@ const val CHAT_MESSAGE = "A message from the Android end-to-end test"
 
 /** What the test writes about a changed line. */
 private const val REVIEW_COMMENT = "Is the comma meant?"
+
+/** The name the web interface test gives a session. */
+private const val WEB_NAME = "named on the phone's web page"
 
 /** The directory on the server in which the test starts a session; `scripts/e2e.sh` runs one there before. */
 const val START_DIRECTORY = "/home/dev/phone-project"
@@ -81,7 +91,8 @@ const val START_ANSWER = "Hello from the scripted session."
  * skipped.
  *
  * Arguments: `caluHost`, `caluPort`, `caluUser`; optional `caluCommand` (default "calu"),
- * `caluPassword` (the calu user password, for a server that asks for one) and `caluHostKeys`
+ * `caluPassword` (the calu user password, for a server that asks for one), `caluWebPort` and
+ * `caluWebPassword` (the port and the password of its `calu web`) and `caluHostKeys`
  * (the fingerprints `ssh-keygen -l` prints for the server's host keys, separated by commas;
  * the key the server shows has to be one of them).
  *
@@ -102,6 +113,8 @@ const val START_ANSWER = "Hello from the scripted session."
  * - [aSessionIsStartedFromThePhoneAndTheOneItReplacedShowsItsHistory] starts a session in
  *   [START_DIRECTORY] with [START_MESSAGE] and sends it [CHAT_MESSAGE]. The server ends the
  *   session that ran there.
+ * - [theWebInterfaceSignsInAttachesASessionAndNamesIt] names the first session of the web interface's list
+ *   [WEB_NAME].
  * - The tests of the screens first end the app's connection and delete the app's saved
  *   settings: the server, the trusted host keys, the mute, the remembered password. The
  *   settings they enter stay afterwards.
@@ -117,6 +130,8 @@ class EndToEndTest {
     private val port: Int = arguments.getString("caluPort")?.toInt() ?: 22
     private val user: String = arguments.getString("caluUser") ?: ""
     private val command: String = arguments.getString("caluCommand") ?: "calu"
+    private val webPort: String = arguments.getString("caluWebPort") ?: ""
+    private val webPassword: String = arguments.getString("caluWebPassword") ?: ""
     private val password: String? = arguments.getString("caluPassword")
     private val hostKeys: List<String>? = arguments.getString("caluHostKeys")?.split(',')
 
@@ -204,6 +219,7 @@ class EndToEndTest {
             compose.onNodeWithTag(Tags.USER).performTextReplacement(user)
             compose.onNodeWithTag(Tags.PORT).performTextReplacement(port.toString())
             compose.onNodeWithTag(Tags.COMMAND).performTextReplacement(command)
+            compose.onNodeWithTag(Tags.WEB_PORT).performScrollTo().performTextReplacement(webPort)
             compose.onNodeWithTag(Tags.CONNECT).performScrollTo().performClick()
 
             compose.waitUntil(30_000) { compose.onAllNodesWithTag(Tags.FINGERPRINT).fetchSemanticsNodes().isNotEmpty() }
@@ -379,5 +395,64 @@ class EndToEndTest {
         compose.onNodeWithTag(Tags.BACK).performClick()
         compose.onNodeWithTag(Tags.SHOW_ENDED).performClick()
         compose.waitUntil(30_000) { compose.onAllNodesWithTag(Tags.TAB_SETTINGS).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /**
+     * The real `calu web` in the app's web view, through the app's proxy and the SSH connection.
+     *
+     * It opens the web interface from the settings, signs in with `caluWebPassword`, opens the live view
+     * of the first session that has one and waits until its WebSocket has attached the session.
+     * Then it renames that session on its page, with a form, and reads the name in the app.
+     */
+    @Test
+    fun theWebInterfaceSignsInAttachesASessionAndNamesIt() = connected { app ->
+        compose.onNodeWithTag(Tags.TAB_SETTINGS).performClick()
+        compose.onNodeWithTag(Tags.OPEN_WEB).performScrollTo().performClick()
+        compose.waitUntil(30_000) { app.controller.state.value.web != null }
+
+        waitForPage("!!document.getElementById('password')")
+        inPage("document.getElementById('password').value = '$webPassword'; document.querySelector('form button').click()")
+        waitForPage("location.pathname === '/' && !!document.querySelector('a[href$=\"/live\"]')")
+        inPage("document.querySelector('a[href$=\"/live\"]').click()")
+        // "Stop the session" is enabled only while the page's WebSocket is attached to the session.
+        waitForPage("location.pathname.endsWith('/live') && document.getElementById('stop').disabled === false")
+        inPage("location.pathname = location.pathname.replace(/\\/live$/, '')")
+        waitForPage("!!document.querySelector('form.rename [name=name]')")
+        inPage(
+            "document.querySelector('form.rename [name=name]').value = \"$WEB_NAME\"; " +
+                "document.querySelector('form.rename button').click()",
+        )
+        waitForPage("location.search === '?renamed=1'")
+
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        compose.onNodeWithTag(Tags.TAB_SESSIONS).performClick()
+        compose.waitUntil(30_000) { app.controller.state.value.sessions.any { it.name == WEB_NAME } }
+    }
+
+    /** Wait up to 30 seconds until [condition], a JavaScript expression, is true in the app's web view. */
+    private fun waitForPage(condition: String) {
+        try {
+            compose.waitUntil(30_000) { inPage(condition) == "true" }
+        } catch (late: Throwable) {
+            throw AssertionError("$condition is not true on ${inPage("location.href + ' ' + document.body.innerText.slice(0, 600)")}", late)
+        }
+    }
+
+    /** Run JavaScript in the app's web view and return its value as JSON; "null" while there is no web view. */
+    private fun inPage(script: String): String {
+        val value = CompletableFuture<String>()
+        instrumentation.runOnMainSync {
+            val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()
+            val view = activity?.window?.decorView?.let(::webViewIn)
+            if (view == null) value.complete("null") else view.evaluateJavascript(script) { value.complete(it) }
+        }
+        return value.get(30, TimeUnit.SECONDS)
+    }
+
+    /** The first web view in a tree of views, or null. */
+    private fun webViewIn(view: View): WebView? = when (view) {
+        is WebView -> view
+        is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { webViewIn(view.getChildAt(it)) }
+        else -> null
     }
 }

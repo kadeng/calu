@@ -27,7 +27,8 @@ the same call as `calu resolve`.
 The app does not open a database connection itself: the connection is made on the server, by
 `calu ide`, and the app sees the database's content through it. This differs from the
 owner's first sentence ("it should connect to the remote DB"). It follows the two later
-ones: no port on the phone, and the credentials isolated in the app.
+ones: no port on the phone, and the credentials isolated in the app. (Since 2026-12-26 the web
+interface, PLAN D385, uses one that asks for the app's own client certificate.)
 
 ## 2. The bridge requests (`src/calu/ide/herdview.py`)
 

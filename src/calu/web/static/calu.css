@@ -861,6 +861,8 @@ main.st-shell { max-width: 84rem; padding-top: 0; padding-bottom: 0; }
   .st-pane-head h1 { font-size: 1.35rem; }
   .st-row, .st-row--text { grid-template-columns: minmax(0, 1fr); padding: .85rem .95rem; }
   .st-row--inline { grid-template-columns: minmax(0, 1fr) auto; }
+  /* A fact is a sentence: its label keeps the width it needs. */
+  .st-row--inline:has(> .st-fact) { grid-template-columns: auto minmax(0, 1fr); }
   .st-row--text .st-row-control { flex-direction: row; }
   .st-save { bottom: .6rem; flex-wrap: wrap; }
   .st-save kbd { display: none; }

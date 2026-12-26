@@ -9,6 +9,7 @@ import com.trilead.ssh2.ServerHostKeyVerifier
 import com.trilead.ssh2.Session
 import com.trilead.ssh2.auth.SignatureProxy
 import io.github.kadeng.calu.mobile.rpc.RpcClient
+import io.github.kadeng.calu.mobile.web.Tunnel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -63,7 +64,7 @@ fun remoteCommand(command: String): String {
 /**
  * A running `calu ide` on the server, reached through one SSH connection.
  *
- * The app opens no port for it, on the phone or on the server: the bridge's standard input
+ * The app opens no port for the bridge, on the phone or on the server: its standard input
  * and output are the streams of an SSH exec channel, and [rpc] is the JSON-RPC client on
  * them. The server's database login is used by the bridge there and never reaches the phone.
  */
@@ -129,6 +130,23 @@ class SshBridge private constructor(
             }
         } catch (_: IOException) {
             // The connection ended; the reader of stdout reports it.
+        }
+    }
+
+    /**
+     * Open a connection to a port on the server's own loopback interface, on a channel of this SSH
+     * connection. It opens no port on the phone. Blocks until the server answered; call it
+     * off the main thread.
+     *
+     * @throws IOException if nothing listens on the port, the server does not let this key
+     *   forward to it, or the SSH connection ended.
+     */
+    fun dial(port: Int): Tunnel {
+        val channel = connection.createLocalStreamForwarder("127.0.0.1", port)
+        return object : Tunnel {
+            override val input: InputStream = channel.inputStream
+            override val output: OutputStream = channel.outputStream
+            override fun close() = channel.close()
         }
     }
 

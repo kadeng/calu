@@ -63,7 +63,9 @@ From `test-plan.md` BX; none of them blocks anything:
 
 - A text typed in VSCode is lost when the window is reloaded while its session is stopped (`shared/drafts.ts`: the chat no
   longer knows which conversation the old session had).
-- `calu web` at 390 pixels: a session's page scrolls sideways, and "All steps" in the settings overview has one letter per line.
+- `calu web` at 390 pixels: a session's page scrolls sideways.
+- `calu web` sends its pages uncompressed. In the Android app over a connection with 100 ms of delay the settings page needs 3 to 4 s,
+  the others below 1.5 s after their first load.
 - `/honesty` says "clean" after a file was changed outside the session, until the next review or `/honesty-review`.
 - VSCode shows "Honesty: off" before a session is attached, also if the project's mode is another; the calu view stays blank
   after a folder is trusted, until "Open Chat" or a reload.

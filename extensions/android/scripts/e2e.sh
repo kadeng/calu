@@ -24,13 +24,15 @@
 #      box, one after the other, in ~/project (created if missing) and in ~/chat-project. In each,
 #      three commands ask for a decision at the same time. It waits up to 30 s for each
 #      session's steps. Then it starts a third session in ~/phone-project (created if
-#      missing), which is idle after one sentence.
+#      missing), which is idle after one sentence. Starts `calu web` on port 8810 (8811 with
+#      --password), in place of one an earlier run left there.
 #   5. Runs EndToEndTest in the emulator against the box. The test denies one step of the
 #      first session through the bridge and allows one through the app's list of waiting
 #      steps. In the chat with the second session it allows all three steps and sends a
 #      message, which the session answers. It reviews the changes in that session's directory
 #      and sends a comment on a changed line. From the session list it starts a session in
 #      ~/phone-project, writes to it, and reads the history of the session that ran there.
+#      In the web interface it signs in, attaches a session and renames it.
 #   6. Reads the decisions back from the box's database.
 #   7. Checks there that the session in ~/phone-project is the one the test started.
 #
@@ -39,6 +41,8 @@
 #     authorized_keys of dev, four new sessions (the test's own ends the third),
 #     five decided steps (the third step of the first session stays open), two more turns in
 #     the second session (the message and the comment) and two turns in the test's own;
+#     a session with a new name; `calu web`, which goes on running, and without --password
+#     also its password, `web-pw`;
 #   - the toolchain container: it joins the network `calu-uitest-net`, and a socat process
 #     keeps forwarding port 2222 until the container ends;
 #   - the emulator: the app and its test APK are installed anew, the app may post
@@ -59,10 +63,10 @@ PACKAGE=io.github.kadeng.calu.mobile
 RUNNER="$PACKAGE.test/androidx.test.runner.AndroidJUnitRunner"
 TEST="$PACKAGE.EndToEndTest"
 
-COMMAND=calu PGPORT=5432 PASSWORD=""
+COMMAND=calu PGPORT=5432 PASSWORD="" WEB_PORT=8810 WEB_PASSWORD=web-pw
 case "${1:-}" in
     "") ;;
-    --password) COMMAND=/home/dev/pwstore/calu PGPORT=5433 PASSWORD=user-pw ;;
+    --password) COMMAND=/home/dev/pwstore/calu PGPORT=5433 PASSWORD=user-pw WEB_PORT=8811 WEB_PASSWORD=user-pw ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
 esac
 
@@ -148,15 +152,30 @@ fi
 REPLACED="$(sed -n 's/.*calu attach --session \([0-9a-f-]*\).*/\1/p' <<<"$started" | head -1)"
 [ -n "$REPLACED" ] || { echo "no session was started in ~/phone-project: $started" >&2; exit 1; }
 
+#    The web interface. Without a calu user password it asks for a password of its own.
+docker exec "$BOX" su - dev -c "tmux kill-session -t calu-web-$WEB_PORT 2>/dev/null || true; rm -f /tmp/calu-web-$WEB_PORT.log"
+if [ -z "$PASSWORD" ]; then
+    docker exec "$BOX" su - dev -c "printf '%s\n' '$WEB_PASSWORD' '$WEB_PASSWORD' | $COMMAND web --set-password >/dev/null"
+fi
+docker exec "$BOX" su - dev -c "tmux new-session -d -s calu-web-$WEB_PORT \
+    \"echo '$PASSWORD' | $COMMAND web --port $WEB_PORT >/tmp/calu-web-$WEB_PORT.log 2>&1\""
+for _ in $(seq 1 30); do
+    docker exec "$BOX" grep -q '^calu web on' "/tmp/calu-web-$WEB_PORT.log" 2>/dev/null && break
+    sleep 1
+done
+docker exec "$BOX" grep '^calu web on' "/tmp/calu-web-$WEB_PORT.log" ||
+    { echo "calu web did not start: $(docker exec "$BOX" cat "/tmp/calu-web-$WEB_PORT.log")" >&2; exit 1; }
+
 # 5. The test. The server's host keys go in as fingerprints, as ssh-keygen prints them.
 HOSTKEYS="$(docker exec "$BOX" bash -c 'for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$f"; done' \
     | awk '{print $2}' | paste -sd, -)"
 ARGS=(-e class "$TEST" -e caluHost 10.0.2.2 -e caluPort "$PORT" -e caluUser dev
-    -e caluCommand "$COMMAND" -e caluHostKeys "$HOSTKEYS")
+    -e caluCommand "$COMMAND" -e caluHostKeys "$HOSTKEYS"
+    -e caluWebPort "$WEB_PORT" -e caluWebPassword "$WEB_PASSWORD")
 [ -n "$PASSWORD" ] && ARGS+=(-e caluPassword "$PASSWORD")
 OUT="$("$DEV" adb shell am instrument -w "${ARGS[@]}" "$RUNNER" | tr -d '\r')"
 echo "$OUT" | tail -n 12
-grep -q '^OK (5 tests)' <<<"$OUT" || { echo "the end-to-end test failed" >&2; exit 1; }
+grep -q '^OK (6 tests)' <<<"$OUT" || { echo "the end-to-end test failed" >&2; exit 1; }
 
 # 6. The decisions, as the server recorded them.
 DENIED="$(box_sql "SELECT state FROM escalations WHERE note = 'denied by the Android end-to-end test' ORDER BY id DESC LIMIT 1")"

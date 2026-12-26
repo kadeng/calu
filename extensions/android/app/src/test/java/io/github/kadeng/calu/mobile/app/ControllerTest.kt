@@ -21,6 +21,8 @@ import io.github.kadeng.calu.mobile.testing.escalation
 import io.github.kadeng.calu.mobile.testing.reviewFile
 import io.github.kadeng.calu.mobile.testing.session
 import io.github.kadeng.calu.mobile.testing.sessionEvent
+import io.github.kadeng.calu.mobile.web.WebIdentity
+import io.github.kadeng.calu.mobile.web.testWebIdentity
 import io.github.kadeng.calu.state.MAIN
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -32,10 +34,13 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.security.GeneralSecurityException
 
 private const val HOST_KEY = "SHA256:serverkey"
 
@@ -45,6 +50,7 @@ class ControllerTest {
     private val notifier = RecordingNotifier()
     private val vault = FakeVault()
     private var clock = 1_000_000L
+    private var webIdentity: () -> WebIdentity = { testWebIdentity() }
 
     /** A controller on the test's virtual time; its coroutines end with the test. */
     private fun TestScope.controller(connector: Connector) = Controller(
@@ -54,6 +60,7 @@ class ControllerTest {
         notifier = notifier,
         scope = backgroundScope,
         io = StandardTestDispatcher(testScheduler),
+        webIdentity = { webIdentity() },
         compute = StandardTestDispatcher(testScheduler),
         now = { clock },
     ).also { runCurrent() }
@@ -780,5 +787,46 @@ class ControllerTest {
         runCurrent()
         assertEquals("The comment on a.py was not sent: no session runs", controller.state.value.message)
         assertNull(controller.state.value.review!!.shown)
+    }
+
+    @Test
+    fun theWebInterfaceStaysOpenOverALostConnectionAndClosesWithTheUsersDisconnect() = runTest {
+        val first = FakeHerd()
+        val second = FakeHerd()
+        val (controller, _) = online(first, second)
+        controller.openWeb()
+        controller.openWeb()
+        runCurrent()
+        val web = controller.state.value.web
+        assertNotNull(web)
+
+        first.fail("the network changed")
+        runCurrent()
+        assertTrue(controller.state.value.link is Link.Failed)
+        assertSame("the page goes on with the next connection", web, controller.state.value.web)
+        advanceTimeBy(6_000)
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        assertSame(web, controller.state.value.web)
+
+        controller.disconnect()
+        assertNull(controller.state.value.web)
+        controller.openWeb()
+        runCurrent()
+        assertNull(controller.state.value.web)
+        assertEquals("Not connected.", controller.state.value.message)
+    }
+
+    @Test
+    fun aWebInterfaceWithoutAKeyIsReported() = runTest {
+        webIdentity = { throw GeneralSecurityException("the key store is locked") }
+        val (controller, _) = online(FakeHerd())
+        controller.openWeb()
+        runCurrent()
+        assertNull(controller.state.value.web)
+        assertEquals(
+            "The web interface cannot be opened: the key store is locked",
+            controller.state.value.message,
+        )
     }
 }

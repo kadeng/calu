@@ -12,6 +12,7 @@ import io.github.kadeng.calu.mobile.review.Review
 import io.github.kadeng.calu.mobile.ssh.KeyVault
 import io.github.kadeng.calu.mobile.ssh.SshBridge
 import io.github.kadeng.calu.mobile.ssh.SshTarget
+import io.github.kadeng.calu.mobile.web.Tunnel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -27,11 +28,14 @@ import kotlinx.coroutines.withContext
  *   bridge does not say it.
  * @property review The commits and diffs of the attached session's project; null if the
  *   server's bridge does not have them.
+ * @property web Opens a connection to a port of the server's loopback interface, where `calu web`
+ *   listens. It blocks, and throws a [java.io.IOException] if the port cannot be reached.
  */
 data class Connected(
     val herd: Herd,
     val version: String,
     val chat: SessionLink,
+    val web: (port: Int) -> Tunnel,
     val canStart: Boolean = false,
     val host: String = "",
     val review: Review? = null,
@@ -66,7 +70,7 @@ interface Notifier {
 
 /**
  * The app's [Connector]: `calu ide` on the server through SSH, logged in with the key of
- * [vault]. It opens no port; see [SshBridge].
+ * [vault], on one SSH connection; see [SshBridge].
  */
 class SshConnector(private val vault: KeyVault) : Connector {
     override suspend fun open(target: SshTarget, trustedHostKey: String?): Connected =
@@ -79,6 +83,7 @@ class SshConnector(private val vault: KeyVault) : Connector {
                     herd,
                     version,
                     BridgeSessionLink(bridge.rpc),
+                    web = bridge::dial,
                     canStart = START_DIRECTORY in herd.capabilities,
                     host = herd.hostname,
                     review = if (GIT in herd.capabilities) BridgeReview(bridge.rpc) else null,

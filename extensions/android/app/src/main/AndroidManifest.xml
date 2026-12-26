@@ -2,9 +2,11 @@
 <!--
   calu's Android client. What it may do, and why:
 
-  INTERNET                         the SSH connection to the server. The app opens no
-                                   listening port: it talks to `calu ide` on the server over
-                                   the SSH connection's own streams.
+  INTERNET                         the SSH connection to the server: `calu ide` there answers on
+                                   the connection's own streams. While the web interface is open,
+                                   the app also listens on a port of the phone's loopback
+                                   interface, which only its own web view can use
+                                   (web/LocalWebProxy.kt).
   POST_NOTIFICATIONS               notifications about escalations that wait for a decision.
   FOREGROUND_SERVICE,              the service that keeps the SSH connection while the app is
   FOREGROUND_SERVICE_SPECIAL_USE   not in view, so that such a notification can arrive.
@@ -26,7 +28,7 @@
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Calu">
 
         <activity
             android:name=".MainActivity"

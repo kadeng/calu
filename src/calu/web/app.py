@@ -2028,7 +2028,7 @@ async def live_socket(websocket: WebSocket, state: _State) -> None:
                     "message": f"calu web cannot reach the database ({exc}); reload to try again",
                 }
             )
-    with suppress(RuntimeError):
+    with suppress(RuntimeError, WebSocketDisconnect):  # the browser may have left first
         await websocket.close()
 
 

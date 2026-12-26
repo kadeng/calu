@@ -1,0 +1,129 @@
+package io.github.kadeng.calu.mobile
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.kadeng.calu.mobile.app.Controller
+import io.github.kadeng.calu.mobile.app.Link
+import io.github.kadeng.calu.mobile.data.ConnectionSettings
+import io.github.kadeng.calu.mobile.data.MemorySettings
+import io.github.kadeng.calu.mobile.testing.FakeConnector
+import io.github.kadeng.calu.mobile.testing.FakeHerd
+import io.github.kadeng.calu.mobile.testing.FakeVault
+import io.github.kadeng.calu.mobile.testing.FakeWeb
+import io.github.kadeng.calu.mobile.testing.RecordingNotifier
+import io.github.kadeng.calu.mobile.ui.CaluScreen
+import io.github.kadeng.calu.mobile.ui.Tags
+import io.github.kadeng.calu.mobile.ui.WebScreen
+import io.github.kadeng.calu.mobile.web.LocalWebProxy
+import io.github.kadeng.calu.mobile.web.keystoreWebIdentity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.security.KeyStore
+
+private const val ALIAS = "calu-test-web"
+
+/** The page measures an element half as high as the screen. It signs in as `calu web` does, then sends a form's POST and a message on a WebSocket, and reports the echo. */
+private val PAGE = """
+    <!doctype html><title>fake</title><div id="tall" style="height: 50vh"></div><script>
+    fetch("/tall", { method: "POST", body: document.getElementById("tall").offsetHeight > 100 });
+    const said = localStorage.getItem("calu-key");
+    localStorage.setItem("calu-key", "k1");
+    document.cookie = "calu=c1; SameSite=Strict";
+    const socket = new WebSocket("wss://" + location.host + "/ws", ["calu", "calu.key.k1"]);
+    socket.onopen = () => socket.send("hello");
+    socket.onmessage = (event) => fetch("/result", { method: "POST", body: said + " " + event.data });
+    socket.onclose = (event) => fetch("/closed", { method: "POST", body: "code " + event.code });
+    </script>
+""".trimIndent()
+
+/** The app's web view against its proxy, with the key in the Android Keystore and a scripted `calu web` behind it. */
+@RunWith(AndroidJUnit4::class)
+class WebInterfaceTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    /** Delete the test's key from the phone's key store. */
+    @After
+    fun removeTheTestKey() {
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
+    }
+
+    @Test
+    fun aPageItsRequestsAndItsWebSocketGoThroughTheProxy() {
+        val identity = keystoreWebIdentity(ALIAS)
+        FakeWeb(PAGE).use { web ->
+            LocalWebProxy(identity, web::dial).use { proxy ->
+                var closed = 0
+                compose.setContent { WebScreen(proxy.address, identity, onClose = { closed += 1 }) }
+                val host = proxy.address.removePrefix("https://")
+
+                val page = web.await("GET / ")
+                assertEquals(host, page.headers["host"])
+                assertNull(page.headers["cookie"])
+
+                assertEquals("vh is a part of the screen's height", "true", web.await("POST /tall ").body)
+
+                val socket = web.await("GET /ws ")
+                assertEquals("http://$host", socket.headers["origin"])
+                assertEquals("calu, calu.key.k1", socket.headers["sec-websocket-protocol"])
+                assertTrue("calu=c1" in socket.headers["cookie"].orEmpty())
+
+                val result = web.await("POST /result ")
+                // "null": the storage was empty when the page was opened.
+                assertEquals("null hello", result.body)
+                assertEquals("http://$host", result.headers["origin"])
+
+                compose.onNodeWithTag(Tags.BACK).performClick()
+                compose.waitForIdle()
+                assertEquals(1, closed)
+            }
+        }
+    }
+
+    @Test
+    fun theSettingsOpenTheWebInterfaceAndBackReturnsToThem() {
+        FakeWeb("<!doctype html><title>fake</title><p>hello</p>").use { web ->
+            val herd = FakeHerd()
+            val ports = mutableListOf<Int>()
+            herd.web = { port ->
+                synchronized(ports) { ports += port }
+                web.dial()
+            }
+            val settings = MemorySettings(ConnectionSettings("buildbox", 22, "kai", webPort = 9001))
+            settings.trustHostKey("buildbox", 22, "SHA256:serverkey")
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+            val controller = Controller(
+                settings, FakeVault(), FakeConnector("SHA256:serverkey", herd), RecordingNotifier(), scope,
+                webIdentity = { keystoreWebIdentity(ALIAS) },
+            )
+            compose.setContent { CaluScreen(controller) }
+            compose.runOnUiThread { controller.connect() }
+            compose.waitUntil(10_000) { controller.state.value.link is Link.Online }
+            compose.onNodeWithTag(Tags.TAB_SETTINGS).performClick()
+            compose.onNodeWithTag(Tags.OPEN_WEB).performScrollTo().performClick()
+            compose.waitUntil(10_000) { controller.state.value.web != null }
+            compose.onNodeWithTag(Tags.WEB).assertIsDisplayed()
+            web.await("GET / ")
+            assertEquals(setOf(9001), synchronized(ports) { ports.toSet() })
+
+            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntil(10_000) { controller.state.value.web == null }
+            compose.onNodeWithTag(Tags.OPEN_WEB).performScrollTo().assertIsDisplayed()
+            compose.runOnUiThread { scope.cancel() }
+        }
+    }
+}

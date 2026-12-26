@@ -40,6 +40,7 @@ import io.github.kadeng.calu.mobile.app.AppState
 import io.github.kadeng.calu.mobile.app.Controller
 import io.github.kadeng.calu.mobile.app.Link
 import io.github.kadeng.calu.mobile.data.ConnectionSettings
+import io.github.kadeng.calu.mobile.data.WEB_PORT
 
 /**
  * Put a line on the system clipboard as plain text, labelled "calu public key". The app passes
@@ -132,11 +133,13 @@ fun ConnectScreen(state: AppState, controller: Controller) {
     var port by rememberSaveable { mutableStateOf(saved.port.toString()) }
     var user by rememberSaveable { mutableStateOf(saved.user) }
     var command by rememberSaveable { mutableStateOf(saved.command) }
+    var webPort by rememberSaveable { mutableStateOf(saved.webPort.toString()) }
     val entered = ConnectionSettings(
         host = host.trim(),
         port = port.toIntOrNull() ?: 0,
         user = user.trim(),
         command = command.trim().ifEmpty { "calu" },
+        webPort = webPort.toIntOrNull()?.takeIf { it in 1..65535 } ?: WEB_PORT,
     )
     val connecting = state.link is Link.Connecting
     val plain = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false)
@@ -152,7 +155,7 @@ fun ConnectScreen(state: AppState, controller: Controller) {
             Text("calu", style = MaterialTheme.typography.headlineMedium)
             Text(
                 "Connect to a server that runs calu. The app logs in through SSH with its own key " +
-                    "and talks to calu there; it opens no port.",
+                    "and talks to calu there.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             OutlinedTextField(
@@ -177,6 +180,12 @@ fun ConnectScreen(state: AppState, controller: Controller) {
                 command, { command = it },
                 label = { Text("calu command on the server") }, singleLine = true, keyboardOptions = plain,
                 modifier = Modifier.fillMaxWidth().testTag(Tags.COMMAND),
+            )
+            OutlinedTextField(
+                webPort, { webPort = it.filter(Char::isDigit).take(5) },
+                label = { Text("Port of its web interface") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth().testTag(Tags.WEB_PORT),
             )
             Button(
                 onClick = {

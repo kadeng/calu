@@ -11,6 +11,9 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+/** The port of calu's web interface where none is chosen. */
+const val WEB_PORT = 8800
+
 /** The value of [SettingsStore.muteUntil] for "muted until I say otherwise". */
 const val MUTED_FOREVER = Long.MAX_VALUE
 
@@ -21,12 +24,14 @@ const val MUTED_FOREVER = Long.MAX_VALUE
  * @property port Its SSH port.
  * @property user The account on the server.
  * @property command How calu is started there.
+ * @property webPort The port of its web interface on the server (`calu serve --web-port`).
  */
 data class ConnectionSettings(
     val host: String = "",
     val port: Int = 22,
     val user: String = "",
     val command: String = "calu",
+    val webPort: Int = WEB_PORT,
 ) {
     /** True if the fields a connection needs are filled in. */
     val complete: Boolean get() = host.isNotBlank() && user.isNotBlank() && port in 1..65535
@@ -159,6 +164,7 @@ class PrefsSettings(context: Context, private val box: SecretBox, name: String =
             port = prefs.getInt("port", 22),
             user = prefs.getString("user", "") ?: "",
             command = prefs.getString("command", "calu") ?: "calu",
+            webPort = prefs.getInt("web_port", WEB_PORT),
         )
         set(value) {
             prefs.edit()
@@ -166,6 +172,7 @@ class PrefsSettings(context: Context, private val box: SecretBox, name: String =
                 .putInt("port", value.port)
                 .putString("user", value.user.trim())
                 .putString("command", value.command.trim().ifEmpty { "calu" })
+                .putInt("web_port", value.webPort)
                 .apply()
         }
 
