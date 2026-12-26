@@ -697,3 +697,58 @@ def test_names_bound_by_a_line_are_read_in_the_given_text(tmp_path: Path) -> Non
         ("given.py", 2, ""): {"budget"},
         ("disk.py", 1, ""): {"budget"},
     }
+
+
+@pytest.mark.parametrize(
+    ("changed", "unit", "users"),
+    [
+        (
+            "csharp/PriceFormatter.cs",
+            "PriceFormatter.Format",
+            {("csharp/Invoice.cs", "Invoice.Line")},
+        ),
+        (
+            "java/PriceFormatter.java",
+            "PriceFormatter.format",
+            {("java/Invoice.java", "Invoice.line")},
+        ),
+        (
+            "kotlin/PriceFormatter.kt",
+            "PriceFormatter.format",
+            {("kotlin/Invoice.kt", "Invoice.line")},
+        ),
+        ("typescript/pricing.ts", "PriceFormatter.format", {("typescript/invoice.ts", "line")}),
+        ("rust/src/pricing.rs", "PriceFormatter.format", {("rust/src/invoice.rs", "line")}),
+        (
+            "cpp/pricing.h",
+            "PriceFormatter.format",
+            {("cpp/invoice.cpp", "line"), ("cpp/log.cpp", "entry")},
+        ),
+    ],
+)
+async def test_a_caller_nobody_adapted_is_judged_again_in_every_language(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    changed: str,
+    unit: str,
+    users: set[tuple[str, str]],
+) -> None:
+    """The scenario `forgotten_caller`: a method promises something else, and its caller in
+    another file was not touched. The state is not clean until that caller was judged, so no
+    command runs the code in between. The caller of a method of the same name on another class
+    is left alone, except in C++ without `clangd`. No model is asked."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario("codalu/forgotten_caller", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+    before = (repo / changed).read_text(encoding="utf-8")
+    after = before.replace("in euros with two decimals", "in cents, without a currency")
+    (repo / changed).write_text(after, encoding="utf-8")
+
+    session, _rec = await enforcing(repo)
+    units = await codalu_link._edited_units(session, changed, before, after)
+    changes = session_dependents._changed_promises(changed, units)
+    assert [change.qualname.endswith(unit) for change in changes] == [True]
+    assert await session_dependents._judge_dependents(session, changes)
+    assert recorded(session) == users
+    await codalu_link._close(session)

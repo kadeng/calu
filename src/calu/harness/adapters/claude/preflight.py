@@ -58,7 +58,7 @@ def sandbox_warnings(config: Config) -> list[str]:
     if not sandbox.enabled:
         return [
             "The sandbox for Bash commands is off: commands run with the full rights of the "
-            "user Claude Code runs as (agent/records/PLAN.md D4). Only the checkers and the "
+            "user Claude Code runs as. Only the checkers and the "
             "deny lists protect this machine."
         ]
     missing = missing_sandbox_tools()

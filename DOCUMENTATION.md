@@ -3184,12 +3184,13 @@ Codalu's sandbox:
 | Python | [ty](https://docs.astral.sh/ty/) | `honesty.codalu.type_oracle` | about 500 MB | after 1 to 2 s |
 | TypeScript, JavaScript | the [TypeScript](https://www.typescriptlang.org/) compiler, version 7 | `honesty.codalu.typescript_oracle` | about 300 MB | after 1 s |
 | Rust | [rust-analyzer](https://rust-analyzer.github.io/) | `honesty.codalu.rust_oracle` | 1 to 2 GB | 10 to 30 s after the session first needs Codalu |
-
 | C, C++, CUDA | the system's [clangd](https://clangd.llvm.org/) | `honesty.codalu.cpp_oracle` | 0.1 to 3 GB while it answers | after 0.2 to 5 s |
 
 The numbers are for projects of 30,000 to 60,000 lines. Later answers take a fraction of a
 second. Codalu starts a type checker only if the project has code of its language, and it doesn't
-wait for `rust-analyzer`: until that has read the project, the model below gets the places. Each
+wait for `rust-analyzer`: until that has read the project, the model below gets the places.
+`rust-analyzer` also needs the source of Rust's standard library (`rustup component add rust-src`).
+Without it, it answers little, and the model gets those places too. Each
 worktree has type checkers of its own, so several Rust worktrees need a lot of memory. The
 value `off` switches one off, and for the last two you can name another program:
 

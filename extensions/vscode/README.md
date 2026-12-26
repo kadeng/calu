@@ -162,13 +162,6 @@ folder.
   src/app.py"). A place the answer names, such as `src/app.py:12`, is a link to that line.
   The thread's reply box sends a follow-up question. Its title has "Stop the Answer" while
   an answer is written and "Close the Question" always.
-- **Show Callers and Callees (Codalu)** (context menu of an editor, for Python, TypeScript,
-  JavaScript, Rust, Kotlin, Java, C#, C, C++ and CUDA files): who uses the function, method or class at the cursor, and what it
-  uses. The panel "Codalu" shows the answer as a tree. A click goes to the place, and opening a
-  caller lists its own callers. It needs no session and no server, asks no model, and counts text
-  you haven't saved yet. "Unclear" has the places where codalu can't tell whether they use the
-  function, for example a call on a value without a type; "Not resolved" has what the function
-  uses from outside the project.
 
   The answer does not come from the session in the chat. `calu ide` starts a Claude Code of
   its own that can only read (DOCUMENTATION.md, "Questions about code: a session that can
@@ -179,6 +172,13 @@ folder.
   | `calu.codeQuestion.model` | `opus` | the model that answers |
   | `calu.codeQuestion.effort` | empty | the reasoning effort; empty is Claude Code's default |
   | `calu.codeQuestion.lookups` | on | the session may ask VSCode's language features: definition, references, implementations, hover, symbols |
+- **Show Callers and Callees (Codalu)** (context menu of an editor, for Python, TypeScript,
+  JavaScript, Rust, Kotlin, Java, C#, C, C++ and CUDA files): who uses the function, method or class at the cursor, and what it
+  uses. The panel "Codalu" shows the answer as a tree. A click goes to the place, and opening a
+  caller lists its own callers. It needs no session and no server, asks no model, and counts text
+  you haven't saved yet. "Unclear" has the places where codalu can't tell whether they use the
+  function, for example a call on a value without a type; "Not resolved" has what the function
+  uses from outside the project.
 - **Honesty graph**: "Graph" next to the Honesty chip shows the honesty state in place of the
   transcript; a second click, a click on a tab or a new approval card shows the chat again. A
   node is a unit of code. The colour and the border say what state the unit is in (table

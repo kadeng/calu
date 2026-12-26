@@ -11,8 +11,8 @@
 #   gradle <args...>      run ./gradlew in extensions/android, e.g. `gradle testDebugUnitTest`
 #   emulator-start        create the virtual device "calu-a36" if it is missing (1080x2340
 #                         at 420 dpi, the screen of a Samsung Galaxy A36), start it without a
-#                         window, set its window, transition and animator scales to 0, and wait
-#                         until Android has booted
+#                         window, wait until Android has booted, set its window, transition and
+#                         animator scales to 0 and switch its error dialogs off
 #   emulator-stop         stop the emulator
 #   adb <args...>         run adb against the emulator
 #   screenshot <file>     save a PNG of the emulator's screen to <file> on this machine
@@ -127,6 +127,8 @@ case "$command" in
             adb shell settings put global window_animation_scale 0
             adb shell settings put global transition_animation_scale 0
             adb shell settings put global animator_duration_scale 0
+            # Without this, "System UI is not responding" after a slow boot covers the app under test.
+            adb shell settings put global hide_error_dialogs 1
             echo "the emulator has booted: Android $(adb shell getprop ro.build.version.release | tr -d "\r")"
         '
         ;;
