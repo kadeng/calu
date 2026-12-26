@@ -6,10 +6,10 @@
  *
  *     1. setting `calu.command` (non-empty array)
  *     2. `calu` in PATH (on WSL, PATH entries under /mnt/ are skipped: they are Windows paths)
- *     3. ~/.local/bin/calu (default target of `uv tool install`)
+ *     3. ~/.local/bin/calu (an installation made without root)
  *     4. otherwise: not found (the extension offers to install calu)
  *
- * `findExecutable` does steps 2 and 3 for any program (`uv`, `claude`, `tmux`, `screen`).
+ * `findExecutable` does steps 2 and 3 for any program (`claude`, `tmux`, `screen`).
  */
 
 /** Facts about the extension host's machine that the lookups need. */
@@ -59,7 +59,7 @@ export function joinPath(dir: string, name: string): string {
  * Find a program: in PATH (on WSL without the Windows entries under /mnt/), then in the given
  * directories below the home directory.
  *
- * @param name The program's file name, e.g. "uv".
+ * @param name The program's file name, e.g. "tmux".
  * @param facts Facts about the machine.
  * @param homeDirs Directories below the home directory to try after PATH, each as path
  *   segments; default: `[[".local", "bin"]]`, i.e. `~/.local/bin`.
@@ -115,8 +115,8 @@ export function resolveCaluCommand(input: ResolveInput): ResolveResult {
   return {
     ok: false,
     message:
-      'calu was not found on this machine. Run "calu: Install calu" (installs it with uv into ' +
-      '~/.local/bin), or set `calu.command`, e.g. ["uv", "run", "--project", "/path/to/calu", "calu"].',
+      'calu was not found on this machine. Run "calu: Install calu", or set ' +
+      '`calu.command`, e.g. ["uv", "run", "--project", "/path/to/calu", "calu"].',
   };
 }
 

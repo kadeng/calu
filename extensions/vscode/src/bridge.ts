@@ -84,6 +84,22 @@ export function resolveCaluCommandForHost(): ResolveResult {
 }
 
 /**
+ * Find the program file of the calu that the extension runs.
+ *
+ * @returns Its path with links resolved, or undefined if calu was not found or the setting
+ *   `calu.command` names no existing file (such as a wrapper: `uv run calu`).
+ */
+export function realCaluPath(): string | undefined {
+  const resolved = resolveCaluCommandForHost();
+  if (!resolved.ok) return undefined;
+  try {
+    return fs.realpathSync(resolved.command[0]);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Starts `calu ide` as a child process in one root folder (see the module comment).
  */
 class ProcessLauncher implements Launcher {

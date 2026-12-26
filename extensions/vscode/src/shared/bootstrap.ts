@@ -1,15 +1,16 @@
 /**
- * Pure logic of installing calu (no `vscode` import): where uv is, which commands install uv
- * and calu, and how `claude` is reported. The dialogs and processes are in `src/bootstrap.ts`.
+ * Pure logic of installing calu (no `vscode` import): the commands that install and update calu,
+ * and how `claude` is reported. The dialogs and the terminal are in `src/bootstrap.ts`.
  *
- *     calu missing ──► ask ──► uv missing? ask, install uv (astral.sh script, ~/.local/bin)
- *                          ──► uv tool install --force --python 3.14 <calu.install.source>
- *     update       ──► uv tool upgrade calu
- *     claude       ──► only checked (`claude --version`) and reported with CLAUDE_DOCS_URL;
- *                      never installed by the extension
+ *     install  ──► curl <install.sh of the source> | sudo bash        (typed into a terminal)
+ *     update   ──► sudo calu upgrade, or `calu upgrade` for an installation of the user's own
+ *     claude   ──► only checked (`claude --version`) and reported with CLAUDE_DOCS_URL;
+ *                  never installed by the extension
+ *
+ * calu is installed as root, so that a coding agent, which runs as the user, cannot change it.
  */
 
-import { findExecutable, type HostFacts } from '../caluCommand';
+import { shellQuote } from './serverCommand';
 
 /** Default of the `calu.install.source` setting. */
 export const DEFAULT_INSTALL_SOURCE = 'git+https://github.com/kadeng/calu';
@@ -17,70 +18,62 @@ export const DEFAULT_INSTALL_SOURCE = 'git+https://github.com/kadeng/calu';
 /** Where the user reads how to install Claude Code. */
 export const CLAUDE_DOCS_URL = 'https://docs.anthropic.com/en/docs/claude-code';
 
-/** The official uv installer, as shown to the user before it runs. */
-export const UV_INSTALL_URL = 'https://astral.sh/uv/install.sh';
-
-/**
- * Find the `uv` executable: PATH (on WSL without Windows entries under /mnt/), then
- * ~/.local/bin/uv (default of the uv installer), then ~/.cargo/bin/uv (older installers).
- *
- * @param facts Facts about the machine.
- * @returns The path of `uv`, or undefined.
- */
-export function findUv(facts: HostFacts): string | undefined {
-  return findExecutable('uv', facts, [['.local', 'bin'], ['.cargo', 'bin']])?.path;
-}
-
-/**
- * Return the shell command that installs uv with the official installer.
- *
- * It downloads the installer with curl (or, without curl, with wget) and runs it with `sh`.
- * The installer puts `uv` into ~/.local/bin; `UV_NO_MODIFY_PATH=1` keeps it from editing shell
- * start-up files.
- *
- * @returns A command for `sh -c`.
- */
-export function uvInstallCommand(): string {
-  const fetch = `if command -v curl >/dev/null 2>&1; then curl -LsSf ${UV_INSTALL_URL}; else wget -qO- ${UV_INSTALL_URL}; fi`;
-  return `(${fetch}) | env UV_NO_MODIFY_PATH=1 sh`;
-}
+/** Where `install.sh` puts an installation made as root, with a slash at the end. */
+export const ROOT_INSTALLATION = '/usr/local/lib/calu/';
 
 /**
  * Check the `calu.install.source` setting.
  *
  * @param source The setting's value (any type).
  * @returns The trimmed source, or `DEFAULT_INSTALL_SOURCE` for a non-string or empty value.
- * @throws Error if the source starts with "-" (uv would read it as an option).
+ * @throws Error if the source is no `https://` address of a git repository (with or without
+ *   `git+` in front, and `@ref` at the end).
  */
 export function installSource(source: unknown): string {
   const text = typeof source === 'string' ? source.trim() : '';
   if (!text) return DEFAULT_INSTALL_SOURCE;
-  if (text.startsWith('-')) throw new Error(`calu.install.source must not start with "-": ${text}`);
+  if (!/^(git\+)?https:\/\/[^\s@]+(@[A-Za-z0-9._/-]+)?$/.test(text)) {
+    throw new Error(`calu.install.source must be the https:// address of a git repository, not ${text}`);
+  }
   return text;
 }
 
 /**
- * Return the argv that installs (or replaces) calu as a uv tool.
+ * Return the command that installs calu as root, with bubblewrap and socat for the sandbox.
  *
- * uv downloads Python 3.14 if needed and the dependencies from PyPI; `calu` lands in uv's tool
- * bin directory (default ~/.local/bin).
+ * It downloads `install.sh` with curl and runs it through sudo, which asks for the password. The
+ * script comes from the repository itself if that is on GitHub, else from calu's own.
  *
- * @param uv Path of the uv executable.
- * @param source What to install (see `installSource`).
- * @returns `[uv, "tool", "install", "--force", "--python", "3.14", source]`.
+ * @param source What to install (`installSource`).
+ * @returns A shell line.
  */
-export function caluInstallArgv(uv: string, source: string): string[] {
-  return [uv, 'tool', 'install', '--force', '--python', '3.14', source];
+export function installCommand(source: string): string {
+  const [, url, ref] = /^(?:git\+)?(https:\/\/[^\s@]+?)(?:\.git)?(?:@(.+))?$/.exec(source) ?? [];
+  const github = /^https:\/\/github\.com\/([^/]+\/[^/]+)$/.exec(url ?? '')?.[1];
+  const script = `https://raw.githubusercontent.com/${github ? `${github}/${ref ?? 'main'}` : 'kadeng/calu/main'}/install.sh`;
+  const options = ['--with-sandbox'];
+  if (url && (source !== DEFAULT_INSTALL_SOURCE)) options.push('--source', url, ...(ref ? ['--ref', ref] : []));
+  return `curl -fsSL ${shellQuote(script)} | sudo bash -s -- ${options.map(shellQuote).join(' ')}`;
 }
 
 /**
- * Return the argv that updates a calu installed as a uv tool.
+ * Tell whether a `calu` program belongs to an installation made as root.
  *
- * @param uv Path of the uv executable.
- * @returns `[uv, "tool", "upgrade", "calu"]`.
+ * @param realPath The path of the program with its links resolved.
+ * @returns True below `ROOT_INSTALLATION`.
  */
-export function caluUpgradeArgv(uv: string): string[] {
-  return [uv, 'tool', 'upgrade', 'calu'];
+export function isRootInstallation(realPath: string | undefined): boolean {
+  return realPath !== undefined && realPath.startsWith(ROOT_INSTALLATION);
+}
+
+/**
+ * Return the command that updates calu.
+ *
+ * @param realPath The path of the `calu` that runs, with its links resolved.
+ * @returns `sudo calu upgrade` for an installation made as root, else `calu upgrade`.
+ */
+export function updateCommand(realPath: string | undefined): string {
+  return isRootInstallation(realPath) ? 'sudo calu upgrade' : 'calu upgrade';
 }
 
 /** What is known about `claude` on the machine. */

@@ -1,62 +1,43 @@
-// Tests the commands that install uv and calu, and the report about claude.
+// Tests the commands that install and update calu, and the report about claude.
 import { describe, expect, it } from 'vitest';
 import {
   CLAUDE_DOCS_URL,
   DEFAULT_INSTALL_SOURCE,
-  caluInstallArgv,
-  caluUpgradeArgv,
   claudeCheck,
-  findUv,
+  installCommand,
   installSource,
-  uvInstallCommand,
+  updateCommand,
 } from '../../src/shared/bootstrap';
+import { shellQuote } from '../../src/shared/serverCommand';
 
-/**
- * Build the facts of a machine that is not Windows, with the PATH `/mnt/c/tools:/usr/bin` and the
- * home directory `/home/me`.
- *
- * @param executables The paths that count as executable; no other path does.
- * @param isWsl Whether the machine is a WSL distribution.
- * @returns The facts `findUv` takes.
- */
-const facts = (executables: string[], isWsl = false) => ({
-  pathEnv: '/mnt/c/tools:/usr/bin',
-  pathDelimiter: ':',
-  home: '/home/me',
-  isWsl,
-  isWindows: false,
-  isExecutable: (p: string) => executables.includes(p),
-});
-
-describe('uv', () => {
-  it('is found in PATH, ~/.local/bin and ~/.cargo/bin, without Windows entries on WSL', () => {
-    expect(findUv(facts(['/usr/bin/uv']))).toBe('/usr/bin/uv');
-    expect(findUv(facts(['/mnt/c/tools/uv', '/home/me/.local/bin/uv'], true))).toBe('/home/me/.local/bin/uv');
-    expect(findUv(facts(['/home/me/.cargo/bin/uv']))).toBe('/home/me/.cargo/bin/uv');
-    expect(findUv(facts([]))).toBeUndefined();
-  });
-
-  it('is installed with the astral script, by curl or else wget, without editing shell files', () => {
-    const command = uvInstallCommand();
-    expect(command).toContain('curl -LsSf https://astral.sh/uv/install.sh');
-    expect(command).toContain('wget -qO- https://astral.sh/uv/install.sh');
-    expect(command).toContain('UV_NO_MODIFY_PATH=1 sh');
-  });
-});
+const RAW = 'https://raw.githubusercontent.com';
 
 describe('calu', () => {
-  it('is installed as a uv tool with Python 3.14 from the configured source', () => {
-    expect(caluInstallArgv('/u/uv', DEFAULT_INSTALL_SOURCE)).toEqual([
-      '/u/uv', 'tool', 'install', '--force', '--python', '3.14', 'git+https://github.com/kadeng/calu',
-    ]);
-    expect(caluUpgradeArgv('/u/uv')).toEqual(['/u/uv', 'tool', 'upgrade', 'calu']);
+  it.each([
+    ['the default', DEFAULT_INSTALL_SOURCE, `${RAW}/kadeng/calu/main/install.sh`, ''],
+    ['a fork', 'https://github.com/you/calu.git', `${RAW}/you/calu/main/install.sh`, ' --source https://github.com/you/calu'],
+    ['a branch', 'git+https://github.com/kadeng/calu@fix/one', `${RAW}/kadeng/calu/fix/one/install.sh`, ' --source https://github.com/kadeng/calu --ref fix/one'],
+    ['another host', 'https://git.example.org/calu', `${RAW}/kadeng/calu/main/install.sh`, ' --source https://git.example.org/calu'],
+  ])('is installed as root by the script of its repository: %s', (_what, source, script, options) => {
+    expect(installCommand(installSource(source))).toBe(`curl -fsSL ${script} | sudo bash -s -- --with-sandbox${options}`);
   });
 
-  it('trims the install source, falls back to the default when blank, and refuses an option', () => {
+  it('is updated with the rights of its installation', () => {
+    expect(updateCommand('/usr/local/lib/calu/calu/bin/calu')).toBe('sudo calu upgrade');
+    expect(updateCommand('/home/me/.local/share/uv/tools/calu/bin/calu')).toBe('calu upgrade');
+    expect(updateCommand('/usr/local/lib/calu-other/bin/calu')).toBe('calu upgrade');
+    expect(updateCommand(undefined)).toBe('calu upgrade');
+  });
+
+  it('takes only the address of a repository, so that no setting adds to a command run as root', () => {
     expect(installSource(undefined)).toBe(DEFAULT_INSTALL_SOURCE);
     expect(installSource('  ')).toBe(DEFAULT_INSTALL_SOURCE);
-    expect(installSource(' /home/me/calu ')).toBe('/home/me/calu');
-    expect(() => installSource('--index-url=http://x')).toThrow(/must not start/);
+    for (const wrong of ['--index-url=http://x', '/home/me/calu', 'http://example.org/calu', 'https://x.org/a b', 'https://x.org/a@$(id)', 'calu']) {
+      expect(() => installSource(wrong), wrong).toThrow(/https:\/\/ address/);
+    }
+    const quoted = 'https://x.org/a;id;$(id)';
+    expect(installCommand(installSource(quoted))).toContain(`--source ${shellQuote(quoted)}`);
+    expect(shellQuote(quoted)).toBe(`'${quoted}'`);
   });
 });
 

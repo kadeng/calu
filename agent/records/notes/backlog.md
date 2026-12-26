@@ -70,6 +70,7 @@ From `test-plan.md` BX; none of them blocks anything:
 - After `/btw` the message field stays in side-question mode, so the next text goes out as a side question.
 - `calu container serve` reports a start in a container without calu. `calu uninstall` doesn't name the decoy folders, `gcc` and
   uv's cache among what stays. A wrong answer to the sandbox question ends `calu setup`.
+- PyCharm's plugin (dormant) still installs calu with `uv tool install` for the user (D381).
 - In C++ `clangd` is asked twice when a declaration and its definition change together.
 - The words and buttons for "the conversation is there, go on" differ after a stop, a restart and a timeout, and between the clients.
 

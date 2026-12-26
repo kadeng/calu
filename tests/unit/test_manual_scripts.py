@@ -21,8 +21,6 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCall
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
 
-from calu import cli
-from calu.credentials import CredentialStore
 from calu.defaults.instructions import compose_instructions
 from calu.evals.cases import EvalCase
 
@@ -253,61 +251,3 @@ def test_the_report_of_the_worktree_runs_needs_no_outside_worktree(
     assert f"{project}/note_a.txt\n" in done.stdout
     assert ("wt-outside/mod_b.py" in done.stdout) is outside
     assert done.stdout.endswith(f"== {tmp_path}/wt-hooks/main.jsonl\nthe hooks\n")
-
-
-# ----------------------------------------------------------------------------- build-binary.sh
-
-
-MISSING = "something a session cannot run without is missing (see above)"
-"""The error `calu doctor` ends with when it reports something essential as missing."""
-
-
-def test_doctor_ends_with_the_error_the_build_expects(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The build script looks for this text, so it has to be the one `calu doctor` prints."""
-    monkeypatch.setattr("calu.doctor.essential_missing", lambda findings: True)
-    monkeypatch.setattr("calu.doctor.machine_findings", list)
-    args = cli.build_parser().parse_args(["doctor"])
-    with pytest.raises(cli.CliError) as error:
-        cli.cmd_doctor(args, CredentialStore(tmp_path / "credentials"))
-    assert str(error.value) == MISSING
-
-
-@pytest.mark.parametrize(
-    ("doctor", "message"),
-    [
-        ("echo all fine", ""),
-        (f"echo 'calu: {MISSING}' >&2; exit 1", "expected on a build machine"),
-        ("echo 'calu: FileNotFoundError: [Errno 2] No such file: rules' >&2; exit 1", None),
-        ("echo 'Traceback (most recent call last):' >&2; echo KeyError >&2; exit 1", None),
-        ("echo half a line; kill -SEGV $$", None),
-    ],
-)
-def test_a_binary_whose_doctor_fails_fails_the_build(
-    tmp_path: Path, doctor: str, message: str | None
-) -> None:
-    """Something missing on the build machine is expected. After any other failure, also one
-    that calu reports in one line, the script shows what doctor printed and ends with 1
-    (`message` None)."""
-    out = tmp_path / "out"
-    schema = '{"$defs": {' + ", ".join(f'"d{n}": 1' for n in range(50)) + "}}"
-    binary = f"case $1 in\nprotocol) echo '{schema}' >\"$3\" ;;\ndoctor) {doctor} ;;\nesac"
-    program(tmp_path / "built", binary)
-    program(tmp_path / "bin" / "uv", f'mkdir -p "{out}" && cp "{tmp_path / "built"}" "{out}/calu"')
-    done = subprocess.run(
-        ["bash", str(SCRIPTS / "build-binary.sh"), str(out)],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=os.environ | {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"},
-    )
-    if message is None:
-        assert done.returncode == 1, done.stdout
-        assert "calu doctor failed" in done.stderr and "the binary runs" not in done.stdout
-        printed = ("FileNotFoundError", "KeyError", "half a line")
-        assert [text in doctor for text in printed] == [text in done.stderr for text in printed]
-    else:
-        assert done.returncode == 0, done.stderr
-        assert message in done.stdout and "the binary runs" in done.stdout
-        assert ("something missing" in done.stdout) is bool(message)

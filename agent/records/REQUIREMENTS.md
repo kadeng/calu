@@ -1536,6 +1536,11 @@ broken down or extended. Derived requirements and design decisions belong in
 146. No package on PyPI (stated 2026-12-26, about what a release needs): "We don't need a pypi package, I
     think." This changes requirement 24.
 
+147. calu is installed as root by default, and there is no single-file binary (stated 2026-12-26, after the review of
+    how the installed files are protected): "I never authorized the installation variant where we install calu's
+    source into a folder. This is an attack surface. How do we secure it?" and then: "Let's make installing as root
+    the default and remove the single binary." This changes requirement 21 and soft goal 2.
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

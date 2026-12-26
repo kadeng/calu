@@ -2,7 +2,7 @@
 // its flags and its help text.
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { buildServerHelp, rootInstallCommand, serveArgv, shellJoin, shellQuote, type ServerCommandInput } from '../../src/shared/serverCommand';
+import { buildServerHelp, serveArgv, shellJoin, shellQuote, type ServerCommandInput } from '../../src/shared/serverCommand';
 
 /**
  * Splits a command line into words with a real POSIX shell.
@@ -74,14 +74,5 @@ describe('buildServerHelp', () => {
     const help = buildServerHelp({ ...base, calu: ['calu'] });
     expect(help).toMatchObject({ command: 'calu serve', tool: 'plain', detach: '' });
     expect(help.note).toContain('ends when the terminal closes');
-  });
-});
-
-describe('rootInstallCommand', () => {
-  it('is the documented sudo command with the quoted source', () => {
-    const command = rootInstallCommand('git+https://github.com/kadeng/calu');
-    expect(command).toMatch(/^sudo env UV_TOOL_DIR=\/usr\/local\/lib\/calu UV_TOOL_BIN_DIR=\/usr\/local\/bin /);
-    expect(command.endsWith('uv tool install git+https://github.com/kadeng/calu')).toBe(true);
-    expect(rootInstallCommand('/my checkout')).toContain("'/my checkout'");
   });
 });

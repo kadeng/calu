@@ -18,8 +18,8 @@
  *   - `calu ide`, as a child process (the bridge), one per root folder.
  *   - `calu serve`, only when the user chooses to start the server; the command is typed into
  *     an integrated terminal.
- *   - The uv installer and `uv tool install`, only after the user confirmed them in a modal.
- *   - `uv tool upgrade calu`, when the user chooses to update calu; no modal asks again.
+ *   - calu's installation and `calu upgrade`, both through sudo, only after the user confirmed
+ *     them in a modal; they are typed into an integrated terminal.
  *   - `claude --version`, for the setup check.
  *   - `taskkill`, on Windows only, to end a bridge that did not stop by itself.
  * Sessions run in `calu serve`; they keep running when the editor closes.
@@ -50,7 +50,7 @@ import { CLAUDE_DOCS_URL } from './shared/bootstrap';
 import { statusBarEntry } from './shared/chatModel';
 import { ARC_VIEW_ID, ArcViewProvider } from './arc/arcView';
 import type { ChatSettings, WebviewMessage } from './shared/messages';
-import { rootInstallCommand } from './shared/serverCommand';
+import { installCommand } from './shared/bootstrap';
 import type { FixAction } from './shared/settingsModel';
 import { editPath, workspaceRelative } from './shared/itemMenu';
 import { isSourceRef, linkTarget } from './shared/sourceRefs';
@@ -222,8 +222,8 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
    * @returns A promise that resolves when the fix ended. It also resolves when an installation,
    *   an update or a restart of the bridge failed: the installer shows its errors itself, and
    *   the chat shows the state of the bridge.
-   * @throws (rejects) Error for "copyRootInstall" if the setting `calu.install.source` starts
-   *   with "-".
+   * @throws (rejects) Error for "copyRootInstall" if the setting `calu.install.source` names no
+   *   git repository.
    */
   async function fix(action: FixAction): Promise<void> {
     switch (action) {
@@ -240,7 +240,7 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
         await vscode.env.clipboard.writeText(front().host.sessions.serverHelp().command);
         return;
       case 'copyRootInstall':
-        await vscode.env.clipboard.writeText(rootInstallCommand(installer.source()));
+        await vscode.env.clipboard.writeText(installCommand(installer.source()));
         return;
       case 'openClaudeDocs':
         await vscode.env.openExternal(vscode.Uri.parse(CLAUDE_DOCS_URL, true));
@@ -257,7 +257,7 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
     serverHelp: () => front().host.sessions.serverHelp(),
     rootInstallCommand: () => {
       try {
-        return rootInstallCommand(installer.source());
+        return installCommand(installer.source());
       } catch {
         return '';
       }
@@ -293,7 +293,7 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
   }
 
   /**
-   * Update calu with uv, then restart the bridges so they run the new version. Attached
+   * Update calu in a terminal, then restart the bridges so they run the new version. Attached
    * sessions keep running in the server; the chats attach again.
    *
    * @returns A promise that resolves when the update ended (in either way).

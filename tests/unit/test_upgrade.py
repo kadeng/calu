@@ -142,6 +142,45 @@ def test_install_sh_asks_nothing_with_a_source_and_warns_when_piped(tmp_path: Pa
     assert "cannot tell where it came from" in piped.stderr
 
 
+@pytest.mark.parametrize(
+    ("root", "own", "options", "goes_on", "says"),
+    [
+        (True, False, [], True, []),
+        (False, False, [], False, ["| sudo bash", "--without-root", "nothing was installed"]),
+        (False, False, ["--without-root"], True, ["warning: installing without root"]),
+        (False, True, [], True, ["warning: installing without root"]),
+        (True, False, ["--without-root"], False, ["run the script without sudo"]),
+    ],
+    ids=["root", "a user", "a user who asked for it", "a user who has calu", "both"],
+)
+def test_install_sh_installs_for_a_user_only_on_request_or_to_update(
+    tmp_path: Path, root: bool, own: bool, options: list[str], goes_on: bool, says: list[str]
+) -> None:
+    """calu as root is the default (requirement 147). An installation a user has already is
+    updated as before, so that `calu upgrade` does not stop working. A tool directory of uv
+    without calu in it is no such installation."""
+    (tmp_path / "tools" / ("calu" if own else "ruff")).mkdir(parents=True)
+    uv = tmp_path / "bin" / "uv"
+    uv.parent.mkdir()
+    uv.write_text(f'#!/bin/sh\n[ "$*" = "tool dir" ] && echo "{tmp_path / "tools"}"\n')
+    uv.chmod(0o755)
+    functions = SCRIPT.read_text().replace('\nmain "$@"\n', "\n")
+    is_root = f"is_root() {{ {'true' if root else 'false'}; }}"
+    body = f'{functions}\n{is_root}\ncheck_system "$@"\nrequire_root\necho on'
+    done = subprocess.run(
+        ["bash", "-c", body, "install.sh", *options],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"PATH": f"{uv.parent}:/usr/bin:/bin", "HOME": str(tmp_path)},
+    )
+    assert (done.returncode, done.stdout) == ((0, "on\n") if goes_on else (1, ""))
+    for text in says:
+        assert text in done.stderr
+    if not says:
+        assert done.stderr == ""
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="the record step as a user")
 def test_install_sh_records_the_source_and_ref_it_installed(tmp_path: Path) -> None:
     """The default, and a fork at a branch; a source with white space is refused."""

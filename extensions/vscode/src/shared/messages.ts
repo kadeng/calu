@@ -124,7 +124,7 @@ export type WebviewMessage =
   | { type: 'reattach' }
   /** Copy the server command to the clipboard. */
   | { type: 'copyServerCommand' }
-  /** Install calu (and uv if missing) after a confirmation. */
+  /** Install calu in a terminal after a confirmation. */
   | { type: 'install' }
   /** Stop and start the bridge process. */
   | { type: 'restartBridge' }

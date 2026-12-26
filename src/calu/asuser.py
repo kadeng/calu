@@ -450,11 +450,25 @@ SYSTEM_STATE = "/var/lib"
 """`XDG_STATE_HOME` of a calu that runs as root: its state is in `/var/lib/calu`."""
 
 INSTALL_HINT = (
-    "sudo env UV_TOOL_DIR=/usr/local/lib/calu UV_TOOL_BIN_DIR=/usr/local/bin "
-    "UV_PYTHON_INSTALL_DIR=/usr/local/lib/calu/python "
-    "uv tool install --compile-bytecode git+https://github.com/kadeng/calu"
+    "curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | sudo bash"
 )
 """How to install calu where only root can change it."""
+
+
+def own_files_warning() -> str:
+    """Say that the coding agent can change calu's program files, if it can.
+
+    Returns:
+        One sentence with the command that installs calu as root; "" if only root can change
+        the `calu` script, the Python that runs it and calu's package (`writable_by_others`).
+    """
+    script = Path(sys.executable).parent / "calu"
+    if not writable_by_others([script, Path(sys.executable), Path(__file__).parent]):
+        return ""
+    return (
+        "calu's program files can be changed without root, so a coding agent could change the "
+        f"program that supervises it. Install calu as root: {INSTALL_HINT}"
+    )
 
 
 def use_system_directories(environ: MutableMapping[str, str], euid: int) -> None:

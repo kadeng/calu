@@ -148,8 +148,8 @@ export function buildHints(input: HintInput): SetupHint[] {
         id: 'calu-missing',
         level: 'error',
         message:
-          'calu is not installed on this machine. The extension can install it with uv into ~/.local/bin ' +
-          '(it installs uv first if needed).',
+          'calu is not installed on this machine. The extension can install it as root in a terminal, ' +
+          'which asks for your sudo password.',
         action: 'install',
         actionLabel: 'Install calu',
       },

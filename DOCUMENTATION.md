@@ -32,7 +32,6 @@ To contribute to Calu itself, start at [AGENTS.md](AGENTS.md); how Calu is teste
 | The harnesses `antigravity` and `pydantic_ai` | new: tested with short real sessions, not yet with long work. `agy` 1.6.x only |
 | The ACP adapter (`calu acp`) | driven only by its own end-to-end test, not yet by a real editor |
 | The database variant "AWS RDS with IAM authentication" | not yet run against a real RDS instance; not together with `--user` |
-| The single-file binary (`scripts/build-binary.sh`) | can be built, is not published |
 | The VSCode extension | a first version; not on the marketplace, installed from a `.vsix` file |
 | The server side on macOS | not supported yet; Claude Code and Calu's sessions run on Linux (clients may run anywhere) |
 
@@ -111,8 +110,16 @@ client. Two ways to install it:
 
 | Install | Command | Use it when |
 |---|---|---|
-| **For the machine, as root** (recommended) | `curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh \| sudo bash` | Calu runs as root and the coding agent as you (`--sudo`): the operating system keeps the agent away from Calu's logins and checker keys ([Calu as root](#calu-as-root-the-agent-as-another-user)) |
-| For your own user | `curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh \| bash` | no root on the machine, or a container where you are the only user; the sandbox then keeps the agent's commands away from Calu's files |
+| **As root** (the default) | `curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh \| sudo bash` | always, if you have root on the machine. Only root can change Calu's program files, so the agent, which runs as you, can't change the program that supervises it. With `--sudo` Calu itself runs as root too, and the operating system also keeps the agent away from Calu's logins and checker keys ([Calu as root](#calu-as-root-the-agent-as-another-user)) |
+| For your own user | `curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh \| bash -s -- --without-root` | only where you have no root. Calu's program files belong to you, and so does the agent's process |
+
+**Why root?** Without it, an agent could replace the code that checks it. Claude Code's sandbox keeps its
+shell commands from writing outside the project, but a file edit doesn't go through the sandbox, and Antigravity CLI runs
+without one by default. What is left is the checkers' judgement. So the script refuses to install for your own user unless you
+pass `--without-root`, and `calu serve`, `calu run` and `calu doctor` warn you as long as Calu's files can be changed
+without root. An installation you already have for your own user keeps working, and `calu upgrade` still updates it.
+To move to root: `uv tool uninstall calu`, then the first command. The root installation has a setup of its own
+(`sudo calu setup`), so it asks for the database and the password again.
 
 - **What the script does.** [install.sh](install.sh) lists its steps at the top, one function
   each: it installs curl and git if they are missing (as root), downloads uv at a pinned
@@ -135,7 +142,7 @@ client. Two ways to install it:
   sudo bash install.sh --ref <commit>
   ```
 
-- **Options** (after `bash -s --` when piped): `--ref <branch, tag or commit>`, `--source <git
+- **Options** (after `bash -s --` when piped): `--without-root` (for your own user, see above), `--ref <branch, tag or commit>`, `--source <git
   repository>`, `--with-sandbox` (root only: bubblewrap and socat for command sandboxing,
   and on Ubuntu 23.10 and later the AppArmor profile that lets bubblewrap create user
   namespaces), `--without-codalu` (does not build Codalu, the program behind
@@ -188,7 +195,6 @@ client. Two ways to install it:
   **Remove:** `sudo calu uninstall` (or `calu uninstall`
   for your own installation) removes Calu, its logins, its state and its local database, and
   keeps the programs the script installed ([remove Calu](#upgrading-and-starting-over)).
-- Without the script: `uv tool install git+https://github.com/kadeng/calu` for your user.
 
 ### Step 2: set up the database and your password
 
@@ -6344,9 +6350,6 @@ installation) removes Calu from the machine for a fresh start:
   lists those processes.
 - It asks you to type `remove calu`. An answer that arrives in under two seconds (a pipe, a
   paste, an automatic answer) is refused, and nothing is removed.
-
-**A single-file binary** can be built with `scripts/build-binary.sh` (no Python needed to run
-it). It is not published yet.
 
 ## Configuration reference
 

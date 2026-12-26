@@ -22,22 +22,20 @@ faults in stopping and resuming a session.
 ## Waiting for the owner
 
 1. **The push** of `release/readiness` to `main`.
-2. **calu installed without root.** The agent can change calu's program files there, and no built-in rule asks about it. Proposed: a
-   rule for writes to calu's installation; root as the standard, with an option and a warning at each start for the other way.
-   Or that way goes. Requirement 26 says that calu's source never lies in the user's home.
-3. **The single-file binary** (`scripts/build-binary.sh`, `release.yml`): it cannot start calu's helper processes. Proposed: drop it.
-4. **Dev containers**, which requirement 97 counts into the first release: a devcontainer that is joined again after a rebuild
+2. **A built-in rule for calu's own program files.** Installing as root is the default since D381. Where calu is installed without
+   root, no rule asks before a tool call writes to its files; the checkers' judgement decides.
+3. **Dev containers**, which requirement 97 counts into the first release: a devcontainer that is joined again after a rebuild
    (`calu container init`) and live access from the host are not built. `dev-containers-design.md`, sections 6 and 10.
-5. Whether Start on the live page of `calu web` resumes the conversation, with a separate "New conversation".
-6. Q38 (when `claude_session_id` is renamed); whether `src/calu/refindex/lsp.py` and most of `servers.py` can go; whether `/honesty` in the
+4. Whether Start on the live page of `calu web` resumes the conversation, with a separate "New conversation".
+5. Q38 (when `claude_session_id` is renamed); whether `src/calu/refindex/lsp.py` and most of `servers.py` can go; whether `/honesty` in the
    terminal client sets the conversation's mode as in the other clients.
-7. The key and the Antigravity login in the container `calu-uitest-4`: an agent was refused their removal. The owner removes them.
+6. The key and the Antigravity login in the container `calu-uitest-4`: an agent was refused their removal. The owner removes them.
 
 Not for this release: the ChatGPT login (Q37). On hold until the owner says so: folding "edits" and "units" (D359). No PyPI package (D380).
 
 ## Next steps
 
-1. After the owner's answers: build what they choose of 2 to 5, then the affected test layers again.
+1. After the owner's answers: build what they choose of 2 to 4, then the affected test layers again.
 2. After the push: install from GitHub once more by the README, in both ways, with a database server that requires TLS (RI1, RI2).
 3. The release itself: a version number, a `v*` tag, the draft on GitHub. Only on the owner's word.
 

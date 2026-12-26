@@ -64,10 +64,13 @@ cd ~/projects && calu serve --sudo --web
 
 ### Without root: Calu as your own user
 
+Use this only where you have no root. Calu's program files belong to you then, and the agent
+runs as you: it could change the program that supervises it. Calu says so at each start.
+
 ```bash
 # 1. Install the sandbox tools, a C compiler (the script builds Codalu with it) and Calu.
 sudo apt install bubblewrap socat gcc
-curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | bash -s -- --without-root
 
 # 2. Give the checkers their API key, and Calu's own agent the key of its provider.
 echo 'ANTHROPIC_API_KEY=sk-ant-...' >> ~/.config/calu/.env

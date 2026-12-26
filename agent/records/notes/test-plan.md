@@ -3921,7 +3921,7 @@ The owner asked for a review of what is missing for a release and "a full round 
 | codalu | 679 in Python; the Rust tests, clippy and fmt ok |
 | VSCode extension | 744 passed; in a real VSCode ok (GitHub, the release workflow's dry run) |
 | Android | JVM tests, both end-to-end runs and the release build ok; 45 screen tests passed twice, 4 skipped. Before that two failed three times: the emulator's own "System UI isn't responding" covered the app. `dev.sh` switches such dialogs off now |
-| Release workflow, dry run | ok. What it builds is not: the single-file binary cannot start calu's helper processes |
+| Release workflow, dry run | ok. The single-file binary it built cannot start calu's helper processes; it is removed (D381) |
 
 **Installation, upgrade, container** (three real sessions)
 

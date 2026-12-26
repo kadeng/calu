@@ -58,7 +58,6 @@ import logging
 import os
 import shutil
 import socket
-import subprocess
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -258,42 +257,13 @@ def finding_json(finding: doctor.Finding) -> dict[str, Any]:
 
 
 def program_findings() -> list[doctor.Finding]:
-    """Check the programs only an editor's setup cares about: uv, tmux and screen.
-
-    Side effect: runs `uv --version` if uv is on PATH.
+    """Check the programs only an editor's setup cares about: tmux and screen.
 
     Returns:
-        A finding for each of them. No finding is essential: a missing uv matters for installing and
-        updating calu, and tmux or screen only for keeping `calu serve` running after the
-        editor's terminal closes.
+        A finding for each of them. None is essential: they only keep `calu serve` running after
+        the editor's terminal closes.
     """
     found: list[doctor.Finding] = []
-    uv = shutil.which("uv")
-    detail = "not on PATH"
-    if uv is not None:
-        detail = uv
-        try:
-            answer = subprocess.run(
-                [uv, "--version"],
-                capture_output=True,
-                text=True,
-                timeout=VERSION_TIMEOUT_S,
-                check=False,
-                stdin=subprocess.DEVNULL,
-            )
-            if answer.returncode == 0 and answer.stdout.strip():
-                detail = f"{answer.stdout.strip().splitlines()[0]} ({uv})"
-        except OSError, subprocess.SubprocessError:
-            pass
-    found.append(
-        doctor.Finding(
-            "uv",
-            uv is not None,
-            detail,
-            "Install it with https://astral.sh/uv/install.sh; calu is installed and updated "
-            "with `uv tool install`.",
-        )
-    )
     for tool, detach in (("tmux", "Ctrl+B D"), ("screen", "Ctrl+A D")):
         path = shutil.which(tool)
         found.append(

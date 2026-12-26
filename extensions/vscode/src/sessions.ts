@@ -12,8 +12,10 @@
  *       progress        the window's progress entry in the status bar
  */
 
+import { existsSync } from 'node:fs';
 import * as vscode from 'vscode';
-import { hostFacts, resolveCaluCommandForHost } from './bridge';
+import { hostFacts, realCaluPath, resolveCaluCommandForHost } from './bridge';
+import { isRootInstallation } from './shared/bootstrap';
 import type { IdeStatusResult } from './bridgeProtocol';
 import { findExecutable } from './caluCommand';
 import type { InputOptions, SessionsUi } from './host/sessions';
@@ -69,7 +71,8 @@ export function vscodeSessionsUi(output: vscode.OutputChannel, folder: vscode.Ur
     const installed = (name: string): boolean => (status ? findingOk(status, name) : findExecutable(name, facts, []) !== undefined);
     return buildServerHelp({
       calu: resolved.ok ? resolved.command : ['calu'],
-      sudo: config.get<boolean>('server.sudo', false) === true,
+      // Where calu was installed and set up as root, its server runs as root unless the setting says no.
+      sudo: config.inspect<boolean>('server.sudo')?.globalValue ?? (isRootInstallation(realCaluPath()) && existsSync('/etc/calu')),
       insecure: config.get<boolean>('server.insecure', false) === true,
       extraArgs: (config.get<unknown[]>('server.extraArgs') ?? []).filter((a): a is string => typeof a === 'string'),
       tmux: installed('tmux'),

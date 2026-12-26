@@ -136,7 +136,7 @@ jobs:
           version: "0.12.23"  # as install.sh
           enable-cache: true
       - run: uv build --out-dir dist
-      # D41: no single binary, so the installed wheel is the shipping format and has to be
+      # D381: no single binary, so the installed wheel is the shipping format and has to be
       # checked as one -- the package data must resolve from site-packages, not only from a
       # checkout.
       - name: install the wheel and run it

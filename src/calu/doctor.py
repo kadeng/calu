@@ -1001,10 +1001,13 @@ def machine_findings() -> list[Finding]:
     programs are started as that user, and the settings files are that user's.
 
     Returns:
-        The tool, permission-mode, harness, directory and web-interface findings, in that
-        order.
+        A note if calu's program files can be changed without root (not after `enter`, where
+        `run_as_findings` tells), then the tool, permission-mode, harness, directory and
+        web-interface findings, in that order.
     """
+    own = asuser.own_files_warning() if asuser.active() is None else ""
     return [
+        *([Finding("installation", False, "belongs to your own user", own)] if own else []),
         *tool_findings(),
         *permission_mode_findings(),
         *harness_findings(),

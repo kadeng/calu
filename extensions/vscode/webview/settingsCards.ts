@@ -268,11 +268,11 @@ export function renderSetupCard(data: SettingsData, state: CardState, host: Card
     details.appendChild(block);
   }
   if (data.rootInstallCommand) {
-    const root = collapsible('rootInstall', false, state, host, [el('span', 'fold-title', 'Root installation (only for `calu serve --sudo`)')]);
+    const root = collapsible('rootInstall', false, state, host, [el('span', 'fold-title', 'The command that installs calu as root')]);
     root.classList.add('setup-block');
     add(
       root,
-      el('p', 'sub-lead', 'Run this command yourself in a terminal; it asks for your sudo password. The extension never runs it.'),
+      el('p', 'sub-lead', 'Run this command yourself in a terminal; it asks for your sudo password. "Install calu" types it into one for you.'),
       commandBox(data.rootInstallCommand, 'root-install-command', [
         actionButton('Copy', 'Copied', 'btn', () => host.post({ type: 'fix', action: 'copyRootInstall' }), 'setup-fix-root-install', 'copy'),
       ]),

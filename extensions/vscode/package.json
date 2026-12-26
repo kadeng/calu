@@ -447,13 +447,13 @@
           "type": "string",
           "default": "git+https://github.com/kadeng/calu",
           "scope": "machine",
-          "markdownDescription": "What **calu: Install calu** passes to `uv tool install --python 3.14`: a package name, a `git+https://` address or the path of a checkout."
+          "markdownDescription": "The git repository **calu: Install calu** installs from: an `https://` address, with `@` and a branch, tag or commit if it is not `main`."
         },
         "calu.server.sudo": {
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "markdownDescription": "**calu: Start calu Server** adds `--sudo`: calu runs as root and Claude Code as an unprivileged user. Needs the root installation of calu; the terminal asks for the sudo password."
+          "markdownDescription": "**calu: Start calu Server** adds `--sudo`: calu runs as root and the coding agent as you; the terminal asks for the sudo password. Not set: on where calu was installed and set up as root."
         },
         "calu.server.insecure": {
           "type": "boolean",

@@ -159,13 +159,22 @@ def test_a_workspace_is_checked_for_being_a_git_repository(tmp_path: Path) -> No
     assert missing[0].ok is False and missing[0].essential
 
 
+@pytest.mark.parametrize("only_root", [False, True])
 def test_the_local_findings_cover_the_four_groups(
-    store: CredentialStore, monkeypatch: pytest.MonkeyPatch
+    store: CredentialStore, monkeypatch: pytest.MonkeyPatch, only_root: bool
 ) -> None:
-    """Runs the machine's tools (`claude --version` and the others) and reads calu's own files."""
+    """Runs the machine's tools (`claude --version` and the others) and reads calu's own files.
+    An installation that can be changed without root is named first, as a note."""
     no_root_place(monkeypatch)
-    names = [finding.name for finding in doctor.local_findings(store)]
-    assert names[:4] == ["claude", "bwrap", "socat", "git"]
+    if only_root:
+        monkeypatch.setattr(doctor.asuser, "writable_by_others", lambda paths: [])
+    findings = doctor.local_findings(store)
+    names = [finding.name for finding in findings]
+    first = [] if only_root else ["installation"]
+    assert names[: len(first) + 4] == [*first, "claude", "bwrap", "socat", "git"]
+    if not only_root:
+        assert not findings[0].ok and not findings[0].essential
+        assert findings[0].advice.endswith("install.sh | sudo bash")
     assert "calu login ('user')" in names and "checker keys" in names
     assert "snapshot directory" in names
 
@@ -684,7 +693,7 @@ def test_the_user_side_of_a_root_calu_is_reported_without_creating_anything(
     assert str(tmp_path / "state" / "4242") in state.detail
     assert not (tmp_path / "state").exists() and not (tmp_path / "claude").exists()
     # The tests' installation belongs to the tests' user: that is what `--sudo` refuses.
-    assert not install.ok and "sudo env UV_TOOL_DIR=/usr/local/lib/calu" in install.advice
+    assert not install.ok and "install.sh | sudo bash" in install.advice
     named = RunAs(uid=4242, gid=4243, home=str(tmp_path / "nobody-home"), user="nobody-here")
     missing = doctor.user_findings(named, tmp_path)[0]
     assert not missing.ok and missing.essential and "does not exist" in missing.detail

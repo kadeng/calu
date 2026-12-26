@@ -28,7 +28,7 @@ its "…".
 
 The extension is a workspace extension (`extensionKind: ["workspace"]`). With Remote-SSH, WSL or
 a Dev Container, **everything runs on the remote machine**: the extension host, `calu ide`, the
-calu server and the sessions; uv and calu are installed there too. Only the webviews are drawn
+calu server and the sessions; calu is installed there too. Only the webviews are drawn
 on your computer.
 
 The extension starts `calu ide` and nothing else. Sessions run in `calu serve`, which you start
@@ -252,14 +252,15 @@ wait, the oldest waiting read is dropped.
 ## Install
 
 1. Install the extension (`calu.vsix`, built with `npm run package`).
-2. If calu is missing on the workspace machine, the chat view offers **Install calu**: uv is
-   installed first if needed (official script from astral.sh, into `~/.local/bin`), then
-   `uv tool install --python 3.14 <calu.install.source>`. **calu: Update calu** runs
-   `uv tool upgrade calu`.
+2. If calu is missing on the workspace machine, the chat view offers **Install calu**. It shows the
+   command first and then runs it in a terminal: calu's `install.sh` as root, so that a coding agent,
+   which runs as you, can't change calu. You type your sudo password there. **calu: Update calu** runs
+   `sudo calu upgrade` the same way. Without root on the machine, install calu by hand
+   ([Installation](../../DOCUMENTATION.md#step-1-install-calu)).
 3. Claude Code (`claude`) is only checked, never installed: see
    <https://docs.anthropic.com/en/docs/claude-code>.
-4. `calu serve --sudo` needs calu installed for root; **calu: Show Root Installation Command**
-   shows the command to run in a terminal. The extension does not run it.
+4. **calu: Show Root Installation Command** only shows the command.
+5. VSCode shows nothing of calu in a folder you don't trust (Restricted Mode). Trust the folder first.
 
 ## Settings of the editor (`calu.*`)
 

@@ -394,7 +394,7 @@ async def test_the_status_reports_the_tools_and_a_missing_database(
     """`ide.status` lists the tools and says the database is missing.
 
     Side effects: the environment check is real except `claude --version`: it starts
-    `uv --version` and a `bwrap` test, looks up tmux and screen, and reads the tester's
+    a `bwrap` test, looks up tmux and screen, and reads the tester's
     Claude Code settings and which provider-key variables are set; a failed assertion prints
     those findings (paths, the permission mode, provider names; never a key's value).
     """
@@ -402,7 +402,7 @@ async def test_the_status_reports_the_tools_and_a_missing_database(
     async with bridged(tmp_path, store) as editor:
         status = await editor.request("ide.status")
     findings = {finding["name"]: finding for finding in status["findings"]}
-    assert {"claude", "git", "uv", "tmux", "screen"} <= set(findings)
+    assert {"claude", "git", "tmux", "screen"} <= set(findings)
     assert findings["claude"] == {
         "name": "claude",
         "ok": True,
@@ -410,7 +410,7 @@ async def test_the_status_reports_the_tools_and_a_missing_database(
         "message": "2.1.0 (test)",
         "advice": "",
     }
-    for name in ("uv", "tmux", "screen"):
+    for name in ("tmux", "screen"):
         assert findings[name]["level"] in ("ok", "note")
     for finding in status["findings"]:
         assert set(finding) == {"name", "ok", "level", "message", "advice"}

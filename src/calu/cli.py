@@ -3403,6 +3403,12 @@ def _database_keys(login: bytearray) -> dict[str, str]:
     return found.values
 
 
+def _warn_of_own_files() -> None:
+    """Print to stderr that a coding agent could change calu's program files, if it could."""
+    if warning := asuser.own_files_warning():
+        print(f"WARNING: {warning}", file=sys.stderr)
+
+
 def cmd_serve(args: argparse.Namespace, store: CredentialStore) -> None:
     """Answer session requests in the foreground until interrupted (agent/records/PLAN.md D208).
 
@@ -3460,6 +3466,7 @@ def cmd_serve(args: argparse.Namespace, store: CredentialStore) -> None:
         )
     except projects_dir.ProjectsDirRefused as exc:
         raise CliError(str(exc)) from None
+    _warn_of_own_files()
     url = _session_login(store)
     block = Target.parse(url).docker
     web: subprocess.Popen[bytes] | None = None
@@ -3954,6 +3961,7 @@ def cmd_run(args: argparse.Namespace, store: CredentialStore) -> None:
         # Read now: after the switch to the user, root's store cannot be read (D206).
         login_protection=login_protection(store, run_as is not None),
     )
+    _warn_of_own_files()
     if options.interactive and not options.prompt and sys.stdin.isatty():
         print(
             "Type a message for Claude; /quit ends the session. This terminal shows the "

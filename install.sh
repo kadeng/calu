@@ -2,14 +2,17 @@
 # Install or update calu with one command line.
 #
 #   curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | sudo bash
-#       as root: the installation `calu ... --sudo` needs (only root can change it)
-#   curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | bash
-#       for your own user, without root
+#       as root: only root can change calu then. A coding agent runs as you, so it cannot
+#       change the program that supervises it. `calu ... --sudo` needs this installation
+#   curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | bash -s -- --without-root
+#       for your own user, where you have no root: the agent can change calu then
 #
 # Options (after `bash -s --`, e.g. `... | sudo bash -s -- --with-sandbox`):
 #   --ref REF        install this branch, tag or commit of calu (default: main)
 #   --source URL     install from this git repository (default: the GitHub repository; run
 #                    from a checkout without --source and --ref, the script asks, step 1a)
+#   --without-root   install for your own user. Without this option the script needs root,
+#                    except to update an installation your user has already
 #   --with-sandbox   also install bubblewrap and socat for command sandboxing (root only)
 #   --without-codalu do not build codalu (lib/codalu, Rust), the program `honesty.codalu.mode`
 #                    needs. Without this option the script builds it (step 4b)
@@ -20,6 +23,8 @@
 #
 # What it does, in this order (each step is one function below):
 #   1. check_system     Linux only; reads the options
+#   1b. require_root    as a user without --without-root: stops and names both commands,
+#                       unless calu is installed for this user already; then it warns
 #   2. need_tools       as root: installs curl and git with apt, dnf or zypper if missing
 #                       (as a user: stops and names them if missing)
 #   1a. choose_source   without --source and --ref: run from a git checkout
@@ -122,6 +127,7 @@
 set -euo pipefail
 
 CALU_SOURCE_DEFAULT="https://github.com/kadeng/calu"
+CALU_SOURCE_DEFAULT_RAW="https://raw.githubusercontent.com/kadeng/calu/main/install.sh"
 ROOT_HOME="/usr/local/lib/calu"      # the root installation (agent/records/PLAN.md D212, D264)
 ROOT_BIN="/usr/local/bin"
 RECORD_NAME="calu-install-source"   # in calu's tool environment; read by `calu upgrade`
@@ -159,9 +165,9 @@ is_root() { [ "$(id -u)" -eq 0 ]; }
 usage() {
     sed -n '2,/^$/p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//' || true
     cat >&2 <<'EOF'
-Usage: install.sh [--ref REF] [--source URL] [--with-sandbox] [--without-codalu | --with-codalu] [--no-harnesses]
+Usage: install.sh [--without-root] [--ref REF] [--source URL] [--with-sandbox] [--without-codalu | --with-codalu] [--no-harnesses]
   curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | sudo bash
-  curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | bash -s -- --without-root
 EOF
 }
 
@@ -179,20 +185,22 @@ install_packages() {
     fi
 }
 
-# Step 1. Arguments: the script's arguments. Sets REF, SOURCE, SANDBOX, GIVEN (1 when --source
+# Step 1. Arguments: the script's arguments. Sets REF, SOURCE, SANDBOX, WITHOUT_ROOT (1 when
+# --without-root was given, else 0), GIVEN (1 when --source
 # or --ref was given, else 0), SKIP_HARNESSES (1 when --no-harnesses was given, else 0) and
 # CODALU: "try" (build codalu, a failure is a warning), "must" (--with-codalu: a failure ends
 # the script) or "no" (--without-codalu); of the two options the later one counts. Prints the
 # usage and exits on --help; fails on an unknown option, a bad --ref, a --source that is empty,
-# starts with "-" or holds white space, a system that is not Linux, or --with-sandbox without
-# root.
+# starts with "-" or holds white space, a system that is not Linux, --with-sandbox without
+# root, or --without-root as root.
 check_system() {
-    REF="main" SOURCE="$CALU_SOURCE_DEFAULT" SANDBOX=0 CODALU="try" GIVEN=0 SKIP_HARNESSES=0
+    REF="main" SOURCE="$CALU_SOURCE_DEFAULT" SANDBOX=0 CODALU="try" GIVEN=0 SKIP_HARNESSES=0 WITHOUT_ROOT=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --ref) [ $# -ge 2 ] || fail "--ref needs a value"; REF="$2"; GIVEN=1; shift 2 ;;
             --source) [ $# -ge 2 ] || fail "--source needs a value"; SOURCE="$2"; GIVEN=1; shift 2 ;;
             --with-sandbox) SANDBOX=1; shift ;;
+            --without-root) WITHOUT_ROOT=1; shift ;;
             --with-codalu) CODALU="must"; shift ;;
             --without-codalu) CODALU="no"; shift ;;
             --no-harnesses) SKIP_HARNESSES=1; shift ;;
@@ -206,6 +214,33 @@ check_system() {
     if [ "$SANDBOX" -eq 1 ] && ! is_root; then
         fail "--with-sandbox installs system packages; run the script with sudo"
     fi
+    if [ "$WITHOUT_ROOT" -eq 1 ] && is_root; then
+        fail "--without-root installs calu for your own user; run the script without sudo"
+    fi
+}
+
+# Whether calu is installed for this user as a uv tool, by the uv on PATH or in ~/.local/bin.
+has_own_calu() {
+    local uv
+    uv="$(command -v uv || echo "$HOME/.local/bin/uv")"
+    [ -x "$uv" ] && [ -d "$("$uv" tool dir 2>/dev/null)/calu" ]
+}
+
+# Step 1b. Root needs nothing here. A user must have asked for an installation without root, or
+# have one already, which `calu upgrade` updates; the script then says what it means. Otherwise it
+# fails before anything was downloaded or written.
+require_root() {
+    ! is_root || return 0
+    local url="$CALU_SOURCE_DEFAULT_RAW" risk
+    risk="calu's program files belong to you then, and a coding agent, which runs as you, can change the program that supervises it"
+    if [ "$WITHOUT_ROOT" -eq 1 ] || has_own_calu; then
+        say "warning: installing without root. $risk. Installed as root it cannot: curl -fsSL $url | sudo bash"
+        return 0
+    fi
+    say "calu is installed as root, so that a coding agent, which runs as you, cannot change it:"
+    say "  curl -fsSL $url | sudo bash"
+    say "Without root on this machine: ... | bash -s -- --without-root. $risk."
+    fail "nothing was installed"
 }
 
 # Step 2. curl (to download uv) and git (uv clones calu's repository with it).
@@ -716,6 +751,10 @@ Next steps (as your own user, not as root):
   calu doctor --sudo .     what is in place and what is missing
 `sudo calu upgrade` updates calu from the same repository and branch; `sudo calu uninstall` removes it.
 EOF
+        local own
+        own="$(getent passwd "${SUDO_USER:-root}" | cut -d: -f6 || true)/.local/bin/calu"
+        [ "${SUDO_USER:-root}" = "root" ] || [ ! -e "$own" ] \
+            || say "warning: $own is an earlier installation of $SUDO_USER, and may be the one the name \`calu\` finds. Remove it as $SUDO_USER: uv tool uninstall calu"
     else
         on_path "$bin_dir" \
             || say "add $bin_dir to your PATH (e.g. in ~/.bashrc) to run calu by name"
@@ -762,6 +801,7 @@ offer_setup() {
 
 main() {
     check_system "$@"
+    require_root
     need_tools
     choose_source "${BASH_SOURCE[0]:-}"
     get_uv

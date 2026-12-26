@@ -289,7 +289,7 @@ def launcher_path() -> Path:
 
     Raises:
         LaunchError: If the script does not exist there (an installation without console
-            scripts, such as a single-file binary).
+            scripts).
     """
     path = Path(sys.executable).parent / SCRIPT
     if not path.is_file():

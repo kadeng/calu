@@ -124,20 +124,3 @@ export function buildServerHelp(input: ServerCommandInput): ServerHelp {
       'or screen to keep it running after VSCode closes.',
   };
 }
-
-/**
- * Describe the root installation that `calu serve --sudo` needs, as a command to copy.
- *
- * The extension only shows this command; it needs sudo and is never run by the extension.
- *
- * @param source What to install (`calu.install.source`).
- * @returns A shell command that installs calu for root with `uv tool install` (below
- *   /usr/local/lib/calu, linked from /usr/local/bin). It is not the `install.sh` command of
- *   DOCUMENTATION.md and does not build codalu as that script does.
- */
-export function rootInstallCommand(source: string): string {
-  return (
-    'sudo env UV_TOOL_DIR=/usr/local/lib/calu UV_TOOL_BIN_DIR=/usr/local/bin ' +
-    `UV_PYTHON_INSTALL_DIR=/usr/local/lib/calu/python uv tool install ${shellQuote(source)}`
-  );
-}
