@@ -1318,7 +1318,7 @@ escalation resolved from the database alone.
    (`sudo calu uninstall` after `install.sh | sudo bash`): `/etc/calu`, `/var/lib/calu`,
    `/usr/local/lib/calu`, `/usr/local/bin/calu` and the invoking user's calu files go;
    uv, Docker and the postgres image stay. Not yet run by hand.
-55. "New session…" in the web interface (PLAN.md D270), with `calu serve --sudo --web` in
+55. "New session…" in the web interface (PLAN.md D270), with `calu serve --sudo` in
    `~/projects`: the button opens a window; the dialog lists the folders of `~/projects`
    (no hidden ones), walks into one, makes a new folder, clones a public https repository
    into a new folder named after it, and refuses `../x`, `.x` and an `ext::` address. With
@@ -1342,7 +1342,7 @@ escalation resolved from the database alone.
 58. HTTPS for the web interface (PLAN.md D278): with `mkcert calu.localhost`, `calu web
    --tls-cert ... --tls-key ...` prints `https://calu.localhost:8800/`; the browser shows no
    warning, signing in works, the live view's WebSocket and the chat pane connect (`wss:`),
-   and a decision is taken. `calu serve --web --web-tls-cert ... --web-tls-key ...` does the
+   and a decision is taken. `calu serve --web-tls-cert ... --web-tls-key ...` does the
    same through its child. A key of mode 644, a certificate without its key and a key of
    another certificate are refused before the password is asked. Not yet run by hand.
 59. The chat pane opened by another site (PLAN.md D278): a page on another port with a link to

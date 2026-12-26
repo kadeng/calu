@@ -1707,7 +1707,7 @@ async def start_page(request: Request, state: _State) -> Response:
         values["problem"] = (
             f"No `calu serve` of {user} runs on {host}"
             + (" with a projects directory" if found else "")
-            + ". Start one, e.g. `cd ~/projects && calu serve --sudo --web`, then reload."
+            + ". Start one, e.g. `cd ~/projects && calu serve --sudo`, then reload."
         )
         return _render(request, "start.html", values)
     projects = Path(server.projects_directory)

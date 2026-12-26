@@ -1915,7 +1915,7 @@ async def test_the_new_session_dialog_makes_a_folder_and_starts_a_session_there(
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
             none = await client.get("/start")
-            assert "No `calu serve` of" in none.text and "calu serve --sudo --web" in none.text
+            assert "No `calu serve` of" in none.text and "calu serve --sudo`" in none.text
 
             await servers.record_start(
                 db, socket.gethostname(), start.web_user(), "", str(projects)

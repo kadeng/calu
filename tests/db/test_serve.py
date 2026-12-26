@@ -401,7 +401,7 @@ async def test_calu_serve_as_a_process_answers_and_stops_in_order(
     errors = tmp_path / "serve-stderr.log"
     with errors.open("wb") as log:
         process = await anyio.open_process(
-            [sys.executable, "-m", "calu", "serve"],
+            [sys.executable, "-m", "calu", "serve", "--no-web"],
             env=environment,
             stderr=log.fileno(),
             cwd=str(tmp_path),  # the projects directory (D243)

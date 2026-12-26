@@ -1554,6 +1554,14 @@ broken down or extended. Derived requirements and design decisions belong in
 150. The Android app in the releases (stated 2026-12-26): "Can we also add a built debug apk to the CI releases, like
     the vsix?"
 
+151. The web interface with every server, and in the Android app (stated 2026-12-26): "Is it possible to add access to the
+    full web UI settings and chat pages to the android app in a web view, with a socket factory routed through SSH or
+    such? The android chat looks good, this should be in addition, so missing features CAN be accessed if one wishes."
+    "Can we use client-side TLS certificates stored in the apps own storage?" And: "build this. Let's also make --web
+    default on calu serve (e.g. by default, it launches the web UI as well ). The web UI on the regular port must keep
+    working as usual without client certificate, so I guess we need a thin authenticating proxy or an additional port
+    that it listens on where it requires the client certificate."
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

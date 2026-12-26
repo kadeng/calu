@@ -359,7 +359,7 @@ def test_the_server_starts_detached_in_tmux_and_its_window_stays_after_it_ends()
     args = container_tools.start_server_command("shop", "dev", "/projects")
     tmux = args[args.index("tmux") :]
     assert tmux[:6] == ["tmux", "new-session", "-d", "-s", "calu", "-c"]
-    assert "calu serve --user dev --projects /projects" in tmux
+    assert "calu serve --no-web --user dev --projects /projects" in tmux
     assert tmux[tmux.index(";") + 1 :] == ["set-option", "-w", "-t", "calu", "remain-on-exit", "on"]
     docker = FakeDocker({"shop": Box()})
     container_tools.start_server(docker, "shop", "dev", "/projects")

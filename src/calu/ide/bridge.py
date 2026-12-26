@@ -1886,7 +1886,7 @@ def _os_user() -> str:
     """Name the OS user this bridge works for, as a session records it.
 
     That is the user the process switched to (`asuser.active`: `calu web --sudo` or `calu
-    serve --web` as root for a user, whose chat pane runs this bridge), else the user the
+    serve` as root for a user, whose chat pane runs this bridge), else the user the
     process runs as.
 
     Returns:

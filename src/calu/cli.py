@@ -3416,9 +3416,11 @@ def cmd_serve(args: argparse.Namespace, store: CredentialStore) -> None:
     runs in this process without a further password. The checker keys of the database are
     decrypted with that password once, at the start (`_database_keys`).
 
-    With `--web` it also runs `calu web` as its child, for as long as it runs
-    (`_start_web_child`, PLAN.md D268). The child gets the same login and asks for no second
-    password, and its lines go to the same terminal. It ends with the server.
+    Unless `--no-web` is given, it also runs `calu web` as its child, for as long as it runs
+    (`_web_beside_server`, PLAN.md D268, D384). The child gets the same login and asks for no
+    second password, and its lines go to the same terminal. It ends with the server. If it
+    cannot start, e.g. because its port is taken, the server goes on without it, except when
+    one of the `--web` options asked for it.
 
     A local database set up to stop with the server (`DockerBlock.stop_with_server`) is stopped
     when it ends, unless other calu processes use it (`_stop_db_after_serve`, D269).
@@ -3431,26 +3433,26 @@ def cmd_serve(args: argparse.Namespace, store: CredentialStore) -> None:
 
     Raises:
         CliError: If there is no user login, `--secure` and `--insecure` are both given,
-            `--web-tls-*` comes without `--web`, `--max-sessions` is below 1,
+            another `--web-*` option comes with `--no-web`, `--max-sessions` is below 1,
             `--idle-timeout` is not above 0, `--relay-port` is no port, the user cannot be
             switched (`_run_as`), the projects directory is refused
             (`calu.projects_dir.check_projects_dir`, before the password is asked), the
             database refused the user login, no relay port can be bound, `--web-port`
             is no port, `--web-tls-cert`/`--web-tls-key` cannot be used (`_tls_files`),
-            `calu web` did not become ready (`_start_web_child`), or the server ended with
-            an error.
+            `calu web` was asked for and did not start (`_web_beside_server`), or the server
+            ended with an error.
         CredentialError: If the credential store is corrupt (a wrong password is a CliError).
         local_db.DockerError: If the local database cannot be started.
-        OSError: If the process of `calu web` cannot be started.
         psycopg.Error: On database errors at the start.
     """
     _check_security_flags(args)
-    if args.web and not 1 <= args.web_port <= 65535:
+    web_options = args.web_port is not None or args.web_tls_cert or args.web_tls_key
+    if web_options and args.web is False:
+        raise CliError("--web-port, --web-tls-cert and --web-tls-key do not go with --no-web")
+    if args.web_port is not None and not 1 <= args.web_port <= 65535:
         raise CliError(f"--web-port takes a number from 1 to 65535, not {args.web_port}")
-    if (args.web_tls_cert or args.web_tls_key) and not args.web:
-        raise CliError("--web-tls-cert and --web-tls-key belong to --web")
     # Checked here as well as in the child, so that a mistake shows before the password.
-    web_tls = _tls_files(args.web_tls_cert, args.web_tls_key) if args.web else None
+    web_tls = _tls_files(args.web_tls_cert, args.web_tls_key)
     if args.max_sessions < 1:
         raise CliError("--max-sessions takes a number of 1 or more")
     if args.idle_timeout is not None and not (
@@ -3472,8 +3474,10 @@ def cmd_serve(args: argparse.Namespace, store: CredentialStore) -> None:
     web: subprocess.Popen[bytes] | None = None
     try:
         database_keys = _database_keys(url)
-        if args.web:
-            web = _start_web_child(args.web_port, url, "user" in _typed, run_as, web_tls)
+        if args.web is not False:
+            port = WEB_PORT if args.web_port is None else args.web_port
+            asked = bool(args.web or web_options)
+            web = _web_beside_server(port, url, run_as, web_tls, asked=asked)
         options = ServeOptions(
             projects=projects,
             relay=not args.no_relay,
@@ -3529,13 +3533,59 @@ def _stop_db_after_serve() -> None:
     print("stopped the local database (the next calu run or calu serve starts it)", flush=True)
 
 
+WEB_PORT = 8800
+"""The port of the web interface where none is given."""
+
 WEB_CHILD_READY_S = 60.0
-"""`calu serve --web` waits this many seconds for its `calu web` to take its port and print
+"""`calu serve` waits this many seconds for its `calu web` to take its port and print
 its address."""
 
 WEB_CHILD_STOP_S = 10.0
-"""`calu serve --web` waits this many seconds for its `calu web` to end after SIGTERM, and
+"""`calu serve` waits this many seconds for its `calu web` to end after SIGTERM, and
 then sends SIGKILL."""
+
+
+def _web_beside_server(
+    port: int,
+    login: bytearray,
+    run_as: RunAs | None,
+    tls: tuple[str, str] | None,
+    *,
+    asked: bool,
+) -> subprocess.Popen[bytes] | None:
+    """Start the web interface of `calu serve`, which can do without it unless it was asked for.
+
+    Side effects: those of `_start_web_child`; prints a warning to stderr if the web interface
+    did not start and was not asked for.
+
+    Args:
+        port: The port of the web interface.
+        login: The user login, as the store holds it; not wiped here.
+        run_as: The user Claude Code runs as, when calu runs as root for one.
+        tls: The certificate and key for HTTPS, or None for HTTP.
+        asked: Whether a `--web` option was given. Without one the web interface runs by
+            default, and a second server of this machine or a missing password must not keep
+            the sessions from starting.
+
+    Returns:
+        The child process; None if it did not start and was not asked for.
+
+    Raises:
+        CliError: If it did not start and was asked for.
+    """
+    try:
+        return _start_web_child(port, login, "user" in _typed, run_as, tls)
+    except (CliError, OSError) as exc:
+        if asked:
+            raise CliError(
+                f"{exc}; the server does not start without the web interface it was asked for"
+            ) from exc
+        print(
+            f"WARNING: {exc}. The server goes on without the web interface (--web-port N takes "
+            "another port, --no-web leaves it out).",
+            file=sys.stderr,
+        )
+        return None
 
 
 def _start_web_child(
@@ -3545,7 +3595,7 @@ def _start_web_child(
     run_as: RunAs | None,
     tls: tuple[str, str] | None = None,
 ) -> subprocess.Popen[bytes]:
-    """Start `calu web` as a child of `calu serve --web`, with the login serve already holds.
+    """Start `calu web` as a child of `calu serve`, with the login serve already holds.
 
     The login goes to the child through a pipe the child inherits (`calu web --login-fd`),
     never through the environment, the command line or a file. The child shares this
@@ -3623,10 +3673,7 @@ def _start_web_child(
         os.close(ready_read)
     if not ready:
         _stop_web_child(child)
-        raise CliError(
-            "calu web did not start (its reason is above); the server does not start "
-            "without the web interface it was asked for"
-        )
+        raise CliError("calu web did not start (its reason is above)")
     print(
         f"started calu web (pid {child.pid}) on port {port}; it ends with this server", flush=True
     )
@@ -5849,7 +5896,7 @@ def _set_web_password() -> None:
 
 
 def _read_login_fd(fd: int) -> bytearray:
-    """Read the login `calu serve --web` wrote into the pipe it gave this process.
+    """Read the login `calu serve` wrote into the pipe it gave this process.
 
     Side effect: closes the file descriptor.
 
@@ -5894,7 +5941,7 @@ def cmd_web(args: argparse.Namespace, store: CredentialStore) -> None:
 
     Args:
         args: Parsed arguments (`host`, `port`, `user`, `sudo`, `tls_cert`, `tls_key`,
-            `set_password`; `login_fd` and `login_typed` from `calu serve --web`, whose child
+            `set_password`; `login_fd` and `login_typed` from `calu serve`, whose child
             this then is). With `ready_fd` the server writes one byte to that descriptor once
             it has its port and closes it.
         store: The credential store.
@@ -5930,7 +5977,7 @@ def cmd_web(args: argparse.Namespace, store: CredentialStore) -> None:
         raise CliError(f"--port takes a number from 1 to 65535, not {args.port}")
     run_as = _client_user(args)
     if args.login_fd is not None:
-        # The child of `calu serve --web` (D268): the login comes from the server, through a
+        # The child of `calu serve` (D268): the login comes from the server, through a
         # pipe only the two processes hold, and nothing is asked here.
         url = _read_login_fd(args.login_fd)
         typed_password = args.login_typed
@@ -6008,11 +6055,16 @@ def cmd_web(args: argparse.Namespace, store: CredentialStore) -> None:
                 access_log=False,
                 # A chat message may carry images (D220).
                 ws_max_size=MAX_FRAME_BYTES,
+                # A proxy on this machine that speaks HTTPS to the browser says so in
+                # `X-Forwarded-Proto`, and the pages' links are then https:// and wss://. The
+                # Android app's web view comes that way, through its SSH connection (D385).
+                proxy_headers=True,
+                forwarded_allow_ips="127.0.0.1",
                 ssl_certfile=tls[0] if tls else None,
                 ssl_keyfile=tls[1] if tls else None,
             )
             if args.ready_fd is not None:
-                # `calu serve --web` waits for this byte (`_start_web_child`).
+                # `calu serve` waits for this byte (`_start_web_child`).
                 os.write(args.ready_fd, b"1")
                 os.close(args.ready_fd)
             await uvicorn.Server(config).serve(sockets=sockets)
@@ -8714,18 +8766,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--web",
-        action="store_true",
-        help="also run the web interface (`calu web`) as a child of this server, with the "
-        "same login and no second password; it prints its address here and ends with the "
-        "server (Ctrl-C ends both)",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="run the web interface (`calu web`) as a child of this server, with the same login "
+        "and no second password; it prints its address here and ends with the server (Ctrl-C "
+        "ends both). This is the default; if it cannot start, the server goes on without it, "
+        "and with --web given it does not",
     )
     p.add_argument(
-        "--web-port", type=int, default=8800, metavar="N", help="the port of --web (default: 8800)"
+        "--web-port",
+        type=int,
+        metavar="N",
+        help=f"the port of the web interface (default: {WEB_PORT})",
     )
     p.add_argument(
         "--web-tls-cert",
         metavar="FILE",
-        help="--web serves HTTPS with this certificate (see `calu web --tls-cert`)",
+        help="the web interface serves HTTPS with this certificate (see `calu web --tls-cert`)",
     )
     p.add_argument("--web-tls-key", metavar="FILE", help="the private key of --web-tls-cert")
     p.set_defaults(handler=cmd_serve, log_name="serve")
@@ -8938,7 +8995,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="127.0.0.1",
         help="a loopback address (checked; the port is always taken on both 127.0.0.1 and ::1)",
     )
-    p.add_argument("--port", type=int, default=8800)
+    p.add_argument("--port", type=int, default=WEB_PORT)
     p.add_argument(
         "--sudo",
         action="store_true",
@@ -8959,7 +9016,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="the certificate's private key (PEM, not encrypted, mode 600)",
     )
     p.add_argument("--from-sudo", action="store_true", help=argparse.SUPPRESS)
-    # `calu serve --web` hands its child the login through an inherited pipe (D268).
+    # `calu serve` hands its child the login through an inherited pipe (D268).
     p.add_argument("--login-fd", type=int, default=None, help=argparse.SUPPRESS)
     p.add_argument("--login-typed", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--ready-fd", type=int, default=None, help=argparse.SUPPRESS)

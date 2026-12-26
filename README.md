@@ -59,7 +59,7 @@ curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | sudo 
 sudoedit /etc/calu/.env
 
 # 3. Start the server and the web interface. It asks for your sudo password, then for the password from step 1.
-cd ~/projects && calu serve --sudo --web
+cd ~/projects && calu serve --sudo
 ```
 
 ### Without root: Calu as your own user
@@ -77,7 +77,7 @@ echo 'ANTHROPIC_API_KEY=sk-ant-...' >> ~/.config/calu/.env
 echo 'MISTRAL_API_KEY=...' >> ~/.config/calu/.env
 
 # 3. Start the server and the web interface.
-cd ~/projects && calu serve --web
+cd ~/projects && calu serve
 ```
 
 On Ubuntu 23.10 and later, `bubblewrap` also needs an AppArmor profile, which the install

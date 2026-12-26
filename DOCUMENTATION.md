@@ -88,7 +88,7 @@ To contribute to Calu itself, start at [AGENTS.md](AGENTS.md); how Calu is teste
 This section takes a machine from nothing to a state in which a session can start, and names
 every choice on the way. The shortest path is the [quickstart in the
 README](README.md#quickstart): Linux or WSL2, a user with `sudo`, the install script as root,
-one password, `calu serve --sudo --web`. The steps below are the same, with the alternatives.
+one password, `calu serve --sudo`. The steps below are the same, with the alternatives.
 
 **Requirements**
 
@@ -427,12 +427,12 @@ Code.
 ### Step 4: start the server and a client
 
 ```bash
-cd ~/projects && calu serve --sudo --web     # the root installation: the agents run as you
-cd ~/projects && calu serve --web            # your own installation
+cd ~/projects && calu serve --sudo     # the root installation: the agents run as you
+cd ~/projects && calu serve            # your own installation
 ```
 
 The server starts sessions in its projects directory and below (`--projects DIR`, default:
-the current directory), choosing the harness per session. `--web` also runs the web
+the current directory), choosing the harness per session. It also runs the web
 interface at <http://calu.localhost:8800/>, where a browser signs in with the calu user
 password and can pick the harness in the **New session** dialog (`/start`). The chat pane
 (`/pane#dir=/path/to/project`), the full-screen client (`calu start --harness ...`,
@@ -1795,7 +1795,8 @@ calu web --sudo   # the same, run as root on your behalf: Claude Code cannot rea
 
 - `calu web` takes its port on both loopback addresses (`127.0.0.1` and `::1`) and refuses to
   start when another program has it on either: a browser could reach that program instead,
-  under the same address. `calu serve --web` does not start without its web interface.
+  under the same address. `calu serve` then goes on without its web
+  interface and says so, unless one of its `--web` options was given.
 - `calu web` listens on the loopback interface only. Every user and every program of this
   machine can connect to that port (on WSL2 also the programs on Windows). Only the calu user
   password or the password of `calu web` keeps them out, not the port. Use it on a machine and
@@ -1811,7 +1812,7 @@ calu web --sudo   # the same, run as root on your behalf: Claude Code cannot rea
   ```bash
   mkcert calu.localhost    # once: a certificate your browsers trust (mkcert -install first)
   calu web --tls-cert calu.localhost.pem --tls-key calu.localhost-key.pem
-  calu serve --web --web-tls-cert calu.localhost.pem --web-tls-key calu.localhost-key.pem
+  calu serve --web-tls-cert calu.localhost.pem --web-tls-key calu.localhost-key.pem
   ```
 
   The certificate should name `calu.localhost` (a note says so if it does not), the key must
@@ -4185,15 +4186,17 @@ per-session choice, not a server-wide setting: one `calu serve` serves every har
 ```bash
 cd ~/src && calu serve          # in a terminal of its own, or under tmux or a service unit
 calu serve --projects ~/src     # the same from another directory
-calu serve --web                # also the web interface, as a child of the server
-calu serve --sudo --web         # the same in the root arrangement
+calu serve --sudo               # the same in the root arrangement
+calu serve --no-web             # without the web interface
 ```
 
-With `--web` (port `--web-port`, default 8800) the server starts `calu web` as its child: the
+The server starts `calu web` as its child (port `--web-port`, default 8800): the
 same login, so the password is asked once, and a browser signs in with it. The web interface
 prints its address among the server's lines and ends with the server, also when the server is
-killed. If the web interface ends by itself (its port is taken), the server goes on and says
-so when it stops.
+killed. If the web interface cannot start, the server says so and goes on without it: another
+`calu serve` or `calu web` may have the port, or you have no user password and chose none for
+`calu web`. With `--web`, `--web-port` or `--web-tls-cert` given, the server does not start then.
+If the web interface ends later, the server goes on and says so when it stops.
 
 In another terminal, in a project directory:
 
@@ -4651,7 +4654,7 @@ curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | sudo 
 sudo calu setup              # 2. the database and root's logins in /etc/calu (one user password)
 calu doctor --sudo .         # 3. check the arrangement; starts nothing
 calu login --sudo            # 4. only if Claude Code is not logged in for you yet
-calu serve --sudo            # 5. calu as root, the agent as you (--web: the web interface too)
+calu serve --sudo            # 5. calu as root, the agent as you; the web interface runs too
 calu attach --sudo           # 6. the client runs as root; it opens files and starts programs as you
 calu web --sudo              #    the web interface runs as root; it reads and writes files as you
 ```
@@ -5388,7 +5391,7 @@ logins:
 | Command | Purpose | Login |
 |---|---|---|
 | `calu run [DIR] [--harness NAME]` | one checked session in the foreground (`claude`, `antigravity`, or `pydantic_ai`) | user |
-| `calu serve [--web]` | one server hosting sessions of any supported harness; with `--web` also starts the web interface | user, once |
+| `calu serve [--no-web]` | one server hosting sessions of any supported harness, and the web interface unless `--no-web` is given | user, once |
 | `calu start [DIR] [--harness NAME]` | ask the running `calu serve` for a session (choosing the harness per session) and attach | user |
 | `calu attach [ADDRESS]` | terminal client of a running session | user, or a token |
 | `calu list-sessions [N]` | the last conversations of this directory, to resume or fork | user |

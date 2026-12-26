@@ -194,9 +194,9 @@ def test_serve_passes_the_security_flags_on_to_every_session(
     monkeypatch.setattr(cli, "_session_login", lambda store: bytearray(b"postgresql://s@db"))
     monkeypatch.setattr(cli, "_database_keys", lambda _login: {})
     monkeypatch.setattr(cli, "serve_sessions", fake_serve)
-    assert cli.main(["serve", "--secure"], store_factory=lambda: None) == 0  # type: ignore[arg-type]
-    assert cli.main(["serve"], store_factory=lambda: None) == 0  # type: ignore[arg-type]
-    assert cli.main(["serve", "--insecure"], store_factory=lambda: None) == 0  # type: ignore[arg-type]
+    assert cli.main(["serve", "--no-web", "--secure"], store_factory=lambda: None) == 0  # type: ignore[arg-type]
+    assert cli.main(["serve", "--no-web"], store_factory=lambda: None) == 0  # type: ignore[arg-type]
+    assert cli.main(["serve", "--no-web", "--insecure"], store_factory=lambda: None) == 0  # type: ignore[arg-type]
     assert [options.secure for options in seen] == [True, False, False]
     assert [options.insecure for options in seen] == [False, False, True]  # D227
     assert cli.main(["serve", "--secure", "--insecure"], store_factory=lambda: None) == 1  # type: ignore[arg-type]

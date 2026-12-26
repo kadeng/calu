@@ -358,6 +358,7 @@ async def test_calu_serve_as_root_runs_claude_code_as_the_user_behind_a_root_soc
     command = [
         str(Path(sys.executable).parent / "calu"),
         "serve",
+        "--no-web",
         "--user",
         f"{OTHER_UID}",
         "--projects",

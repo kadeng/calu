@@ -693,6 +693,9 @@ def create(spec: NewContainer, run: Runner, terminal: Terminal, repository: str 
 def serve_command(user: str, projects: str) -> list[str]:
     """Build the `calu serve` line of the container.
 
+    Without the web interface: it would listen on the container's own loopback interface, which
+    no browser reaches. `calu web` on the host shows the container's sessions too.
+
     Args:
         user: The user Claude Code runs as.
         projects: The projects directory.
@@ -700,7 +703,7 @@ def serve_command(user: str, projects: str) -> list[str]:
     Returns:
         The argument list.
     """
-    return ["calu", "serve", "--user", user, "--projects", projects]
+    return ["calu", "serve", "--no-web", "--user", user, "--projects", projects]
 
 
 def start_server_command(name: str, user: str, projects: str) -> list[str]:

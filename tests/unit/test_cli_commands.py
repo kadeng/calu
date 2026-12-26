@@ -631,6 +631,67 @@ def test_serve_with_web_refuses_to_start_when_its_child_ends_early(
         cli._start_web_child(8811, bytearray(b"postgresql://x"), False, None)
 
 
+@pytest.mark.parametrize(
+    ("options", "port", "outcome"),
+    [
+        ([], 8800, "goes on"),
+        (["--web"], 8800, "refused"),
+        (["--web-port", "9001"], 9001, "refused"),
+        (["--no-web"], None, "goes on"),
+    ],
+)
+def test_the_server_needs_its_web_interface_only_if_it_was_asked_for(
+    options: list[str],
+    port: int | None,
+    outcome: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """D384: the web interface runs by default. When it cannot start, `calu serve` runs its
+    sessions without it and says so, unless a `--web` option asked for it. The server and the
+    child are stand-ins; the child never starts."""
+    tried: list[int] = []
+    served: list[bool] = []
+
+    def failing(child_port: int, *_rest: object) -> None:
+        """Stands in for a `calu web` whose port is taken."""
+        tried.append(child_port)
+        raise cli.CliError("calu web did not start (its reason is above)")
+
+    async def fake_serve(*_args: object, **_options: object) -> int:
+        """Stands in for `calu.serve.serve`."""
+        served.append(True)
+        return 0
+
+    monkeypatch.setattr(cli, "_start_web_child", failing)
+    monkeypatch.setattr(cli, "_session_login", lambda _store: bytearray(b"postgresql://s@db"))
+    monkeypatch.setattr(cli, "_database_keys", lambda _login: {})
+    monkeypatch.setattr(cli, "serve_sessions", fake_serve)
+    args = cli.build_parser().parse_args(["serve", "--projects", str(tmp_path), *options])
+    store: Any = None
+    if outcome == "refused":
+        with pytest.raises(cli.CliError, match="does not start without the web interface"):
+            cli.cmd_serve(args, store)
+    else:
+        cli.cmd_serve(args, store)
+    assert tried == ([] if port is None else [port])
+    assert bool(served) == (outcome == "goes on")
+    warned = "goes on without the web interface" in capsys.readouterr().err
+    assert warned == (options == [])
+
+
+def test_no_web_does_not_go_with_an_option_of_the_web_interface(tmp_path: Path) -> None:
+    """`--no-web --web-port N` contradicts itself; it is refused before the password is asked."""
+    store: Any = None
+    for option in (["--web-port", "9001"], ["--web-tls-cert", "c.pem"]):
+        args = cli.build_parser().parse_args(
+            ["serve", "--projects", str(tmp_path), "--no-web", *option]
+        )
+        with pytest.raises(cli.CliError, match="do not go with --no-web"):
+            cli.cmd_serve(args, store)
+
+
 def test_the_database_stops_with_the_server_only_when_no_other_calu_uses_it(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

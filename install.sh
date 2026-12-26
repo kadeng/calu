@@ -768,7 +768,7 @@ say_next() {
 
 Next steps (as your own user, not as root):
   sudo calu setup          the database and your calu user password (root's logins in /etc/calu)
-  calu serve --sudo --web  the server and the web interface: calu as root, coding agents as you
+  calu serve --sudo        the server and the web interface: calu as root, coding agents as you
   calu doctor --sudo .     what is in place and what is missing
 `sudo calu upgrade` updates calu from the same repository and branch; `sudo calu uninstall` removes it.
 EOF
@@ -783,7 +783,7 @@ EOF
 
 Next steps:
   calu setup         the database and your calu user password
-  calu serve --web   the server and the web interface; or the VSCode extension, calu attach
+  calu serve         the server and the web interface; or the VSCode extension, calu attach
   calu doctor .      what is in place and what is missing
 `calu upgrade` updates calu from the same repository and branch; `calu uninstall` removes it.
 EOF
