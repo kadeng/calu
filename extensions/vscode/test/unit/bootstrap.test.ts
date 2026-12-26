@@ -1,4 +1,5 @@
 // Tests the commands that install and update calu, and the report about claude.
+import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import {
   CLAUDE_DOCS_URL,
@@ -6,6 +7,7 @@ import {
   claudeCheck,
   installCommand,
   installSource,
+  terminalScript,
   updateCommand,
 } from '../../src/shared/bootstrap';
 import { shellQuote } from '../../src/shared/serverCommand';
@@ -27,6 +29,13 @@ describe('calu', () => {
     expect(updateCommand('/home/me/.local/share/uv/tools/calu/bin/calu')).toBe('calu upgrade');
     expect(updateCommand('/usr/local/lib/calu-other/bin/calu')).toBe('calu upgrade');
     expect(updateCommand(undefined)).toBe('calu upgrade');
+  });
+
+  it('shows its command, runs it, waits for Enter and keeps the exit code', () => {
+    const command = `echo "it's" done | (cat; exit 3)`;
+    const run = spawnSync('bash', ['-c', terminalScript(command)], { input: '\n', encoding: 'utf8' });
+    expect(run.stdout).toBe(`$ ${command}\n\nit's done\n`);
+    expect(run.status).toBe(3);
   });
 
   it('takes only the address of a repository, so that no setting adds to a command run as root', () => {

@@ -254,7 +254,7 @@ wait, the oldest waiting read is dropped.
 1. Install the extension (`calu.vsix`, built with `npm run package`).
 2. If calu is missing on the workspace machine, the chat view offers **Install calu**. It shows the
    command first and then runs it in a terminal: calu's `install.sh` as root, so that a coding agent,
-   which runs as you, can't change calu. You type your sudo password there. **calu: Update calu** runs
+   which runs as you, can't change calu. You type your sudo password there, and the chat connects when you close that terminal. **calu: Update calu** runs
    `sudo calu upgrade` the same way. Without root on the machine, install calu by hand
    ([Installation](../../DOCUMENTATION.md#step-1-install-calu)).
 3. Claude Code (`claude`) is only checked, never installed: see

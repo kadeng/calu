@@ -71,6 +71,9 @@ From `test-plan.md` BX; none of them blocks anything:
 - `calu container serve` reports a start in a container without calu. `calu uninstall` doesn't name the decoy folders, `gcc` and
   uv's cache among what stays. A wrong answer to the sandbox question ends `calu setup`.
 - PyCharm's plugin (dormant) still installs calu with `uv tool install` for the user (D381).
+- A session that somebody stopped is resumed (idle) by every chat that shows it when the server is restarted.
+- After another client began a new conversation in a session, the chat says that calu "could not resume" the old one, although
+  it did not try.
 - In C++ `clangd` is asked twice when a declaration and its definition change together.
 - The words and buttons for "the conversation is there, go on" differ after a stop, a restart and a timeout, and between the clients.
 

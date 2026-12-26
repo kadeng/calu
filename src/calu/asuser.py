@@ -450,9 +450,10 @@ SYSTEM_STATE = "/var/lib"
 """`XDG_STATE_HOME` of a calu that runs as root: its state is in `/var/lib/calu`."""
 
 INSTALL_HINT = (
-    "curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | sudo bash"
+    "curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh "
+    "| sudo bash -s -- --with-sandbox"
 )
-"""How to install calu where only root can change it."""
+"""How to install calu where only root can change it, as the README does."""
 
 
 def own_files_warning() -> str:

@@ -76,6 +76,22 @@ export function updateCommand(realPath: string | undefined): string {
   return isRootInstallation(realPath) ? 'sudo calu upgrade' : 'calu upgrade';
 }
 
+/**
+ * Wrap a command for a terminal that shows it first and stays open until the user has read its end.
+ *
+ * @param command The shell line.
+ * @returns A script for `bash -c`. It ends with the command's exit code.
+ */
+export function terminalScript(command: string): string {
+  return [
+    `printf '%s\\n\\n' ${shellQuote(`$ ${command}`)}`,
+    command,
+    'code=$?',
+    `read -r -p $'\\nPress Enter to close this terminal. VSCode connects to calu then. '`,
+    'exit $code',
+  ].join('\n');
+}
+
 /** What is known about `claude` on the machine. */
 export type ClaudeCheck =
   | { found: true; path: string; version: string }

@@ -5,7 +5,8 @@
  *
  *     Installer.install()  -> modal with the command -> terminal: curl install.sh | sudo bash
  *     Installer.update()   -> modal with the command -> terminal: sudo calu upgrade
- *                          -> both: "Connect" once the terminal says that it is done
+ *                          -> both: the terminal waits for Enter at the end and closes;
+ *                             then the extension connects
  *     Installer.checkClaude()
  *       -> looks for `claude`, runs `claude --version`; reports, never installs
  */
@@ -14,7 +15,7 @@ import { execFile } from 'node:child_process';
 import * as vscode from 'vscode';
 import { hostFacts, realCaluPath } from './bridge';
 import { findExecutable } from './caluCommand';
-import { CLAUDE_DOCS_URL, claudeCheck, installCommand, installSource, updateCommand, type ClaudeCheck } from './shared/bootstrap';
+import { CLAUDE_DOCS_URL, claudeCheck, installCommand, installSource, terminalScript, updateCommand, type ClaudeCheck } from './shared/bootstrap';
 
 /** Installs calu in a terminal after asking the user (see the module comment). */
 export class Installer {
@@ -26,9 +27,8 @@ export class Installer {
   /**
    * Ask the user (modal) and install calu as root in a terminal.
    *
-   * @returns True if the user says afterwards that it is installed ("Connect"); false if the user
-   *   declined, dismissed that question, or the setting `calu.install.source` is wrong (an error
-   *   message says so).
+   * @returns True once the terminal was closed, however the installation ended; false if the user
+   *   declined or the setting `calu.install.source` is wrong (an error message says so).
    */
   async install(): Promise<boolean> {
     let command: string;
@@ -58,28 +58,30 @@ export class Installer {
   }
 
   /**
-   * Show a command in a modal, type it into a new terminal, and wait until the user says that it
-   * is done.
+   * Show a command in a modal, run it in a new terminal, and wait until that terminal is closed.
    *
    * @param question The modal's question.
    * @param detail The text below it.
    * @param action The button that starts it.
    * @param command The shell line.
-   * @returns True if the user pressed "Connect" afterwards.
+   * @returns True once the terminal was closed; false if the user declined.
    */
   private async inTerminal(question: string, detail: string, action: string, command: string): Promise<boolean> {
     const answer = await vscode.window.showInformationMessage(question, { modal: true, detail }, action, 'Copy Command');
     if (answer === 'Copy Command') await vscode.env.clipboard.writeText(command);
     if (answer !== action) return false;
     this.output.appendLine(`[calu] in a terminal: ${command}`);
-    const terminal = vscode.window.createTerminal({ name: 'calu installation' });
+    const terminal = vscode.window.createTerminal({ name: 'calu installation', shellPath: '/bin/bash', shellArgs: ['-c', terminalScript(command)] });
+    const closed = new Promise<void>((resolve) => {
+      const listener = vscode.window.onDidCloseTerminal((other) => {
+        if (other !== terminal) return;
+        listener.dispose();
+        resolve();
+      });
+    });
     terminal.show();
-    terminal.sendText(command, true);
-    const done = await vscode.window.showInformationMessage(
-      'calu: when the terminal says that it is done, connect. "calu: Restart Bridge" does the same later.',
-      'Connect',
-    );
-    return done === 'Connect';
+    await closed;
+    return true;
   }
 
   /**

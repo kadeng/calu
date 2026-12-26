@@ -174,7 +174,7 @@ def test_the_local_findings_cover_the_four_groups(
     assert names[: len(first) + 4] == [*first, "claude", "bwrap", "socat", "git"]
     if not only_root:
         assert not findings[0].ok and not findings[0].essential
-        assert findings[0].advice.endswith("install.sh | sudo bash")
+        assert findings[0].advice.endswith("install.sh | sudo bash -s -- --with-sandbox")
     assert "calu login ('user')" in names and "checker keys" in names
     assert "snapshot directory" in names
 

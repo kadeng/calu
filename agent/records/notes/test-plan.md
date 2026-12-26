@@ -3916,10 +3916,10 @@ The owner asked for a review of what is missing for a release and "a full round 
 
 | Layer | Result |
 |---|---|
-| Unit, database, browser, load | 6,283, 403, 85 and 10 passed |
+| Unit, database, browser, load | 6,287, 404, 87 and 10 passed |
 | Root box | 29 passed, 2 of them new |
 | codalu | 679 in Python; the Rust tests, clippy and fmt ok |
-| VSCode extension | 744 passed; in a real VSCode ok (GitHub, the release workflow's dry run) |
+| VSCode extension | 748 passed; in a real VSCode ok (GitHub, the release workflow's dry run) |
 | Android | JVM tests, both end-to-end runs and the release build ok; 45 screen tests passed twice, 4 skipped. Before that two failed three times: the emulator's own "System UI isn't responding" covered the app. `dev.sh` switches such dialogs off now |
 | Release workflow, dry run | ok. The single-file binary it built cannot start calu's helper processes; it is removed (D381) |
 
@@ -3958,6 +3958,12 @@ Kotlin, and `/btw` and the status bar work with a real `agy` in VSCode, the pane
 | `calu attach` stayed detached after a server restart and said that the step waits | `/start` and Enter go on with the conversation |
 | `/rule` in the line client printed a command that stored another rule | the command is built from what was typed, quoted for a shell |
 | `calu arc` cut messages off in a window of less than about 140 columns | they wrap at the pane's width |
+
+The cases were repeated twice on the fixes. The first time showed two more: after a quick restart of the server (3 to 8 s) no chat
+came back, and "Resume the conversation" was refused when the conversation ran elsewhere already. On `7b6fce22` 7 of 7 quick restarts
+bring both chats back, also with a turn running and with an open escalation, and the button joins the running session. The live view's
+"Resume the conversation" and "New conversation" and VSCode's new installation dialog work; the installer was tried with a stand-in there,
+and for real in an empty Ubuntu container (refused without root, as root, `--without-root`, an update, root beside a user's own).
 
 **Outside review** by Gemini Neon of the release as a whole: of 15 points, two led to changes (the type checkers in a joined container, the
 release workflow), one was wrong, the others were known or are in the list for the owner.
