@@ -6,6 +6,7 @@ used and nothing is installed.
 """
 
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -146,7 +147,7 @@ def test_install_sh_asks_nothing_with_a_source_and_warns_when_piped(tmp_path: Pa
     ("root", "own", "options", "goes_on", "says"),
     [
         (True, False, [], True, []),
-        (False, False, [], False, ["| sudo bash", "--without-root", "nothing was installed"]),
+        (False, False, [], False, ["nothing was installed"]),
         (False, False, ["--without-root"], True, ["warning: installing without root"]),
         (False, True, [], True, ["warning: installing without root"]),
         (True, False, ["--without-root"], False, ["run the script without sudo"]),
@@ -166,7 +167,7 @@ def test_install_sh_installs_for_a_user_only_on_request_or_to_update(
     uv.chmod(0o755)
     functions = SCRIPT.read_text().replace('\nmain "$@"\n', "\n")
     is_root = f"is_root() {{ {'true' if root else 'false'}; }}"
-    body = f'{functions}\n{is_root}\ncheck_system "$@"\nrequire_root\necho on'
+    body = f'{functions}\n{is_root}\ncheck_system "$@"\nrequire_root "" "$@"\necho on'
     done = subprocess.run(
         ["bash", "-c", body, "install.sh", *options],
         capture_output=True,
@@ -179,6 +180,40 @@ def test_install_sh_installs_for_a_user_only_on_request_or_to_update(
         assert text in done.stderr
     if not says:
         assert done.stderr == ""
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="the refusal is a user's")
+@pytest.mark.parametrize("piped", [True, False])
+@pytest.mark.parametrize("options", [[], ["--ref", "v1", "--source", "https://x.org/a;id"]])
+def test_the_refusal_prints_both_commands_to_paste(
+    tmp_path: Path, piped: bool, options: list[str]
+) -> None:
+    """Whoever means it can paste the second one: it has the options that were given, and the
+    script takes them."""
+    script = tmp_path / "my files" / "install.sh"
+    script.parent.mkdir()
+    script.write_text(SCRIPT.read_text())
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+    done = subprocess.run(
+        ["bash", "-s", "--", *options] if piped else ["bash", str(script), *options],
+        input=script.read_text() if piped else "",
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    assert done.returncode == 1 and done.stdout == ""
+    as_root, as_user = [
+        shlex.split(line) for line in done.stderr.splitlines() if line.startswith("    ")
+    ]
+    raw = "https://raw.githubusercontent.com/kadeng/calu/main/install.sh"
+    curl = ["curl", "-fsSL", raw, "|"]
+    if piped:
+        assert as_root == [*curl, "sudo", "bash", *(["-s", "--", *options] if options else [])]
+        assert as_user == [*curl, "bash", "-s", "--", *options, "--without-root"]
+    else:
+        assert as_root == ["sudo", "bash", str(script), *options]
+        assert as_user == ["bash", str(script), *options, "--without-root"]
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="the record step as a user")

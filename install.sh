@@ -23,7 +23,7 @@
 #
 # What it does, in this order (each step is one function below):
 #   1. check_system     Linux only; reads the options
-#   1b. require_root    as a user without --without-root: stops and names both commands,
+#   1b. require_root    as a user without --without-root: stops and prints both commands,
 #                       unless calu is installed for this user already; then it warns
 #   2. need_tools       as root: installs curl and git with apt, dnf or zypper if missing
 #                       (as a user: stops and names them if missing)
@@ -226,20 +226,41 @@ has_own_calu() {
     [ -x "$uv" ] && [ -d "$("$uv" tool dir 2>/dev/null)/calu" ]
 }
 
-# Step 1b. Root needs nothing here. A user must have asked for an installation without root, or
-# have one already, which `calu upgrade` updates; the script then says what it means. Otherwise it
-# fails before anything was downloaded or written.
+# Step 1b. Arguments: the script's path ("" when it was read from a pipe), then its arguments.
+# Root needs nothing here. A user must have asked for an installation without root, or have one
+# already, which `calu upgrade` updates; the script then says what it means. Otherwise it fails
+# before anything was downloaded or written, and prints the whole command for both ways, with
+# the arguments it was given.
 require_root() {
     ! is_root || return 0
-    local url="$CALU_SOURCE_DEFAULT_RAW" risk
+    local script="$1" risk as_root as_user
+    shift
     risk="calu's program files belong to you then, and a coding agent, which runs as you, can change the program that supervises it"
     if [ "$WITHOUT_ROOT" -eq 1 ] || has_own_calu; then
-        say "warning: installing without root. $risk. Installed as root it cannot: curl -fsSL $url | sudo bash"
+        say "warning: installing without root. $risk. Installed as root it cannot: curl -fsSL $CALU_SOURCE_DEFAULT_RAW | sudo bash"
         return 0
     fi
-    say "calu is installed as root, so that a coding agent, which runs as you, cannot change it:"
-    say "  curl -fsSL $url | sudo bash"
-    say "Without root on this machine: ... | bash -s -- --without-root. $risk."
+    if [ -n "$script" ] && [ -f "$script" ]; then
+        as_root="$(printf ' %q' sudo bash "$script" "$@")"
+        as_user="$(printf ' %q' bash "$script" "$@" --without-root)"
+    else
+        as_root=" curl -fsSL $CALU_SOURCE_DEFAULT_RAW | sudo bash"
+        [ $# -eq 0 ] || as_root+=" -s --$(printf ' %q' "$@")"
+        as_user=" curl -fsSL $CALU_SOURCE_DEFAULT_RAW | bash -s --$(printf ' %q' "$@" --without-root)"
+    fi
+    cat >&2 <<EOF
+
+calu is installed as root, so that a coding agent, which runs as you, cannot change it:
+
+   $as_root
+
+If you have no root here, or really want to install calu for your own user:
+
+   $as_user
+
+$risk.
+
+EOF
     fail "nothing was installed"
 }
 
@@ -801,7 +822,7 @@ offer_setup() {
 
 main() {
     check_system "$@"
-    require_root
+    require_root "${BASH_SOURCE[0]:-}" "$@"
     need_tools
     choose_source "${BASH_SOURCE[0]:-}"
     get_uv

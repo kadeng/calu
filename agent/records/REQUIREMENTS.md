@@ -1540,6 +1540,8 @@ broken down or extended. Derived requirements and design decisions belong in
     how the installed files are protected): "I never authorized the installation variant where we install calu's
     source into a folder. This is an attack surface. How do we secure it?" and then: "Let's make installing as root
     the default and remove the single binary." This changes requirement 21 and soft goal 2.
+    On the installer: "When refusing Installation without root, the install script should print instructions how to
+    override that if really intended."
 
 ## Soft goals and priorities
 
