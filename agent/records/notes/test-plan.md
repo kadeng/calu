@@ -3974,3 +3974,26 @@ were not repeated by hand for it.
 
 Not tried: AWS RDS, arm64, WSL2, a kernel that restricts user namespaces, `calu upgrade` into a joined container, VSCode attached to a
 container, `calu acp` with an editor, a phone.
+
+## BY. The web interface by default and in the Android app (2026-12-26, requirement 151, D384, D385)
+
+Unit 6,295 (6 skipped, 6 xfailed), database 405, browser 87, Android JVM 180, emulator 48 (5 more need a server). `scripts/e2e.sh`, with and
+without a password, has a sixth test: it signs in to a real `calu web` through SSH, attaches a session in the live view and renames it.
+
+| Case | Result |
+|---|---|
+| The web view's WebSocket shows the client certificate; a Keystore key works for both ends | ok (Android 16, WebView 133) |
+| A TLS client without the certificate, with another one of the same name, and plain HTTP | refused, nothing reaches the server |
+| Fleet, live view, settings, New session, chat pane with its password dialog, by hand at 1080x2340 | ok after a fix: heights in `vh` were 0, so the dialog was flat |
+| Dark mode, rotation (the page stays), Android's back | ok; the first back after the sign-in shows the same page once more |
+| A key limited to `calu ide`, without and with `port-forwarding,permitopen` | a page says why; ok |
+| Page loads with 100 ms of delay | 0.3 to 1.2 s, the chat pane's first load 3.4 s, the settings 3 to 4 s |
+| `calu serve` with the port free, taken, `--web` with it taken, `--no-web` | starts it; warns and goes on; refuses; leaves it out |
+
+**Review by Gemini Neon**: 14 points. Fixed: the first page could load before the old sign-in was gone; any app could make the proxy
+start threads without a limit; the hint about a `calu web` with HTTPS did not show; a failure to listen ended the app; connections that
+were being opened when the proxy closed; an open pipe after a failed start of `calu web`; a wrong web port became 8800 silently. Left:
+a client that closes only its sending half (a web view does not), another app on `[::1]` with the same port (it can block the page,
+not read it), addresses with a slash at the end (nothing links to them).
+
+Not tried: a real phone, Android 12 to 15, a `calu web` reached by several phones at once.

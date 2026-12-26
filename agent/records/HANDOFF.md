@@ -19,8 +19,12 @@ The work is on `main`, pushed on 2026-12-26 with the owner's word. The branch wa
 All layers are green. The round found and fixed one blocker (calu as root with a database server that requires TLS) and the
 faults in stopping and resuming a session.
 
+Since then, on the branch `feature/android-web` (local `main` holds it): `calu serve` runs the web interface by default (D384), and the
+Android app shows it in a web view (D385, `test-plan.md` BY).
+
 ## Waiting for the owner
 
+0. The push of `feature/android-web`.
 1. Q38 (when `claude_session_id` is renamed); whether `src/calu/refindex/lsp.py` and most of `servers.py` can go; whether `/honesty` in the
    terminal client sets the conversation's mode as in the other clients.
 2. The key and the Antigravity login in the container `calu-uitest-4`: an agent was refused their removal. The owner removes them.

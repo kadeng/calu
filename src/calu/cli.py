@@ -3658,6 +3658,7 @@ def _start_web_child(
         )
     except BaseException:
         os.close(ready_read)
+        os.close(write_end)
         raise
     finally:
         os.close(read_end)

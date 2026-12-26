@@ -14,6 +14,7 @@ import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.Semaphore
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLServerSocket
@@ -26,6 +27,12 @@ const val WEB_HOST = "calu.localhost"
 
 /** Milliseconds a connection may take for its handshake and the head of its request. */
 private const val HEAD_TIMEOUT_MS = 30_000
+
+/**
+ * The most connections that may be in their handshake or the head of their request at a time. Every app on
+ * the phone can open one, and each holds a thread; a web view uses six.
+ */
+private const val PENDING_LIMIT = 64
 
 /** The most bytes of a request's head; a longer one ends the connection. */
 private const val HEAD_LIMIT = 64 * 1024
@@ -59,6 +66,7 @@ interface Tunnel : Closeable {
 class LocalWebProxy(private val identity: WebIdentity, private val dial: () -> Tunnel) : Closeable {
     private val threads = Executors.newCachedThreadPool { run -> Thread(run, "calu-web").apply { isDaemon = true } }
     private val open: MutableSet<Closeable> = ConcurrentHashMap.newKeySet()
+    private val pending = Semaphore(PENDING_LIMIT)
 
     private val listener: SSLServerSocket = run {
         val context = SSLContext.getInstance("TLS")
@@ -78,12 +86,12 @@ class LocalWebProxy(private val identity: WebIdentity, private val dial: () -> T
             try {
                 while (true) {
                     val browser = listener.accept() as SSLSocket
-                    threads.execute { serve(browser) }
+                    if (pending.tryAcquire()) threads.execute { serve(browser) } else quietly(browser)
                 }
             } catch (_: IOException) {
                 // The listener was closed.
             } catch (_: RejectedExecutionException) {
-                // It was closed just after it accepted a connection.
+                // It was closed just after it accepted a connection, which nobody serves.
             }
         }
     }
@@ -99,19 +107,25 @@ class LocalWebProxy(private val identity: WebIdentity, private val dial: () -> T
 
     /** Serve one connection of the web view to its end. A failure ends the connection and is not reported. */
     private fun serve(browser: SSLSocket) {
-        open += browser
         try {
-            browser.soTimeout = HEAD_TIMEOUT_MS
-            browser.startHandshake()
-            val requests = BufferedInputStream(browser.inputStream)
-            val head = readHead(requests) ?: return
+            val requests: InputStream
+            val head: String
+            try {
+                keep(browser)
+                browser.soTimeout = HEAD_TIMEOUT_MS
+                browser.startHandshake()
+                requests = BufferedInputStream(browser.inputStream)
+                head = readHead(requests) ?: return
+            } finally {
+                pending.release()
+            }
             val tunnel = try {
                 dial()
             } catch (failed: IOException) {
                 return browser.outputStream.write(failurePage(failed.message ?: failed.toString()))
             }
-            open += tunnel
             try {
+                keep(tunnel)
                 tunnel.output.write(forwardedHead(head, address))
                 tunnel.output.flush()
                 browser.soTimeout = 0
@@ -124,11 +138,16 @@ class LocalWebProxy(private val identity: WebIdentity, private val dial: () -> T
                     }
                     quietly(tunnel)
                 }
-                if (pass(tunnel.input, browser.outputStream) == 0L) {
+                val answers = BufferedInputStream(tunnel.input)
+                answers.mark(1)
+                if (answers.read() == 'H'.code) {
+                    answers.reset()
+                    pass(answers, browser.outputStream)
+                } else {
                     browser.outputStream.write(
                         failurePage(
-                            "calu web closed the connection without an answer. If it serves HTTPS itself " +
-                                "(--web-tls-cert), the app cannot use it.",
+                            "calu web did not answer with HTTP. If it serves HTTPS itself (--web-tls-cert), " +
+                                "the app cannot use it.",
                         ),
                     )
                 }
@@ -146,16 +165,23 @@ class LocalWebProxy(private val identity: WebIdentity, private val dial: () -> T
         }
     }
 
-    /** Copy a stream to its end, handing on each piece at once; returns how many bytes there were. */
-    private fun pass(from: InputStream, to: OutputStream): Long {
+    /** Have [close] end this resource too. If the proxy is closed already, it ends the resource and throws. */
+    private fun keep(resource: Closeable) {
+        open += resource
+        if (listener.isClosed) {
+            quietly(resource)
+            throw IOException("the web interface was closed")
+        }
+    }
+
+    /** Copy a stream to its end, handing on each piece at once. */
+    private fun pass(from: InputStream, to: OutputStream) {
         val buffer = ByteArray(16 * 1024)
-        var total = 0L
         while (true) {
             val count = from.read(buffer)
-            if (count < 0) return total
+            if (count < 0) return
             to.write(buffer, 0, count)
             to.flush()
-            total += count
         }
     }
 
@@ -200,7 +226,7 @@ internal fun readHead(from: InputStream): String? {
 internal fun forwardedHead(head: String, address: String): ByteArray {
     val lines = head.removeSuffix("\r\n\r\n").split("\r\n")
     val headers = lines.drop(1).map { it.substringBefore(':').trim().lowercase() to it }
-    val webSocket = headers.any { (name, _) -> name == "upgrade" }
+    val webSocket = headers.any { (name, line) -> name == "upgrade" && line.contains("websocket", ignoreCase = true) }
     val kept = headers.mapNotNull { (name, line) ->
         when {
             name == "connection" && !webSocket -> null

@@ -753,19 +753,21 @@ class Controller(
     fun openWeb() {
         if (current.value.link !is Link.Online) return say("Not connected.")
         scope.launch {
-            val identity = try {
-                withContext(io) { webIdentity() }
+            val (identity, proxy) = try {
+                withContext(io) {
+                    val identity = webIdentity()
+                    identity to LocalWebProxy(identity) {
+                        val open = opened ?: throw IOException("The app has no connection to the server now.")
+                        open.web(settings.connection.webPort)
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failed: Exception) {
                 return@launch say("The web interface cannot be opened: ${failed.message}")
             }
             // Meanwhile a second tap may have opened it, or the user has disconnected.
-            if (web != null || !wanted) return@launch
-            val proxy = LocalWebProxy(identity) {
-                val open = opened ?: throw IOException("The app has no connection to the server now.")
-                open.web(settings.connection.webPort)
-            }
+            if (web != null || !wanted) return@launch proxy.close()
             web = proxy
             current.update { it.copy(web = WebAccess(proxy.address, identity)) }
         }

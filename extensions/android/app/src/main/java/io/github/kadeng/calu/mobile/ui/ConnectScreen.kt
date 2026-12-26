@@ -139,7 +139,7 @@ fun ConnectScreen(state: AppState, controller: Controller) {
         port = port.toIntOrNull() ?: 0,
         user = user.trim(),
         command = command.trim().ifEmpty { "calu" },
-        webPort = webPort.toIntOrNull()?.takeIf { it in 1..65535 } ?: WEB_PORT,
+        webPort = if (webPort.isEmpty()) WEB_PORT else webPort.toIntOrNull() ?: 0,
     )
     val connecting = state.link is Link.Connecting
     val plain = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false)

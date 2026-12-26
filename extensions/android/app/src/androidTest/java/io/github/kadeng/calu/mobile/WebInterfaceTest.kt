@@ -1,6 +1,10 @@
 package io.github.kadeng.calu.mobile
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -35,6 +39,7 @@ import org.junit.runner.RunWith
 import java.security.KeyStore
 
 private const val ALIAS = "calu-test-web"
+private const val OTHER_ALIAS = "calu-test-web-other"
 
 /** The page measures an element half as high as the screen. It signs in as `calu web` does, then sends a form's POST and a message on a WebSocket, and reports the echo. */
 private val PAGE = """
@@ -56,10 +61,11 @@ class WebInterfaceTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
-    /** Delete the test's key from the phone's key store. */
+    /** Delete the tests' keys from the phone's key store. */
     @After
-    fun removeTheTestKey() {
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
+    fun removeTheTestKeys() {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        for (alias in listOf(ALIAS, OTHER_ALIAS)) if (store.containsAlias(alias)) store.deleteEntry(alias)
     }
 
     @Test
@@ -90,6 +96,44 @@ class WebInterfaceTest {
                 compose.onNodeWithTag(Tags.BACK).performClick()
                 compose.waitForIdle()
                 assertEquals(1, closed)
+            }
+        }
+    }
+
+    @Test
+    fun eachOpeningStartsSignedOut() {
+        val identity = keystoreWebIdentity(ALIAS)
+        FakeWeb(PAGE).use { web ->
+            LocalWebProxy(identity, web::dial).use { first ->
+                LocalWebProxy(identity, web::dial).use { second ->
+                    var address by mutableStateOf<String?>(first.address)
+                    // Gone without `onClose`, as after a disconnect: only the next opening can sign out.
+                    compose.setContent { address?.let { key(it) { WebScreen(it, identity, onClose = {}) } } }
+                    assertNull(web.await("GET / ").headers["cookie"])
+                    web.await("POST /result ")
+                    compose.runOnUiThread { address = null }
+                    compose.waitForIdle()
+                    web.requests.clear()
+
+                    compose.runOnUiThread { address = second.address }
+                    compose.waitForIdle()
+                    assertNull("the cookie of the first opening is gone", web.await("GET / ").headers["cookie"])
+                    assertEquals("null hello", web.await("POST /result ").body)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun theWebViewSendsNothingToAProxyWithAnotherCertificate() {
+        val identity = keystoreWebIdentity(ALIAS)
+        val other = keystoreWebIdentity(OTHER_ALIAS)
+        FakeWeb(PAGE).use { web ->
+            LocalWebProxy(other, web::dial).use { proxy ->
+                compose.setContent { WebScreen(proxy.address, identity, onClose = {}) }
+                compose.waitForIdle()
+                Thread.sleep(3_000)
+                assertNull(web.requests.poll())
             }
         }
     }

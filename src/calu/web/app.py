@@ -146,7 +146,7 @@ def path_to(request: HTTPConnection, name: str, /, **parameters: Any) -> URL:
     Args:
         request: Any request of the application whose route is meant.
         name: The route's name.
-        parameters: The route's path parameters.
+        **parameters: The route's path parameters.
 
     Returns:
         The path, such as `/sessions/ab12`; `include_query_params` adds a query.
@@ -164,7 +164,7 @@ def _template_path_to(context: Context, name: str, /, **parameters: Any) -> URL:
     Args:
         context: The template's variables, with `request`.
         name: The route's name.
-        parameters: The route's path parameters.
+        **parameters: The route's path parameters.
 
     Returns:
         The path.

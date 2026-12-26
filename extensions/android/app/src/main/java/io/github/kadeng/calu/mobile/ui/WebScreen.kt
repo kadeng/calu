@@ -68,7 +68,7 @@ fun WebScreen(address: String, identity: WebIdentity, onClose: () -> Unit, offli
         answer = null
     }
     val leave = {
-        signOut()
+        signOut {}
         onClose()
     }
     BackHandler { view?.takeIf { it.canGoBack() }?.goBack() ?: leave() }
@@ -90,7 +90,6 @@ fun WebScreen(address: String, identity: WebIdentity, onClose: () -> Unit, offli
             offline()
             AndroidView(
                 factory = { context ->
-                    if (page == null) signOut()
                     webView(context, address, identity, onPage = { page = it }) { callback, intent ->
                         answer?.onReceiveValue(null)
                         answer = callback
@@ -103,7 +102,14 @@ fun WebScreen(address: String, identity: WebIdentity, onClose: () -> Unit, offli
                         }
                     }.also {
                         view = it
-                        it.loadUrl(page ?: "$address/")
+                        val shown = page
+                        if (shown != null) {
+                            it.loadUrl(shown)
+                        } else {
+                            it.clearCache(true)
+                            // Not before the old sign-in is gone. The screen may have been left meanwhile.
+                            signOut { if (view === it) it.loadUrl("$address/") }
+                        }
                     }
                 },
                 onRelease = {
@@ -116,10 +122,14 @@ fun WebScreen(address: String, identity: WebIdentity, onClose: () -> Unit, offli
     }
 }
 
-/** Forget the sign-in of the web interface: every cookie and all page storage of the app's web views. */
-private fun signOut() {
-    CookieManager.getInstance().removeAllCookies(null)
+/**
+ * Forget the sign-in of the web interface: every cookie and all page storage of the app's web views.
+ *
+ * @param done Called on the main thread when the cookies are gone.
+ */
+private fun signOut(done: () -> Unit) {
     WebStorage.getInstance().deleteAllData()
+    CookieManager.getInstance().removeAllCookies { done() }
 }
 
 /**

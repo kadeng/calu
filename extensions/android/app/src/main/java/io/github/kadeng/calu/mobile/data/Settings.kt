@@ -34,7 +34,7 @@ data class ConnectionSettings(
     val webPort: Int = WEB_PORT,
 ) {
     /** True if the fields a connection needs are filled in. */
-    val complete: Boolean get() = host.isNotBlank() && user.isNotBlank() && port in 1..65535
+    val complete: Boolean get() = host.isNotBlank() && user.isNotBlank() && port in 1..65535 && webPort in 1..65535
 }
 
 /** What the app remembers between its starts. */

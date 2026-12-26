@@ -7,14 +7,19 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.ConnectException
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.security.KeyStore
 import java.security.cert.X509Certificate
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
+import kotlin.concurrent.thread
 
 /** The proxy between the app's web view and `calu web`, with a TLS client of the JVM in place of the web view. */
 class LocalWebProxyTest {
@@ -96,14 +101,72 @@ class LocalWebProxyTest {
             val page = ask(proxy, store, request)
             assertTrue(page, page.startsWith("HTTP/1.1 502 ") && "no &lt;way&gt; there" in page)
         }
-        val silent = object : Tunnel {
-            override val input = "".byteInputStream()
-            override val output = java.io.ByteArrayOutputStream()
-            override fun close() = Unit
+        // Nothing, and the alert of a TLS server that got plain HTTP.
+        for (answer in listOf(byteArrayOf(), byteArrayOf(0x15, 3, 1, 0, 2, 2, 70))) {
+            LocalWebProxy(own) { answering(answer) }.use { proxy ->
+                assertTrue("did not answer with HTTP" in ask(proxy, store, request))
+            }
         }
-        LocalWebProxy(own) { silent }.use { proxy ->
-            assertTrue("without an answer" in ask(proxy, store, request))
+    }
+
+    /** A tunnel whose server sends [answer] and takes everything. */
+    private fun answering(answer: ByteArray, onClose: () -> Unit = {}) = object : Tunnel {
+        override val input = answer.inputStream()
+        override val output = ByteArrayOutputStream()
+        override fun close() = onClose()
+    }
+
+    @Test
+    fun connectionsThatSayNothingNeitherPileUpNorLockTheWebViewOutForGood() {
+        val (own, store) = testKeys()
+        FakeWeb("<p>hello</p>").use { web ->
+            LocalWebProxy(own, web::dial).use { proxy ->
+                val before = Thread.activeCount()
+                val idle = List(200) { Socket("127.0.0.1", portOf(proxy)) }
+                // The ones above the limit are closed at once; the others hold a thread each.
+                val refused = idle.count {
+                    it.soTimeout = 500
+                    try {
+                        it.getInputStream().read() == -1
+                    } catch (_: SocketTimeoutException) {
+                        false
+                    } catch (_: IOException) {
+                        true
+                    }
+                }
+                assertEquals(200 - 64, refused)
+                assertTrue(Thread.activeCount() - before <= 64)
+                idle.forEach(Socket::close)
+                Thread.sleep(500)
+                assertTrue("hello" in ask(proxy, store, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))
+            }
         }
+    }
+
+    @Test
+    fun aRequestThatIsStillDiallingWhenTheProxyClosesReachesNobody() {
+        val (own, store) = testKeys()
+        val dialling = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val tunnel = answering("HTTP/1.1 200 OK\r\n\r\n".toByteArray()) { closed.countDown() }
+        val proxy = LocalWebProxy(own) {
+            dialling.countDown()
+            go.await()
+            tunnel
+        }
+        thread(isDaemon = true) {
+            try {
+                ask(proxy, store, "POST /decide HTTP/1.1\r\nHost: x\r\n\r\n")
+            } catch (_: IOException) {
+                // The proxy is closed under the request.
+            }
+        }
+        assertTrue(dialling.await(10, TimeUnit.SECONDS))
+        proxy.close()
+        go.countDown()
+        assertTrue("the late tunnel is closed", closed.await(10, TimeUnit.SECONDS))
+        assertEquals(0, tunnel.output.size())
     }
 
     @Test
