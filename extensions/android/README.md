@@ -273,7 +273,9 @@ Android Keystore, only this app can use it, and a connection without it ends in 
 web view accepts exactly that certificate from the proxy, so another app cannot pose as calu
 to get your password. `calu web` itself is unchanged and knows of none of this.
 
-Not supported: a `calu web` that serves HTTPS itself (`--web-tls-cert`). The app says so.
+The server needs a calu from 2026-12-26 or later: the links in the pages of an older one lead
+out of the web view. Not supported is a `calu web` that serves HTTPS itself (`--web-tls-cert`); the app
+says so.
 
 ## The chat
 
@@ -451,6 +453,7 @@ kotlinx-serialization, kotlinx-coroutines, Jetpack Compose with Material 3.
 - A real phone. Everything ran in the emulator: Android 16, the screen size and density of a
   Galaxy A36, a software-backed Keystore. A Samsung phone has a hardware-backed Keystore and
   Samsung's own battery rules.
+- The web interface with the hardware-backed Keystore and the WebView version of a real phone.
 - How long Android keeps the foreground service alive on a phone that lies idle. Android's
   Doze suspends network access of idle phones; if notifications come late, set the app's
   battery use to "Unrestricted" in Android's settings.

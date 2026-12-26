@@ -1769,6 +1769,9 @@ slash command and key of both terminal clients.
 The web interface shows every session of every machine that uses the database. Use it to
 watch a herd, read a session's history, decide escalations and change settings.
 
+`calu serve` runs it at <http://calu.localhost:8800/>; `calu serve --no-web` leaves it out. Start
+it on its own where no server runs, for example on a second machine that uses the same database:
+
 ```bash
 calu web          # prints http://calu.localhost:8800/ : sign in with the calu user password
 calu web --sudo   # the same, run as root on your behalf: Claude Code cannot reach the process
@@ -1796,13 +1799,14 @@ calu web --sudo   # the same, run as root on your behalf: Claude Code cannot rea
 
 - `calu web` takes its port on both loopback addresses (`127.0.0.1` and `::1`) and refuses to
   start when another program has it on either: a browser could reach that program instead,
-  under the same address. `calu serve` then goes on without its web
-  interface and says so, unless one of its `--web` options was given.
+  under the same address. `calu serve` then goes on without its web interface and says so,
+  unless one of its `--web` options was given.
 - `calu web` listens on the loopback interface only. Every user and every program of this
   machine can connect to that port (on WSL2 also the programs on Windows). Only the calu user
   password or the password of `calu web` keeps them out, not the port. Use it on a machine and
   network you trust. From another machine, reach it through an SSH tunnel
-  (`ssh -L 8800:127.0.0.1:8800 host`), not through a proxy.
+  (`ssh -L 8800:127.0.0.1:8800 host`), not through a proxy. The Android app reaches it through
+  its own SSH connection ([the app's web interface](extensions/android/README.md#the-web-interface)).
 - It accepts a change (a form, a decision, a setting, a WebSocket) only from its own pages:
   the host name must be `calu.localhost`, and the browser's `Origin` and `Sec-Fetch-Site`
   must say that the request comes from the interface itself. Another web site open in the
@@ -4901,7 +4905,7 @@ calu container status mydev --json       # one in detail: mounts, users, program
 calu container create mydev --folder ~/projects/shop --user dev    # a new one from Calu's image
 calu container add-user mydev dev --uid 1000 --gid 1000            # a user in an existing one
 calu container install mydev tmux        # tmux, bubblewrap (bwrap), socat or curl
-calu container serve mydev --user dev --projects /projects         # the server in tmux
+calu container serve mydev --user dev --projects /projects         # the server in tmux, without a web interface
 calu container serve mydev --status      # running, ended or none
 calu container serve mydev --stop        # Ctrl-C, wait for the clean end, close the session
 ```

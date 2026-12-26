@@ -385,9 +385,10 @@ calu resolve 31 deny --note "Do not touch the payment module; skip that item."
 ```
 
 The [Android app](extensions/android) lets you watch waiting steps, approve or deny
-escalations, review commits and uncommitted changes with comments on their lines, and start
-sessions over SSH without opening any ports or copying the database login off the server
-(early version, tested in an emulator so far).
+escalations, chat with a session, review commits and uncommitted changes with comments on
+their lines, and start sessions. For everything else it shows the web interface. It reaches
+the server through SSH alone: the server opens no port for it, and the database login stays
+there (early version, tested in an emulator so far).
 
 **ARC (Agent Relay Chat)** lets sessions — even across different harnesses and different
 machines sharing one database — exchange short IRC-style notices in named channels
@@ -600,11 +601,11 @@ session from several clients at once.
 - **[VSCode extension](extensions/vscode)** (recommended): multi-folder workspaces (up to
   8 parallel sessions), edit diffs, approval cards, inline code comments, editable checker
   instructions, ARC panel, and Remote-SSH / WSL / dev-container support.
-- **Web interface (`calu web`)**: live chat, New Session dialog with per-session harness
+- **Web interface (`calu web`)**: started by `calu serve`, on port 8800; live chat, New Session dialog with per-session harness
   selection, settings, herd overview, escalations, and ARC across every connected machine.
 - **Terminal UI (`calu attach`)**: full-screen Textual client, plus a plain line mode for
   pipes.
-- **[Android app](extensions/android)**: mobile approval and chat over SSH (emulator-tested);
+- **[Android app](extensions/android)**: mobile approval, chat and the web interface over SSH (emulator-tested);
   a debug build is on the pre-release
   [`android-app-latest`](https://github.com/kadeng/calu/releases/tag/android-app-latest).
 - **[PyCharm plugin](extensions/jetbrains)** and **ACP (`calu acp`)**: experimental.

@@ -216,7 +216,7 @@ The rest of the extension is tested by hand in the Cua desktop
 
 The app's toolchain (JDK, Android SDK, emulator) runs in a Docker container, so the
 development machine needs only Docker and `/dev/kvm`. Building the image accepts the Android
-SDK licences. None of this runs in CI.
+SDK licences. CI runs the JVM tests and builds the debug APK; what needs the emulator runs here only.
 
 ```bash
 extensions/android/scripts/dev.sh up                                # image and container
@@ -229,7 +229,8 @@ The end-to-end test runs the app in the emulator against the SSH box of `uitest/
 (sshd, `calu ide`, PostgreSQL, three scripted sessions), once without and once with a calu
 user password. It decides steps through the list and in the chat with a session, sends that
 session a message, starts a new session from the session list and reads the recorded turns of
-the session the new one replaced:
+the session the new one replaced. In the web interface of a real `calu web` it signs in, attaches
+a session in the live view and renames it:
 
 ```bash
 CALU_SSHBOX_NAME=calu-sshbox-android CALU_SSHBOX_PORT=56531 uitest/sshbox/run.sh
@@ -241,7 +242,7 @@ The bridge requests the app uses for its lists are tested in the database layer
 (`tests/db/test_ide_herd_db.py`); the chat uses the requests of the editor plugins
 (`tests/unit/test_ide_*.py`, `tests/db/test_ide_bridge_db.py`). What each layer covers is in
 `extensions/android/README.md`; the record of the runs and what was not tested is
-`agent/records/notes/test-plan.md`, sections AH and AW.
+`agent/records/notes/test-plan.md`, sections AH, AW and BY.
 
 ## Running a part of the suite, and running it faster (measured 2026-11-18)
 
@@ -286,11 +287,14 @@ for the disk (recreate it once: `docker compose up -d caludb --wait`).
 | `checks` | `ruff format --check`, `ruff check`, `pyrefly check`, then `pytest -m 'not live and not browser and not fuzz'` against a `postgres:18` service -- the unit and database layers |
 | `codalu` | In `lib/codalu`: the compiler `rust-toolchain.toml` pins, `cargo build --locked --release`, `cargo test`, `cargo clippy`, `cargo fmt --check`, the type checkers for TypeScript and Rust (`scripts/get-type-checkers.sh`) and the scenario tests (`python3 -m unittest discover -s tests`). Then Calu's unit tests that use Codalu, against the built program. In every other job these tests are skipped, because no program is there |
 | `browser` | `playwright install --with-deps chromium` (a runner has root, so it needs no `scripts/get-browser.sh`), then `pytest -m browser` |
-| `package` | `uv build`, then installs the wheel into a throwaway environment and runs `calu --version`, `calu protocol` and an import of the package data out of `site-packages` -- the check that D41 traded the single binary for |
+| `package` | `uv build`, then installs the wheel into a throwaway environment and runs `calu --version`, `calu protocol` and an import of the package data out of `site-packages` -- what calu reads at runtime has to be in the wheel |
 
 `.github/workflows/vscode-extension.yml` runs when the extension or the session protocol changes. It
 builds the extension, runs its unit tests, and runs its integration tests in a real VSCode
-(`extensions/vscode/scripts/test-in-docker.sh`).
+(`extensions/vscode/scripts/test-in-docker.sh`). `.github/workflows/android-app.yml` runs when the
+Android app or the Kotlin sources it shares with the PyCharm plugin change: it runs the JVM tests and builds
+the debug APK. From `main`, both put their file on a pre-release; `release.yml` calls both for a
+version tag.
 
 The live layer does not run in CI: it needs a logged-in `claude` and real model API keys, and it
 costs money, so it stays a local and manual check (see below).
