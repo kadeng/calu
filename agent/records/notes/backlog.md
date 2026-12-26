@@ -229,8 +229,6 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
 - RDS with IAM authentication (`docs/TESTING.md` item 26); rootless Docker; the Bedrock
   path of the automatic model choice.
 - `calu acp` driven by a real editor (Zed, JetBrains).
-- Publishing to PyPI: `release.yml` is inert until the owner creates the PyPI project and
-  the `pypi` GitHub environment.
 - The hand checks of `docs/TESTING.md` that only a person can do. The record lists which
   were open on 2026-11-20 (items 30 to 32, 46, 48, 49).
 

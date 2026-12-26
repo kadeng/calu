@@ -1533,6 +1533,9 @@ broken down or extended. Derived requirements and design decisions belong in
 
 145. C# (stated 2026-12-25, after Java was finished): "Yes, merge. Now C#"
 
+146. No package on PyPI (stated 2026-12-26, about what a release needs): "We don't need a pypi package, I
+    think." This changes requirement 24.
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go
