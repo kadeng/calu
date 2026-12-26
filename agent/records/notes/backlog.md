@@ -15,11 +15,10 @@ Nobody starts these on their own, also not as a part of other work.
 
 ## Scheduled after the honesty work
 
-1. **Temporary rules, step 6: the documentation.** Steps 1 to 5 are built and tried in the
-   Cua desktop. `DOCUMENTATION.md` still lacks the `/rule` commands, `calu rule`, the
-   settings pane and card, the rule field of the escalation dialogs and
-   `built_in_rules.*`; the extension specs lack the new protocol fields. Design:
-   `temporary-rules-design.md`.
+1. **Dev containers, steps B3 and B4** (requirements 96 and 97, `PLAN.md` D324: part of the first release). Not built: a
+   devcontainer that is joined again after a rebuild (`calu container init`, `dev-containers-design.md` section 6), and the
+   host's `calu web` and `calu attach` reaching a container's sessions live. The skill of `calu wizard` says to run
+   `calu container join` again after every rebuild.
 2. **Stopping and resuming sessions** (the owner's report of 2026-11-27): "Did you test
    and improve session stop and resume behavior? Both if an escalation times out or when a
    calu serve process was ended and started again, sessions in the IDE had issues to
@@ -300,9 +299,8 @@ code or work to a central place than the case is worth. They are on the local br
     resume there with a separate "New conversation" would be the same everywhere; it waits for the owner.
   - `/honesty` in the terminal client changes the stored setting; the other clients change the conversation's only.
   - The PyCharm plugin has the old order of values for `/honesty` and the old text of the level Unchecked (dormant).
-- `AGENTS.md` files in subdirectories, and for a session started in a subdirectory the one of the
-  repository's root, are not given to calu's own agent. Claude Code reads both; it cuts a long one
-  in a subdirectory (40,000 to 200,000 characters, by its documentation) and calu does not notice.
+- Claude Code cuts a long `AGENTS.md` in a subdirectory (40,000 to 200,000 characters, by its documentation), and calu does
+  not notice. calu's own agent is told to read such a file and gets those above the project directory (2026-12-26).
 - The question about a changed decoy file is a tracked background task (`decoy_watch`), so a chat that opens
   meanwhile waits up to two minutes for the history. The question about AGENTS.md had the same defect.
 - `/model default` for a stopped session of calu's own agent keeps the model of its last run

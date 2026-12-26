@@ -79,6 +79,50 @@ def test_calus_own_agent_gets_the_file_up_to_the_limit(tmp_path: Path) -> None:
     assert "400,001 bytes" in get("pydantic_ai").unread_instructions(tmp_path, Config())
 
 
+def test_calus_own_agent_gets_the_files_above_a_subdirectory(tmp_path: Path) -> None:
+    """A session in a subdirectory has the rules at the top of the repository, before its own.
+
+    A file above the repository is another project's, a directory's CLAUDE.md counts only
+    without an AGENTS.md beside it, and an empty `.git` makes no repository.
+    """
+    repository = tmp_path / "repository"
+    package = repository / "libs" / "package"
+    package.mkdir(parents=True)
+    (tmp_path / "AGENTS.md").write_text("Rule of another project.", encoding="utf-8")
+    (tmp_path / ".git").mkdir()
+    (repository / "AGENTS.md").write_text("Rule at the top.", encoding="utf-8")
+    (repository / "CLAUDE.md").write_text("Rule for Claude alone.", encoding="utf-8")
+    (package.parent / "CLAUDE.md").write_text("Rule in between.", encoding="utf-8")
+    (package / "AGENTS.md").write_text("Rule of the package.", encoding="utf-8")
+    only = "# Instructions of this project (AGENTS.md)\n\nRule of the package."
+    assert project_instructions(package) == only
+
+    (repository / ".git").write_text("gitdir: elsewhere", encoding="utf-8")  # as in a worktree
+    assert project_instructions(package) == (
+        "# Instructions of this project (../../AGENTS.md)\n\nRule at the top.\n\n"
+        "# Instructions of this project (../CLAUDE.md)\n\nRule in between.\n\n" + only
+    )
+    assert get("pydantic_ai").unread_instructions(package, Config()) == ""
+
+
+def test_calus_own_agent_names_an_unreadable_file_above_a_subdirectory(tmp_path: Path) -> None:
+    """The rules at the top may not be missing without a word, and the others still arrive."""
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "HEAD").write_text("ref: refs/heads/main", encoding="utf-8")
+    package = tmp_path / "package"
+    package.mkdir()
+    (package / "AGENTS.md").write_text("Rule of the package.", encoding="utf-8")
+    (tmp_path / "AGENTS.md").symlink_to(tmp_path / "gone.md")
+    problem = get("pydantic_ai").unread_instructions(package, Config())
+    assert problem == "../AGENTS.md is a link to a file that does not exist."
+    assert project_instructions(package).endswith("Rule of the package.")
+    (tmp_path / "AGENTS.md").unlink()
+    write(tmp_path / "AGENTS.md", project_docs.MAX_DOC_BYTES + 1)
+    assert "../AGENTS.md has 400,001 bytes" in get("pydantic_ai").unread_instructions(
+        package, Config()
+    )
+
+
 def test_claude_code_reads_agents_md_only_without_a_claude_md(tmp_path: Path) -> None:
     """A long AGENTS.md that Claude Code does not read anyway is not reported as cut off, but
     that it is not read is a warning, unless CLAUDE.md names it or is the same file."""

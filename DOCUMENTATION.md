@@ -832,6 +832,10 @@ file when a session starts:
 Antigravity CLI by itself cuts a file after 24,000 bytes. Calu passes such a file on in full, so
 its limit doesn't matter in a Calu session.
 
+If you start Calu's own agent in a subdirectory of a repository, it also gets the `AGENTS.md` of each
+directory from the top of the repository down to yours, or the `CLAUDE.md` where a directory has no
+`AGENTS.md`. For files in the directories below, it is told to read their `AGENTS.md` first.
+
 If the agent would miss something, or the file can't be read, every client shows an error with the
 file, its length and what to do, and asks you to choose:
 
@@ -2421,6 +2425,68 @@ calu rules list                    # the rules in effect
   starts on this machine. Most projects are therefore better off without allow rules.
 - While code honesty is enforced and the honesty state is not clean, the command checker also
   judges a command that an allow rule covers.
+
+### Temporary rules
+
+Sometimes a rule should hold for an afternoon and not for good: the agent may use the staging
+database while you debug it, or must ask before it touches a directory somebody else works on. A
+temporary rule is a sentence in your own words. The checkers read it after their instructions, and it
+wins where the two contradict each other. It ends by itself.
+
+```
+/rule 2h The agent may run the migration script against the staging database.
+/rule 3d --project Ask a person before any change to `migrations/`.
+```
+
+Only a person can add a rule. It needs the Calu user login, which the agent does not have, and the agent
+is never told which rules count.
+
+| | |
+|---|---|
+| Read by | the command, edit and changeset checkers; not by the subagent and honesty checkers |
+| Lasts | `30m`, `12h`, `3d`: 1 minute to 7 days; 1 day if you give no duration |
+| Counts for | this conversation, also after a resume. `--project` makes it count for the project, `--global` for every project |
+| Length | up to 1,000 characters |
+
+For more than 7 days, put the rule into the [checker instructions](#example-instructions).
+
+| Where | Add | List | End early |
+|---|---|---|---|
+| Chat in VSCode and `calu web`, `calu attach` | `/rule [duration] [--project \| --global] <text>` | `/rules` | `/rule-remove <id>` |
+| Terminal | `calu rule add` | `calu rule list`, with `--all` also the ended ones | `calu rule remove <id>` |
+| Settings of VSCode and `calu web` | "Temporary rules" | the same place | the same place |
+
+`calu attach --plain` prints the `calu rule` command for you to run. In a terminal you name the session, or
+leave it out for the one in the current directory:
+
+```bash
+calu rule add --for 3d --project shop "Ask a person before any change to migrations/."
+calu rule list
+```
+
+**From an escalation.** When a checker asks you about a step, it can suggest a rule that would have
+settled the question. The suggestion stands in a text field below Allow and Deny in VSCode and
+`calu web`. You can change it or write your own. It is added only if you tick **Create this temporary
+rule**; Allow alone never adds one. `calu attach` shows the suggestion as a `/rule` command.
+
+**What a rule cannot do.** It speaks to the checkers, so it does not change a step that is decided
+before they are asked: by your allow and deny lists, or by Calu's built-in rules. The built-in rules
+make these steps ask a person:
+
+| Setting | The step |
+|---|---|
+| `built_in_rules.calu_commands` | runs `calu` itself, which could decide the agent's own escalations |
+| `built_in_rules.calu_container` | names Calu's database container |
+| `built_in_rules.calu_files` | reads or writes Calu's configuration or state |
+| `built_in_rules.decoys` | touches a decoy folder; off, Calu places and watches none |
+| `built_in_rules.worktree_force_remove` | removes a git worktree by force, with its uncommitted work |
+
+All are on. If the agent works on Calu itself, switch one off for that project, and a temporary rule can
+then allow such steps:
+
+```bash
+calu config set built_in_rules.calu_commands false --project calu
+```
 
 ### Test triggers
 

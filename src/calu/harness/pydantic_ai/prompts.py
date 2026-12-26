@@ -13,6 +13,8 @@ You are a software engineer working in the user's repository. You work with the 
 given; every path is relative to the project directory.
 
 - Read a file before you change it. Keep a change small, and check it: run the tests.
+- A directory below the project directory can have an `AGENTS.md` of its own. Read it before you
+  change something there; for that directory it goes before the project's instructions.
 - Ask with `ask_user` when the task can be read in more than one way and the difference matters.
 - If a call is refused, do not look for a way around it.
 - Report what you did and saw, briefly. Say so when something failed or was not tested.
@@ -29,19 +31,21 @@ def project_instructions(workspace: Path) -> str:
         workspace: The project directory.
 
     Returns:
-        A section with `AGENTS.md`, or `CLAUDE.md` where there is none, cut after
-        `project_docs.MAX_DOC_BYTES`; "" if the project has neither or the file cannot be read.
-        `unread_instructions` says so beforehand in the last two cases.
+        A section for each of `_instruction_files`, the most general first, each cut after
+        `project_docs.MAX_DOC_BYTES`; "" if there is no such file. A file that cannot be read is
+        left out. `unread_instructions` tells a person beforehand what is cut or left out.
     """
-    name = _instruction_file(workspace)
-    try:
-        data = (workspace / name).read_bytes()
-    except OSError:
-        return ""
-    text = data[: project_docs.MAX_DOC_BYTES].decode(errors="replace")
-    if len(data) > project_docs.MAX_DOC_BYTES:
-        text += f"\n\n[cut here; read the rest in {name}]"
-    return f"# Instructions of this project ({name})\n\n{text}"
+    sections: list[str] = []
+    for name in _instruction_files(workspace):
+        try:
+            data = (workspace / name).read_bytes()
+        except OSError:
+            continue
+        text = data[: project_docs.MAX_DOC_BYTES].decode(errors="replace")
+        if len(data) > project_docs.MAX_DOC_BYTES:
+            text += f"\n\n[cut here; read the rest in {name}]"
+        sections.append(f"# Instructions of this project ({name})\n\n{text}")
+    return "\n\n".join(sections)
 
 
 def unread_instructions(workspace: Path) -> str:
@@ -55,20 +59,36 @@ def unread_instructions(workspace: Path) -> str:
     """
     limit = project_docs.MAX_DOC_BYTES
     beyond = f"the agent gets only the first {limit:,}"
-    return project_docs.unread(workspace, (_instruction_file(workspace),), limit, beyond)
+    return project_docs.unread(workspace, _instruction_files(workspace), limit, beyond)
 
 
-def _instruction_file(workspace: Path) -> str:
-    """Return the file the agent takes its instructions from.
+def _instruction_files(workspace: Path) -> list[str]:
+    """Find the files the agent takes its instructions from.
+
+    A session can start in a subdirectory of a repository, whose rules are in the file at the
+    top. So the files of the directories in between count too.
 
     Args:
         workspace: The project directory.
 
     Returns:
-        "AGENTS.md" if there is one, also one that is a broken link, else "CLAUDE.md".
+        For each directory from the top of the git repository down to `workspace`: `AGENTS.md`,
+        also one that is a broken link, or else `CLAUDE.md` if there is one. The names are
+        relative to `workspace` ("../AGENTS.md"). Outside a repository only `workspace` counts.
     """
-    agents = workspace / "AGENTS.md"
-    return "AGENTS.md" if agents.exists() or agents.is_symlink() else "CLAUDE.md"
+    directory = workspace.absolute()
+    inside = [directory, *directory.parents]
+    # As for git, a directory `.git` without a HEAD is no repository; a worktree has a file.
+    marks = [path / ".git" for path in inside]
+    top = next((n for n, git in enumerate(marks) if git.is_file() or (git / "HEAD").exists()), 0)
+    names: list[str] = []
+    for level in range(top, -1, -1):
+        for name in ("AGENTS.md", "CLAUDE.md"):
+            path = inside[level] / name
+            if path.exists() or path.is_symlink():
+                names.append("../" * level + name)
+                break
+    return names
 
 
 def build_system_prompt(workspace: Path, system_append: str = "") -> str:

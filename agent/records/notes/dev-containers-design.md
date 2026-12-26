@@ -1,6 +1,8 @@
 # Persistent dev containers: design (requirement 96)
 
-Not built. This note is the concept the owner asked for on 2026-12-03. The owner answered
+The keys in the database and scenario 1 are built (steps 0 and 1 of section 10; `PLAN.md` D325, D329, D334). Scenario 2
+(section 6) and live access from the host (step 4) are not. Step 5 has no object any more, because a session starts no
+language server. This note is the concept the owner asked for on 2026-12-03. The owner answered
 its six questions the same day (section 12) and ratified the plan for the checker keys
 (section 14.6); the text below follows the answers. Nothing in it waits for the owner.
 
