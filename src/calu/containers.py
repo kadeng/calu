@@ -730,15 +730,16 @@ ROOT_HOME = "/usr/local/lib/calu"
 
 
 def codalu_script(home: str) -> str:
-    """Build the shell script that puts a copied codalu program into a container's calu.
+    """Build the shell script that puts copied programs into a container's calu.
 
-    The script expects the program at `<home>/codalu.new` and the protocol version calu
-    speaks as its first argument. It asks the Python of calu's environment
-    (`<home>/calu/bin/python`) for calu's package directory, moves the program there as
-    `_bin/codalu` with mode 755 and runs `codalu protocol-version`. If the program does
-    not start or answers with another version, it removes the program again, says why and
-    exits with 1. A program built on the host may not start in a container with an older C
-    library or another processor.
+    The script expects a copy of the host's `_bin` at `<home>/codalu.new`: codalu, and the
+    type checkers it asks, if the host has them. Its first argument is the protocol version
+    calu speaks. It asks the Python of calu's environment (`<home>/calu/bin/python`) for
+    calu's package directory, replaces `_bin` there, lets every user read and start what is
+    in it, and runs `codalu protocol-version`. If codalu does not start or answers with
+    another version, it removes `_bin` again, says why and exits with 1. A program built on
+    the host may not start in a container with an older C library or another processor. The
+    copy is removed in every case.
 
     Args:
         home: The directory of root's installation; `ROOT_HOME` outside tests.
@@ -748,14 +749,15 @@ def codalu_script(home: str) -> str:
     """
     return f"""set -e
 new={shlex.quote(home)}/codalu.new
+trap 'rm -rf "$new"' EXIT
 python={shlex.quote(home)}/calu/bin/python
-package=$("$python" -c 'import calu, os; print(os.path.dirname(calu.__file__))')
-install -d -m 755 "$package/_bin"
-install -m 755 "$new" "$package/_bin/codalu"
-rm -f "$new"
-found=$("$package/_bin/codalu" protocol-version 2>&1) || found="it does not start here: $found"
+bin=$("$python" -c 'import calu, os; print(os.path.dirname(calu.__file__))')/_bin
+rm -rf "$bin"
+cp -R "$new" "$bin"
+chmod -R u=rwX,go=rX "$bin"
+found=$("$bin/codalu" protocol-version 2>&1) || found="it does not start here: $found"
 if [ "$found" != "$1" ]; then
-    rm -f "$package/_bin/codalu"
+    rm -rf "$bin"
     echo "codalu was not put into calu: $found (calu speaks protocol version $1)."
     echo "A session here judges every changed file whole."
     exit 1
@@ -768,7 +770,8 @@ def codalu_steps(name: str, program: Path | None, version: int) -> tuple[list[St
     """Build steps 3b and 3c: the host's codalu program copied into the container's calu.
 
     Step 3 tells `install.sh` not to build the program in the container (`install_step`).
-    The host's program is copied instead and checked in the container (`codalu_script`).
+    The host's program is copied instead, with the type checkers `install.sh` put beside it,
+    and checked in the container (`codalu_script`).
     Neither step stops a join: without the program a session works, and judges every
     changed file whole.
 
@@ -791,8 +794,8 @@ def codalu_steps(name: str, program: Path | None, version: int) -> tuple[list[St
     return [
         Step(
             "3b",
-            f"copy the host's codalu program into {name}",
-            ("docker", "cp", str(program), f"{name}:{ROOT_HOME}/codalu.new"),
+            f"copy the host's codalu program and its type checkers into {name}",
+            ("docker", "cp", str(program.parent), f"{name}:{ROOT_HOME}/codalu.new"),
             fatal=False,
         ),
         Step(

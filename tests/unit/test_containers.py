@@ -530,7 +530,12 @@ def test_a_join_copies_the_hosts_codalu_program_after_the_installation() -> None
     plan = containers.plan_join(fresh, given(fresh, install_missing=True, codalu=program))
     assert numbers(plan) == ["2", "3", "3b", "3c", "3a", "4", "6"]
     copy, check = plan.steps[2:4]
-    assert copy.args == ("docker", "cp", str(program), "mydev:/usr/local/lib/calu/codalu.new")
+    assert copy.args == (
+        "docker",
+        "cp",
+        str(program.parent),
+        "mydev:/usr/local/lib/calu/codalu.new",
+    )
     assert check.args == (
         "docker", "exec", "-u", "root", "mydev",
         "sh", "-c", containers.codalu_script("/usr/local/lib/calu"), "sh", "7",
@@ -552,8 +557,9 @@ def codalu_home(tmp_path: Path, program: str, old: str | None = None) -> Path:
     """Make up root's installation of calu with a copied codalu program beside it.
 
     Side effects: writes below `tmp_path`: `home/calu/bin/python`, a shell script that
-    prints the package directory `home/package`; `home/codalu.new`, a shell script with
-    the body `program`; and, if `old` is given, `home/package/_bin/codalu` with that text,
+    prints the package directory `home/package`; `home/codalu.new`, the copied programs:
+    `codalu`, a shell script with the body `program`, and `typescript/tsc`, both for their
+    owner only; and, if `old` is given, `home/package/_bin/codalu` with that text,
     as an earlier join left it.
 
     Args:
@@ -571,7 +577,11 @@ def codalu_home(tmp_path: Path, program: str, old: str | None = None) -> Path:
     python = home / "calu" / "bin" / "python"
     python.write_text(f'#!/bin/sh\necho "{package}"\n')
     python.chmod(0o755)
-    (home / "codalu.new").write_text(f"#!/bin/sh\n{program}\n")
+    copied = home / "codalu.new"
+    (copied / "typescript").mkdir(parents=True)
+    for name, text in (("codalu", f"#!/bin/sh\n{program}\n"), ("typescript/tsc", "tsc")):
+        (copied / name).write_text(text)
+        (copied / name).chmod(0o700)
     if old is not None:
         (package / "_bin").mkdir()
         (package / "_bin" / "codalu").write_text(old)
@@ -598,15 +608,18 @@ def put_codalu(home: Path, version: str) -> subprocess.CompletedProcess[str]:
 
 def test_step_3c_puts_a_program_that_answers_into_calus_package(tmp_path: Path) -> None:
     """The script of step 3c, run for real with `sh`: a copied program that answers with
-    calu's protocol version ends up as `_bin/codalu` of calu's package, executable, in the
-    place of an earlier one, and the copy beside the installation is gone."""
+    calu's protocol version ends up as `_bin/codalu` of calu's package, in the place of an
+    earlier one, with the type checkers beside it, all for every user to start. The copy
+    beside the installation is gone."""
     home = codalu_home(tmp_path, "echo 7", old="an earlier program")
     done = put_codalu(home, "7")
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout == "codalu is in calu's package (protocol version 7)\n"
     program = home / "package" / "_bin" / "codalu"
     assert program.read_text() == "#!/bin/sh\necho 7\n"
-    assert program.stat().st_mode & 0o777 == 0o755
+    checker = program.parent / "typescript" / "tsc"
+    assert checker.read_text() == "tsc"
+    assert {path.stat().st_mode & 0o777 for path in (program, checker, checker.parent)} == {0o755}
     assert not (home / "codalu.new").exists()
 
 
@@ -633,7 +646,7 @@ def test_step_3c_leaves_no_program_that_calu_cannot_use(
     done = put_codalu(home, "7")
     assert done.returncode == 1
     assert done.stdout == f"{said}\nA session here judges every changed file whole.\n"
-    assert not (home / "package" / "_bin" / "codalu").exists()
+    assert not (home / "package" / "_bin").exists()
     assert not (home / "codalu.new").exists()
 
 

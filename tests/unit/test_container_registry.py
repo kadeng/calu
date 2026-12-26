@@ -211,7 +211,7 @@ def test_upgrade_copies_this_machines_codalu_program_into_the_container_again(
     version = str(NEW_PROTOCOL)
     script = containers.codalu_script("/usr/local/lib/calu")
     assert commands[install + 1 : install + 3] == [
-        ["docker", "cp", str(program), "up:/usr/local/lib/calu/codalu.new"],
+        ["docker", "cp", str(program.parent), "up:/usr/local/lib/calu/codalu.new"],
         ["docker", "exec", "-u", "root", "up", "sh", "-c", script, "sh", version],
     ]
     assert not any("down" in " ".join(args[:6]) and "cp" in args for args in commands)
