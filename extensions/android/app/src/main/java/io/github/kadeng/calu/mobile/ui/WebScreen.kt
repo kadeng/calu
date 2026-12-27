@@ -15,6 +15,7 @@ import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebStorage
@@ -99,10 +100,15 @@ fun WebScreen(access: WebAccess, onClose: () -> Unit, notices: @Composable () ->
     }
     // An empty page is opened to leave: the page on screen can ask first, and stays if the user says so.
     var leaving by remember { mutableStateOf(false) }
-    val leave = {
-        leaving = true
-        view?.loadUrl(EMPTY_PAGE)
-        Unit
+    val leave: () -> Unit = {
+        if (page == null) {
+            // Nothing was typed yet, and the first page may just be on its way over an empty one.
+            signOut {}
+            onClose()
+        } else {
+            leaving = true
+            view?.loadUrl(EMPTY_PAGE)
+        }
     }
     var signIn by remember { mutableStateOf<WebView?>(null) }
     var signedInAt by remember { mutableLongStateOf(-SIGN_IN_AGAIN_MS) }
@@ -111,20 +117,25 @@ fun WebScreen(access: WebAccess, onClose: () -> Unit, notices: @Composable () ->
      * Sign in again, and load the shown page again if [reload] is true. Nothing happens without a
      * password, while the last sign-in goes on or after it was refused, and within
      * [SIGN_IN_AGAIN_MS] after the last one, so that a login that does not hold is not asked for in a loop.
+     * A sign-in that `calu web` did not answer is given up, and the next call begins another one.
      */
     fun signInAgain(context: Context, reload: Boolean) {
         val now = SystemClock.elapsedRealtime()
         // Before the first page the first sign-in is still on its way.
         if (page == null || access.password == null || signIn != null || now - signedInAt < SIGN_IN_AGAIN_MS) return
         signedInAt = now
+        val giveUp = {
+            // Not from within its own callback.
+            signIn?.let { it.post { it.destroy() } }
+            signIn = null
+        }
         val hidden = webView(
             context, address, access.identity,
             onPage = {
-                // Not from within its own callback.
-                signIn?.let { it.post { it.destroy() } }
-                signIn = null
+                giveUp()
                 if (reload) view?.reload()
             },
+            onFailed = giveUp,
         )
         signIn = hidden
         hidden.openPage(access, "/")
@@ -236,6 +247,7 @@ private fun signOut(done: () -> Unit) {
  *   sign-in, and with [EMPTY_PAGE].
  * @param onSignedOut Called when `calu web` answers a page or a request of a page with "not signed in":
  *   true if its sign-in page stands in place of the page.
+ * @param onFailed Called when a page could not be loaded: nothing answered, or the server reports an error of its own.
  * @param onChoose Called when a page asks for files, with the callback for the chosen ones and
  *   the intent that lets the user choose. It returns whether the question was asked.
  */
@@ -246,6 +258,7 @@ private fun webView(
     identity: WebIdentity,
     onPage: (String) -> Unit,
     onSignedOut: (Boolean) -> Unit = {},
+    onFailed: () -> Unit = {},
     onChoose: (ValueCallback<Array<Uri>>, Intent) -> Boolean = { _, _ -> false },
 ) = WebView(context).apply {
     // Without a size of its own the view "wraps its content", and a page's `vh` lengths are then 0.
@@ -296,6 +309,11 @@ private fun webView(
             if (response.statusCode == 401 && request.method == "GET" && request.url.path != ICON_PATH) {
                 onSignedOut(request.isForMainFrame)
             }
+            if (response.statusCode >= 500 && request.isForMainFrame) onFailed()
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (request.isForMainFrame) onFailed()
         }
 
         private var signingIn = false

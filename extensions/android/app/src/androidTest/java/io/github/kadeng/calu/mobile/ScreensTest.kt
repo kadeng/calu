@@ -354,6 +354,43 @@ class ScreensTest {
     }
 
     @Test
+    fun aQuestionWhoseSessionIsGoneCanStillBeRead() {
+        val questions = listOf(question("Which greeting?", "Hello", "Good day"), question("Which checks?", "lint"))
+        online(FakeHerd().apply { open.add(escalation(1, unanswerable = true, questions = questions)) })
+        compose.onNodeWithTag(Tags.escalation(1)).performClick()
+        compose.await(Tags.DISMISS)
+        for (text in listOf("Which greeting?", "Which checks?")) compose.onNodeWithText(text).assertIsDisplayed()
+        compose.onAllNodesWithTag(Tags.ANSWER).assertCountEquals(0)
+    }
+
+    @Test
+    fun aCommentThatIsBeingWrittenIsThereAfterALookAtAStep() {
+        val herd = FakeHerd().apply {
+            holdsAnEdit()
+            review!!.commits += CommitInfo("1a2b3c4d", "Count the jobs", "Ada", System.currentTimeMillis() / 1000 - 7200)
+            review!!.changes["1a2b3c4d"] = listOf(reviewFile("app/jobs.py", "return 1\n", "return 2\n"))
+        }
+        val controller = online(herd)
+        openChat()
+        compose.await(Tags.OPEN_REVIEW)
+        compose.onNodeWithTag(Tags.OPEN_REVIEW).performClick()
+        compose.await(Tags.commit("1a2b3c4d"))
+        compose.onNodeWithTag(Tags.commit("1a2b3c4d")).performClick()
+        compose.await(Tags.REVIEW_DIFFS)
+        compose.onNodeWithText("1 + return 2", useUnmergedTree = true).performClick()
+        compose.type(compose.onNodeWithTag(Tags.COMMENT_TEXT), "Why 2?")
+
+        // As a tap on its notification does.
+        compose.runOnUiThread { herd.add(escalation(7)) }
+        compose.waitUntil(5_000) { controller.state.value.waiting.any { it.id == 7 } }
+        compose.runOnUiThread { controller.openStep(7) }
+        compose.await(Tags.ALLOW)
+        compose.runOnUiThread { controller.closeStep() }
+        compose.await(Tags.COMMENT_TEXT)
+        compose.onNodeWithTag(Tags.COMMENT_TEXT).assertTextContains("Why 2?")
+    }
+
+    @Test
     fun theCommandAndTheButtonsAreOnScreenWhileTheNoteIsWritten() {
         val herd = FakeHerd().apply { open.add(escalation(1, about = "git push origin main")) }
         online(herd)

@@ -925,6 +925,9 @@ class ControllerTest {
     @Test
     fun aChangedHostKeyIsAnnouncedAndGetsNoPasswordByItself() = runTest {
         val (controller, connector, first) = unlocked(FakeHerd("secret"))
+        controller.openWeb()
+        runCurrent()
+        assertEquals("secret", controller.state.value.web!!.password)
         first.fail("the network changed")
         runCurrent()
         connector.failure = ChangedHostKey(HOST_KEY, "SHA256:other")
@@ -932,6 +935,7 @@ class ControllerTest {
         runCurrent()
         val asked = Link.HostKey("SHA256:other", previous = HOST_KEY)
         assertEquals(listOf<Link>(asked), notifier.needed)
+        assertNull("the web interface would sign in there by itself", controller.state.value.web)
 
         // Trusting the key is no consent to send the password there.
         settings.trustHostKey("box", 22, HOST_KEY)

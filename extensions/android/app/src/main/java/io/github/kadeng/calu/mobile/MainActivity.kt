@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.provider.Settings
 import android.view.View
 import android.view.WindowInsets
@@ -38,6 +39,7 @@ import io.github.kadeng.calu.mobile.notify.stepOf
 import io.github.kadeng.calu.mobile.ui.CaluScreen
 import io.github.kadeng.calu.mobile.ui.LockCard
 import io.github.kadeng.calu.mobile.ui.LockScreen
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -70,8 +72,11 @@ class MainActivity : ComponentActivity() {
     /** What Android said about the last check; "" for nothing. */
     private var failure by mutableStateOf("")
 
-    /** True while Android's check is on the screen. */
-    private var asking = false
+    /** Takes Android's check off the screen; null while none is there. */
+    private var asking: CancellationSignal? = null
+
+    /** Whether the app was open since this activity was made. Its screens are built only then, see [onCreate]. */
+    private var opened by mutableStateOf(false)
 
     /** Whether the check is to be asked for when the locked app is next on the screen; it is not asked for in a loop. */
     private var due = true
@@ -100,7 +105,8 @@ class MainActivity : ComponentActivity() {
         screens = ComposeView(this).apply {
             setViewTreeLifecycleOwner(screensOwner)
             setContent {
-                CaluScreen(controller, notificationsAllowed, ::allowNotifications) {
+                // Built while the app is locked, a dialog of the screens would open a window above the lock screen.
+                if (opened) CaluScreen(controller, notificationsAllowed, ::allowNotifications) {
                     val state by lock.state.collectAsState()
                     LockCard(state, ::chooseLock) { startActivity(Intent(DevicePolicyManager.ACTION_SET_NEW_PASSWORD)) }
                 }
@@ -124,11 +130,13 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { controller.state.map { it.tab }.distinctUntilChanged().collect { follow() } }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                controller.state.map { it.link is Link.Online }.distinctUntilChanged().collect { online ->
-                    if (!online) return@collect
+                val online = controller.state.map { it.link is Link.Online }
+                combine(online, lock.state) { isOnline, lock -> isOnline to lock.locked }.distinctUntilChanged().collect { (isOnline, locked) ->
+                    if (!isOnline) return@collect
                     // On screen here, which is when Android lets an app start a foreground service.
                     WatchService.start(this@MainActivity)
-                    if (!mayNotify()) askForPermission()
+                    // Android's question would take the place of its check.
+                    if (!locked && !mayNotify()) askForPermission()
                 }
             }
         }
@@ -141,6 +149,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun follow() {
         val state = lock.state.value
+        if (!state.locked) opened = true
         val left = if (state.locked) View.INVISIBLE else View.VISIBLE
         if (screens.visibility != left) {
             screens.visibility = left
@@ -158,13 +167,20 @@ class MainActivity : ComponentActivity() {
         controller.setVisible(!state.locked && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
     }
 
-    /** Ask for Android's check, and run [then] if the user passes. Does nothing while it is asked for. */
+    /**
+     * Ask for Android's check, and run [then] if the user passes. It takes the place of a check that was asked for
+     * before: Android may have dropped that one without an answer, and "Unlock" has to work all the same.
+     */
     private fun check(title: String, then: () -> Unit) {
-        if (asking) return
-        asking = true
+        val before = asking
+        val cancel = CancellationSignal()
+        asking = cancel
+        before?.cancel()
         failure = ""
-        (application as CaluApp).prompt.ask(this, title) { passed, why ->
-            asking = false
+        (application as CaluApp).prompt.ask(this, title, cancel) { passed, why ->
+            // An answer to the check before counts for nothing.
+            if (asking !== cancel) return@ask
+            asking = null
             failure = why
             if (passed) then()
             follow()
@@ -196,12 +212,15 @@ class MainActivity : ComponentActivity() {
     /** Android's questions and pickers with an answer for the app are opened here, a link in the browser is not. */
     @Deprecated("Deprecated in ComponentActivity, which still opens everything here")
     override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
-        if (requestCode >= 0) lock.picking()
         @Suppress("DEPRECATION")
         super.startActivityForResult(intent, requestCode, options)
+        // Not before: if the phone has nothing that opens the intent, the line above throws.
+        if (requestCode >= 0) lock.picking()
     }
 
     override fun onStart() {
+        // First: from here on the screens are drawn, and beside another app without onResume.
+        lock.shown()
         super.onStart()
         notificationsAllowed = mayNotify()
         if (controller.state.value.link is Link.Online) controller.refresh()
@@ -212,7 +231,8 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) window.clearFlags(FLAG_SECURE)
         lock.shown()
         follow()
-        if (due && lock.state.value.locked) unlock()
+        // Not over a check that goes on: on some phones the PIN is entered on a screen that hides the app.
+        if (due && lock.state.value.locked && asking == null) unlock()
         due = false
     }
 

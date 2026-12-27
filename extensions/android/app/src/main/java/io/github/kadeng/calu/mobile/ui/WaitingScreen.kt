@@ -43,6 +43,7 @@ import io.github.kadeng.calu.mobile.app.AppState
 import io.github.kadeng.calu.mobile.app.Drafts
 import io.github.kadeng.calu.mobile.app.OpenStep
 import io.github.kadeng.calu.mobile.herd.Decision
+import io.github.kadeng.calu.logic.neutraliseBidi
 
 /**
  * The list of the steps that wait for a decision. A tap opens the view of one ([StepScreen]).
@@ -208,6 +209,9 @@ private fun Content(step: OpenStep, enabled: Boolean, drafts: Drafts, onDecide: 
             Text("Claude asks", style = MaterialTheme.typography.titleSmall)
         }
         if (escalation.unanswerable) {
+            for (question in escalation.questions) {
+                SelectionContainer { Text(neutraliseBidi(question.question), style = MaterialTheme.typography.bodyMedium) }
+            }
             Text(
                 "The session of this step is gone, so a decision reaches nobody. " +
                     "Dismiss it to take it off the list.",

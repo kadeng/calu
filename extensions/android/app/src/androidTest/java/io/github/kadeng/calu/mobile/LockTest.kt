@@ -2,6 +2,7 @@ package io.github.kadeng.calu.mobile
 
 import android.Manifest
 import android.content.Context
+import android.os.CancellationSignal
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -68,8 +69,12 @@ class LockTest {
 
         override fun canAsk() = secure
 
-        override fun ask(context: Context, title: String, onResult: (Boolean, String) -> Unit) {
+        /** How many checks were taken off the screen. */
+        var cancelled = 0
+
+        override fun ask(context: Context, title: String, cancel: CancellationSignal, onResult: (Boolean, String) -> Unit) {
             asked += title
+            cancel.setOnCancelListener { cancelled++ }
             answer = { passed, why ->
                 answer = null
                 onResult(passed, why)
@@ -285,6 +290,81 @@ class LockTest {
         compose.waitUntil(10_000) { keyboardIsOpen() }
         instrumentation.sendStringSync("pwd")
         compose.waitUntil(5_000) { shell.typed == "pwd" }
+    }
+
+    /** Android makes the activity anew after it ended it for lack of memory; the shell and the question outlive it. */
+    @Test
+    fun aDialogThatIsBuiltAnewDoesNotOpenAboveTheLock() {
+        start()
+        answer(passed = true)
+        compose.onNodeWithTag(Tags.TAB_TERMINAL).performClick()
+        compose.waitUntil(5_000) { controller.terminal.state.value.phase == ShellPhase.Running }
+        val shell = herd.shells.opened.single()
+        instrumentation.runOnMainSync { controller.terminal.paste("rm -r a\nrm -r b\n") }
+        compose.waitUntil(5_000) { readable("Paste 2 lines?") }
+
+        activity.moveToState(Lifecycle.State.CREATED)
+        activity.recreate()
+        activity.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        assertTrue(readable("calu is locked"))
+        assertFalse(shows(Tags.CONFIRM))
+        assertEquals("", shell.typed)
+
+        answer(passed = true)
+        compose.waitUntil(5_000) { readable("Paste 2 lines?") }
+        compose.onNodeWithTag(Tags.CONFIRM).performClick()
+        compose.waitUntil(5_000) { "rm -r b" in shell.typed }
+    }
+
+    /** In the background the screen goes on holding the picture of the terminal, which is given up meanwhile. */
+    @Test
+    fun aTerminalThatEndsBehindTheLockLeavesTheAppUsable() {
+        start()
+        answer(passed = true)
+        compose.onNodeWithTag(Tags.TAB_TERMINAL).performClick()
+        compose.waitUntil(5_000) { controller.terminal.state.value.phase == ShellPhase.Running }
+        herd.shells.opened.single().say("a screen of the old server\r\n")
+        compose.waitUntil(5_000) { "old server" in terminalText(controller) }
+
+        activity.moveToState(Lifecycle.State.CREATED)
+        instrumentation.runOnMainSync { controller.disconnect() }
+        Thread.sleep(2_000)
+        activity.moveToState(Lifecycle.State.RESUMED)
+        answer(passed = true)
+        compose.waitUntil(5_000) { shows(Tags.CONNECT) }
+        assertFalse(readable("old server"))
+    }
+
+    @Test
+    fun aCheckThatAndroidNeverAnswersCanBeAskedForAgain() {
+        start()
+        val lost = prompt.answer!!
+        // Coming back does not ask over it: on some phones the check itself hides the app.
+        leaveAndReturn()
+        assertEquals(1, prompt.asked.size)
+        compose.onNodeWithTag(Tags.UNLOCK).performClick()
+        compose.waitForIdle()
+        assertEquals(2 to 1, prompt.asked.size to prompt.cancelled)
+        val present = prompt.answer!!
+        instrumentation.runOnMainSync { lost(true, "") }
+        assertTrue("the answer to the check before", readable("calu is locked"))
+        instrumentation.runOnMainSync { present(true, "") }
+        compose.waitUntil(5_000) { readable("git push") }
+    }
+
+    @Test
+    fun aScreenLockThatIsSetUpMeanwhileCounts() {
+        prompt.secure = false
+        start()
+        compose.waitUntil(5_000) { readable("git push") }
+        activity.moveToState(Lifecycle.State.CREATED)
+        prompt.secure = true
+        activity.moveToState(Lifecycle.State.STARTED)
+        compose.waitForIdle()
+        assertFalse(readable("git push"))
+        activity.moveToState(Lifecycle.State.RESUMED)
+        assertTrue(readable("calu is locked"))
     }
 
     @Test

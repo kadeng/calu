@@ -7,16 +7,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
-
-/** How long a display that was replaced stays usable: the screen lets go of it with its next frame. */
-private const val CLOSE_DISPLAY_AFTER_MS = 1_000L
 
 /** What the tab says after a lost connection, whoever noticed it first. */
 private const val CONNECTION_ENDED = "The connection to the server ended, and the shell with it."
@@ -54,7 +50,10 @@ interface TerminalDisplay {
      */
     fun paste(text: String)
 
-    /** Give up the screen and its scrollback. The display is not used after that. */
+    /**
+     * Give up the screen and its scrollback. Nothing is sent to the display after that, but [Content] may still
+     * draw it until the screen has let go of it, which in the background is not before the app comes back.
+     */
     fun close()
 
     /**
@@ -201,15 +200,11 @@ class TerminalSession(
         current.update { it.copy(phase = phase, pasteAsked = null) }
     }
 
-    /** Show [next], and close the display that was shown before once the screen has let go of it. */
+    /** Show [next], and close the display that was shown before. */
     private fun replace(next: TerminalState) {
         val old = current.value.display
         current.value = next
-        if (old == null || old === next.display) return
-        scope.launch {
-            delay(CLOSE_DISPLAY_AFTER_MS)
-            old.close()
-        }
+        if (old !== next.display) old?.close()
     }
 
     /** One shell from its start to its end, with its display. */

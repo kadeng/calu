@@ -200,10 +200,16 @@ class WebInterfaceTest {
         @Volatile
         var signedIn = false
 
+        /** Whether a sign-in gets an error of the server, as the app's proxy gives it without a connection. */
+        @Volatile
+        var failing = false
+
         val web = FakeWeb { request ->
             val sent = request.body.split("&").associate { it.substringBefore("=") to URLDecoder.decode(it.substringAfter("="), "UTF-8") }
             val path = request.line.split(" ")[1]
-            if (path == "/_login" && sent["password"] == "secret") {
+            if (path == "/_login" && failing) {
+                "502 Bad Gateway" to "no connection"
+            } else if (path == "/_login" && sent["password"] == "secret") {
                 signedIn = !forgetful
                 "200 OK" to "<!doctype html><script>location.replace('${sent["onward"]}')</script>"
             } else if (path == "/_login" || !signedIn) {
@@ -265,6 +271,30 @@ class WebInterfaceTest {
                 inPage("fetch('/api').then((answer) => { asked = answer.status }); 1")
                 compose.waitForPage("window.asked === 200")
                 assertEquals("\"half a rule\"", inPage("document.getElementById('text').value"))
+            }
+        }
+    }
+
+    @Test
+    fun aSignInThatFailedForLackOfAConnectionIsTriedAgainLater() {
+        val identity = keystoreWebIdentity(ALIAS)
+        val server = LoginWeb()
+        server.web.use { web ->
+            LocalWebProxy(identity, web::dial).use { proxy ->
+                compose.setContent { WebScreen(WebAccess(proxy.address, identity, password = "secret"), onClose = {}) }
+                awaitPage("/")
+                server.signedIn = false
+                server.failing = true
+                web.requests.clear()
+                val ask = "setInterval(() => fetch('/api').then((answer) => { asked = answer.status }), 500); 1"
+                inPage("window.asked = 0; $ask")
+                compose.waitUntil(10_000) { web.requests.any { it.line.startsWith("POST /_login ") } }
+                Thread.sleep(1_000)
+                assertEquals("not in a loop", 1, web.requests.count { it.line.startsWith("POST /_login ") })
+
+                server.failing = false
+                compose.waitUntil(20_000) { server.signedIn }
+                compose.waitForPage("window.asked === 200")
             }
         }
     }

@@ -17,11 +17,12 @@ interface UnlockPrompt {
      *
      * @param context The activity on screen.
      * @param title What the check is for.
+     * @param cancel Takes the question off the screen.
      * @param onResult Called on the main thread once: true if the user passed. False comes with what
      *   Android says about a failure, e.g. too many tries; "" if the user or the system took the
      *   question away.
      */
-    fun ask(context: Context, title: String, onResult: (Boolean, String) -> Unit)
+    fun ask(context: Context, title: String, cancel: CancellationSignal, onResult: (Boolean, String) -> Unit)
 }
 
 /** [UnlockPrompt] with the framework's [BiometricPrompt]. The app sees and stores nothing of what is entered. */
@@ -30,7 +31,7 @@ class SystemUnlockPrompt(context: Context) : UnlockPrompt {
 
     override fun canAsk(): Boolean = keyguard.isDeviceSecure
 
-    override fun ask(context: Context, title: String, onResult: (Boolean, String) -> Unit) {
+    override fun ask(context: Context, title: String, cancel: CancellationSignal, onResult: (Boolean, String) -> Unit) {
         val answer = object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onResult(true, "")
 
@@ -44,6 +45,6 @@ class SystemUnlockPrompt(context: Context) : UnlockPrompt {
             .setTitle(title)
             .setAllowedAuthenticators(BIOMETRIC_WEAK or DEVICE_CREDENTIAL)
             .build()
-            .authenticate(CancellationSignal(), context.mainExecutor, answer)
+            .authenticate(cancel, context.mainExecutor, answer)
     }
 }

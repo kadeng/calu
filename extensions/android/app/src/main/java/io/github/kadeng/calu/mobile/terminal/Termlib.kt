@@ -1,8 +1,11 @@
 package io.github.kadeng.calu.mobile.terminal
 
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -74,11 +77,21 @@ class TermlibDisplay(send: (ByteArray) -> Unit, resized: (TerminalSize) -> Unit)
         maxScrollbackLines = SCROLLBACK_LINES,
     )
 
+    private val main = Handler(Looper.getMainLooper())
+
+    /** On how many screens the terminal is drawn, and whether it was given up. Of the main thread. */
+    private var drawn = 0
+    private var givenUp = false
+
+    /** True once the library's memory is freed: it throws if it is used after that. Guarded by this object. */
+    private var freed = false
+
     /** Selects and copies text; null until the terminal was drawn. */
     internal var selection: SelectionController? = null
         private set
 
-    override fun show(output: ByteArray) = emulator.writeInput(output)
+    /** Take the next output; it goes nowhere once the display is freed. */
+    override fun show(output: ByteArray) = synchronized(this) { if (!freed) emulator.writeInput(output) }
 
     override fun press(key: TerminalKey, held: Modifiers) = emulator.dispatchKey(bits(held), code(key))
 
@@ -86,12 +99,32 @@ class TermlibDisplay(send: (ByteArray) -> Unit, resized: (TerminalSize) -> Unit)
 
     override fun paste(text: String) = emulator.pasteText(text)
 
-    override fun close() = emulator.close()
+    override fun close() {
+        givenUp = true
+        free()
+    }
+
+    /** Free the library's memory if the display was given up and no screen draws it any more. */
+    private fun free() {
+        if (!givenUp || drawn > 0) return
+        synchronized(this) {
+            if (!freed) emulator.close()
+            freed = true
+        }
+    }
 
     @Composable
     override fun Content(textSize: Int, keys: StickyKeys, typing: Boolean, onPaste: () -> Unit, modifier: Modifier) {
         // The library's input view belongs to the first emulator it was drawn with, so another one gets a new view.
         key(emulator) {
+            DisposableEffect(Unit) {
+                drawn++
+                onDispose {
+                    drawn--
+                    // After the library's view has gone, too.
+                    main.post(::free)
+                }
+            }
             val dark = isSystemInDarkTheme()
             val paper = MaterialTheme.colorScheme.surface
             val ink = MaterialTheme.colorScheme.onSurface

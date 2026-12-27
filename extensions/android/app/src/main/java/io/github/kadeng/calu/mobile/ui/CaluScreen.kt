@@ -101,6 +101,8 @@ fun CaluScreen(
         val covered = rememberSaveableStateHolder()
         val inChat = chat?.session?.id
         DisposableEffect(inChat) { onDispose { inChat?.let(covered::removeState) } }
+        val reviewed = inChat?.takeIf { review != null }?.let { "review $it" }
+        DisposableEffect(reviewed) { onDispose { reviewed?.let(covered::removeState) } }
         val messages = messagesOf(state, controller)
         val offline = @Composable { if (state.link !is Link.Online) OfflineLine(state.link, controller) }
         val notices = @Composable {
@@ -130,7 +132,9 @@ fun CaluScreen(
             }
             step != null -> stepView(step)
             chat != null && review != null -> controller.review?.let {
-                ReviewScreen(review, tickingNow(), messages, it, controller::closeReview, notices)
+                covered.SaveableStateProvider("review ${chat.session.id}") {
+                    ReviewScreen(review, tickingNow(), messages, it, controller::closeReview, notices)
+                }
             }
             chat != null -> covered.SaveableStateProvider(chat.session.id) {
                 ChatScreen(chat, state.link, messages, controller, state.canReview)

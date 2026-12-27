@@ -661,6 +661,8 @@ class Controller(
         } catch (changed: ChangedHostKey) {
             // It may be another server, which gets no password the user did not give it.
             password = null
+            // It holds the password and would sign in with it by itself.
+            closeWeb()
             return askUser(Link.HostKey(changed.actual, previous = changed.expected))
         } catch (refused: KeyRefused) {
             return stop(refused.message ?: "The server refused the app's key.")
