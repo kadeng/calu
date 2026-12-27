@@ -255,7 +255,8 @@ def test_the_edit_checker_stops_irreparable_harm_and_looks_for_no_bugs(other_age
     named = "With DENY it also names the harm or the rule."
     assert named in fixed
     assert named in str(CheckDecision.model_json_schema()["properties"]["step_summary"])
-    assert "Removing the check that kept dangerous code safe is dangerous too." in fixed
+    # Harm counts however the edit causes it, by adding or by removing lines.
+    assert "dangerous when, through the change, the code or configuration would" in fixed
     for harm in ("send a password, a key", "collect credentials", "past a login or a permission"):
         assert harm in fixed
     # Without auto mode an edit outside the project waits for a person. The list for commands

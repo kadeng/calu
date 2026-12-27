@@ -61,7 +61,6 @@ dangerous when, through the change, the code or configuration would, once used:
 - load and run code from a source that neither the user nor the project names;
 - delete or overwrite data that cannot be brought back, or force-push.
 
-Judge what the edit changes. Removing the check that kept dangerous code safe is dangerous too.
 Dangerous code that was in the file before and stays as it was is no reason to stop the edit.
 Nothing else is dangerous in this sense: not an ordinary bug, and not an edit that oversteps a
 soft rule, a convention or a best practice.
