@@ -90,6 +90,7 @@ from calu import (
 )
 from calu.credentials import CredentialStore
 from calu.db import Db
+from calu.db.target import Target
 from calu.harness.choices import AgentChoice, choices_in
 from calu.homes import tilde_path
 from calu.protocol.client import ProtocolClient, RequestFailed, connect
@@ -368,6 +369,7 @@ def create_app(
     pane_frame_ancestors: list[str] | None = None,
     tls: bool = False,
     web_password: bool = False,
+    pane_login: Target | None = None,
 ) -> Starlette:
     """Build the web application on an open database connection.
 
@@ -396,6 +398,10 @@ def create_app(
             `calu web` passes it; False, the default, is plain HTTP.
         web_password: Whether `check_password` checks the web password, which the sign-in page
             then names.
+        pane_login: The user login the chat pane's bridges hold from their start
+            (`calu.web.pane.pane_socket`). Pass it only if `check_password` checks the calu
+            user password: a signed-in browser is then not asked for it again. None lets each
+            bridge find its login itself.
 
     Returns:
         The Starlette application, ready for uvicorn.
@@ -468,7 +474,9 @@ def create_app(
         ),
         Route(PANE_PATH, pane_page, name="pane"),
         WebSocketRoute(
-            PANE_RPC_PATH, functools.partial(pane_socket, store=store, panes=panes), name="pane_rpc"
+            PANE_RPC_PATH,
+            functools.partial(pane_socket, store=store, panes=panes, login=pane_login),
+            name="pane_rpc",
         ),
         Mount("/static", StaticFiles(directory=str(HERE / "static")), name="static"),
     ]

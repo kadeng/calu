@@ -85,8 +85,8 @@ import kotlinx.coroutines.launch
  * The chat with one session, over the whole screen.
  *
  *     ┌──────────────────────────────┐
- *     │ ←  project Live view Changes │  the session, where it runs, its page in the web interface,
- *     │                              │  and the way to the review
+ *     │ ←  project Web chat  Changes │  the session, where it runs, its chat pane in the web
+ *     │                              │  interface, and the way to the review
  *     ├──────────────────────────────┤
  *     │            the user's text ▐ │  the transcript: messages, tool calls with the
  *     │ Claude's answer              │  checkers' decisions, diffs, steps that wait
@@ -161,10 +161,11 @@ fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, control
                     // A new session has no id, and so no page, until the server has started it.
                     if (agent == MAIN && shown.isNotEmpty()) {
                         TextButton(
-                            onClick = { controller.openWeb("/sessions/$shown/live") },
-                            enabled = link is Link.Online,
-                            modifier = Modifier.testTag(Tags.OPEN_LIVE),
-                        ) { Text("Live view") }
+                            onClick = { controller.openWeb(chatPanePath(chat.session, shown)) },
+                            // The pane would continue an ended session, which nobody asked for here.
+                            enabled = link is Link.Online && !sessionOver(chat.view),
+                            modifier = Modifier.testTag(Tags.OPEN_PANE),
+                        ) { Text("Web chat") }
                     }
                     // The review needs the attached session: it reads that session's directory.
                     if (canReview && agent == MAIN && chat.phase == ChatPhase.Attached) {

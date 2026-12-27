@@ -149,10 +149,13 @@ class WebInterfaceTest {
         val identity = keystoreWebIdentity(ALIAS)
         FakeWeb().use { web ->
             LocalWebProxy(identity, web::dial).use { proxy ->
-                val access = WebAccess(proxy.address, identity, "/sessions/a/live", "p&\"ss'=<wörd> +%")
+                val access = WebAccess(proxy.address, identity, "/pane#dir=%2Fa+b&session=a", "p&\"ss'=<wörd> +%")
                 compose.setContent { WebScreen(access, onClose = {}) }
                 val signIn = web.await("POST /_login ")
-                assertEquals("password=p%26%22ss%27%3D%3Cw%C3%B6rd%3E+%2B%25&onward=%2Fsessions%2Fa%2Flive", signIn.body)
+                assertEquals(
+                    "password=p%26%22ss%27%3D%3Cw%C3%B6rd%3E+%2B%25&onward=%2Fpane%23dir%3D%252Fa%2Bb%26session%3Da",
+                    signIn.body,
+                )
                 assertEquals("application/x-www-form-urlencoded", signIn.headers["content-type"])
                 assertEquals("http://" + proxy.address.removePrefix("https://"), signIn.headers["origin"])
             }
@@ -384,7 +387,7 @@ class WebInterfaceTest {
 
     /** The server asked for no password, so the page is opened directly. */
     @Test
-    fun aChatOpensItsLiveViewAndHasItsUnsentTextAgainAfterwards() {
+    fun aChatOpensItsChatPaneAndHasItsUnsentTextAgainAfterwards() {
         FakeWeb().use { web ->
             val herd = FakeHerd().apply { allSessions += session("a"); this.web = { web.dial() } }
             val settings = MemorySettings(ConnectionSettings("buildbox", 22, "kai"))
@@ -399,10 +402,12 @@ class WebInterfaceTest {
             compose.waitUntil(10_000) { controller.state.value.link is Link.Online }
             compose.runOnUiThread { controller.openChat(session("a")) }
             compose.type(compose.onNodeWithTag(Tags.CHAT_INPUT), "half a thought")
-            compose.onNodeWithTag(Tags.OPEN_LIVE).performClick()
+            compose.onNodeWithTag(Tags.OPEN_PANE).performClick()
             compose.waitUntil(10_000) { controller.state.value.web != null }
             compose.onNodeWithTag(Tags.WEB).assertIsDisplayed()
-            web.await("GET /sessions/a/live ")
+            // What follows the "#" stays in the web view.
+            web.await("GET /pane ")
+            compose.waitForPage("new URLSearchParams(location.hash.slice(1)).get('session') === 'a'")
 
             compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
             compose.waitUntil(10_000) { controller.state.value.web == null }

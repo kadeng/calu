@@ -27,6 +27,7 @@ from starlette.routing import Mount, Route, WebSocketRoute  # ruff: ignore[modul
 from starlette.staticfiles import StaticFiles  # ruff: ignore[module-import-not-at-top-of-file]
 
 from calu.credentials import CredentialStore  # ruff: ignore[module-import-not-at-top-of-file]
+from calu.db.target import Target  # ruff: ignore[module-import-not-at-top-of-file]
 from calu.web.app import HERE, SecurityHeaders, TokenGate  # ruff: ignore[module-import-not-at-top-of-file]
 from calu.web.pane import (  # ruff: ignore[module-import-not-at-top-of-file]
     PANE_PATH,
@@ -85,11 +86,12 @@ def no_machine_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.delenv(place.PATH_ENV, raising=False)
 
 
-def pane_app(store: CredentialStore) -> Starlette:
+def pane_app(store: CredentialStore, login: Target | None = None) -> Starlette:
     """The pane's routes behind the guards of `calu web` (no database, no other page).
 
     Args:
         store: The credential store of the pane's bridges.
+        login: The user login the bridges hold from their start, or None.
 
     Returns:
         The application.
@@ -98,7 +100,8 @@ def pane_app(store: CredentialStore) -> Starlette:
         routes=[
             Route(PANE_PATH, pane_page),
             WebSocketRoute(
-                PANE_RPC_PATH, functools.partial(pane_socket, store=store, panes=Panes())
+                PANE_RPC_PATH,
+                functools.partial(pane_socket, store=store, panes=Panes(), login=login),
             ),
             Mount("/static", StaticFiles(directory=str(HERE / "static"))),
         ],
@@ -139,6 +142,83 @@ async def test_the_pane_in_its_own_window_asks_for_the_password_and_connects(
         await page.click('[data-testid="session-dropdown"]')
         await page.wait_for_selector(".pane-toast, .menu", timeout=10_000)
     assert errors == [], errors
+
+
+USER_LOGIN = "postgresql://calu_admin:secret@127.0.0.1:1/calu"
+"""A user login whose database does not answer: nothing listens on port 1."""
+
+
+async def sign_in_to_calu_web(page: Any, base: str) -> None:
+    """Sign the browser in on the sign-in page of `calu web`, which every tab then shares.
+
+    Args:
+        page: A tab. It ends on an address that does not exist.
+        base: The address of the server.
+    """
+    await page.goto(f"{base}/nowhere")
+    # The answer to the password is a page of its own, which stores the key and leads back.
+    async with page.expect_event("load", lambda loaded: loaded.url.endswith("/nowhere")):
+        await page.fill("input[name=password]", PASSWORD)
+        await page.press("input[name=password]", "Enter")
+
+
+def gate_of(app: Starlette) -> TokenGate:
+    """Find the gate in a served application.
+
+    Args:
+        app: The application; it has answered a request.
+
+    Returns:
+        Its `TokenGate`, which knows the logins.
+    """
+    layer: Any = app.middleware_stack
+    while not isinstance(layer, TokenGate):
+        layer = layer.app
+    return layer
+
+
+@pytest.mark.parametrize("held", [True, False])
+async def test_a_signed_in_browser_is_asked_for_the_user_password_only_if_the_bridge_has_no_login(
+    page: Any, tmp_path: Path, held: bool
+) -> None:
+    """The stored user login has a password. A bridge that holds the login does not need it."""
+    store = CredentialStore(tmp_path / "credentials.json")
+    store.save("user", USER_LOGIN, PASSWORD)
+    async with serve(pane_app(store, Target.parse(USER_LOGIN) if held else None)) as base:
+        await sign_in_to_calu_web(page, base)
+        await page.goto(f"{base}/pane")
+        await wait_for_chat(page)
+        if held:
+            # The start is over when the pane has asked the database for the sessions.
+            await page.get_by_text("the database cannot be reached").first.wait_for(timeout=20_000)
+            assert await page.locator(".pane-dialog").count() == 0
+        else:
+            asked = page.locator(".pane-detail", has_text="calu user password (asked once)")
+            await asked.wait_for(timeout=20_000)
+
+
+@pytest.mark.parametrize("asked_already", [False, True])
+async def test_a_pane_goes_on_after_a_new_sign_in_of_the_browser(
+    page: Any, tmp_path: Path, asked_already: bool
+) -> None:
+    """A restarted `calu web` knows no login of before. The Android app signs in again by itself
+    when a GET is answered with 401; here another tab does it."""
+    app = pane_app(CredentialStore(tmp_path / "credentials.json"))
+    async with serve(app) as base:
+        await sign_in_to_calu_web(page, base)
+        gate_of(app).browsers.clear()
+        async with page.expect_response(lambda r: r.request.method == "GET" and r.status == 401):
+            await page.goto(f"{base}/pane")
+        question = page.locator(".pane-dialog")
+        if asked_already:
+            await question.wait_for(timeout=20_000)
+        async with page.expect_popup() as opened:
+            await page.evaluate("() => { window.open('about:blank') }")
+        await sign_in_to_calu_web(await opened.value, base)
+        if not asked_already:
+            assert await question.count() == 0, "the pane waits a moment before it asks"
+        await wait_for_chat(page)
+        await question.wait_for(state="detached", timeout=20_000)
 
 
 async def test_the_pane_runs_in_an_iframe_of_another_site(page: Any, tmp_path: Path) -> None:

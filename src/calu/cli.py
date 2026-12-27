@@ -6051,6 +6051,7 @@ def cmd_web(args: argparse.Namespace, store: CredentialStore) -> None:
                 else None,
                 tls=tls is not None,
                 web_password=not by_password,
+                pane_login=place if by_password else None,
             )
             # Flushed: this is the one line a user needs, and the process then serves for
             # hours. Without it the address sits in a buffer whenever stdout is a pipe -- a

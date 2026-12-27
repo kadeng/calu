@@ -1982,11 +1982,13 @@ chat pane: http://calu.localhost:8800/pane (in its own window, or in a frame; ..
   of `calu web` links each running session of this machine and of your user this way
   ("chat", in a window of its own). A session of another machine has no such link: the
   pane's bridge runs on the machine of `calu web`; use its "live" view instead.
-- **Login.** In a browser that is signed in to `calu web`, the pane uses that sign-in. In a
-  frame of another site (a notebook) the browser sends no sign-in along, so the pane asks for
-  the password itself: the calu user password, or the password of calu web. It keeps the
-  password in the page's memory for reconnects and stores it nowhere; a reload asks again. A
-  wrong password waits as on the sign-in page.
+- **Login.** In a browser that is signed in to `calu web`, the pane uses that sign-in and asks
+  for nothing. After a restart of `calu web` it asks for the password, unless you sign in again
+  in another tab: the pane notices that and goes on. In a frame of another site (a notebook)
+  the browser sends no sign-in along, so the pane asks for the password itself: the calu user
+  password, or the password of calu web. It keeps the password in the page's memory for
+  reconnects and stores it nowhere; a reload asks again. A wrong password waits as on the
+  sign-in page.
 - **Opened by another site.** When another web site opens the pane in a window or tab (a link
   or `window.open`), the pane does not connect: a page shows the folder and session that site
   asks for, and "Open the chat" connects. An address you open or type yourself, a link of

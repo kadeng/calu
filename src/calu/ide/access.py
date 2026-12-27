@@ -3,7 +3,8 @@
 Every request, reading or changing, uses the same login: the user login (the role
 `calu_admin`, `calu.logins`, agent/records/PLAN.md D265).
 
-    held (`ide.unlock` opened it)           ─► that login
+    held (`ide.unlock` opened it, or the    ─► that login
+      chat pane's `calu web` gave it)
     root's place file, and a password for   ─► that login       (an empty user password,
       it this user can read                                       `sudo calu setup`)
       (`shared_login`)
@@ -30,10 +31,9 @@ The bridge keeps the connection of its last request and uses it for the next one
 would make every list and every setting in the editor slow. The connection is replaced when
 it is dead or the login differs, and closed with the bridge (`Access.close`). A request that
 types the password of the place file's login opens a new one, so that the database checks
-it. The user entry's password is checked by its decryption, not by the database. The login
-that `unlock` opened is
-held in this process's memory until it ends; it is never written to a file, a log record or
-a notification.
+it. The user entry's password is checked by its decryption, not by the database. The held
+login stays in this process's memory until the bridge ends; it is never written to a file, a
+log record or a notification.
 """
 
 import logging
@@ -145,14 +145,16 @@ def _login_key(login: Target | bytearray) -> tuple[str, str] | None:
 class Access:
     """Opens database connections for the requests of the bridge (see the module docstring)."""
 
-    def __init__(self, store: CredentialStore) -> None:
+    def __init__(self, store: CredentialStore, held: Target | None = None) -> None:
         """Create the access.
 
         Args:
             store: The credential store of the user `calu ide` runs as.
+            held: The user login, if whoever starts the bridge has opened it already; it is
+                held from the start, as after `unlock`. None holds nothing.
         """
         self.store = store
-        self._held: Target | None = None
+        self._held = held
         self._kept = KeptConnection()
         """The connection of the last request, kept for the next one (`_run`)."""
 
@@ -170,7 +172,7 @@ class Access:
         return self._kept.opened
 
     def unlocked(self) -> list[str]:
-        """Name the login `unlock` opened and the bridge holds.
+        """Name the login the bridge holds: from `unlock`, or given at its start.
 
         Returns:
             ["user"] once it holds the user login, else [].

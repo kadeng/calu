@@ -107,10 +107,12 @@ export function confirm(question: string, detail: string, yes: string): Promise<
  * @param options Title, question, start value, masking and the check while typing. OK is
  *   disabled while the check finds a problem; the problem's text shows once the user typed
  *   or pressed Enter.
- * @returns The text, or `undefined` for Cancel or Escape.
+ * @param signal Takes the question back: the dialog closes, or never opens.
+ * @returns The text, or `undefined` for Cancel, Escape or an aborted `signal`.
  */
-export function input(options: InputOptions): Promise<string | undefined> {
+export function input(options: InputOptions, signal?: AbortSignal): Promise<string | undefined> {
   return modal((box) => {
+    if (signal?.aborted) return Promise.resolve(undefined);
     box.append(node('h2', 'pane-title', options.title), node('p', 'pane-detail', options.prompt));
     const field = node('input', 'pane-input');
     field.type = options.password ? 'password' : 'text';
@@ -147,6 +149,7 @@ export function input(options: InputOptions): Promise<string | undefined> {
         if (event.key === 'Enter') accept();
       };
       onEscape(box, () => resolve(undefined));
+      signal?.addEventListener('abort', () => resolve(undefined), { once: true });
       field.focus();
       field.select();
     });

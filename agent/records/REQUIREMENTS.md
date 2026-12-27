@@ -1582,6 +1582,9 @@ broken down or extended. Derived requirements and design decisions belong in
 156. A lock for the Android app (stated 2026-12-27): "Maybe we should make the app protected, requires an additional unlock step
     (biometrics or pin or whatever is configured for the phone) to unlock. It's true, the app is sensitive. Should be possible
     to disable that check. Should be possible to require that check on each switch, on first start, never."
+157. The chat pane in the Android app (stated 2026-12-27): "The Android app shows the web apps "live" view, not the "chat"
+    pane linked in it's session tab. Also when clicking in the "chat pane" it is necessary to enter the password. It should
+    auto login like the rest of the web interface when accessed from the Android app."
 
 ## Soft goals and priorities
 

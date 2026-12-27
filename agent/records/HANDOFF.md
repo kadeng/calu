@@ -16,7 +16,11 @@ is rewritten, never appended to, and it is no changelog. The text until 2026-12-
 The full round of tests is done (requirement 154, D391, `test-plan.md` CC), and so are the wishes for the Android app: checker instructions on the
 phone, a lock and a terminal (requirements 155 and 156, D392, `test-plan.md` CD). The owner wants a stable release soon.
 
-Everything is on `main` on GitHub, whose checks pass (`d6b2d0a7`), and nothing is half done. The debug APK 0.5.0 is built from it. calu on this
+The app now opens a session's chat pane, and the pane asks for no second password (requirement 157, D393). That is committed and not pushed: the
+push needs the owner's word. The owner then needs the new APK and an upgraded calu on the server. The app's end-to-end test passed with and
+without a user password. A restart of `calu web` under the open pane was tried in a desktop browser only, not in the app.
+
+Everything before that is on `main` on GitHub, whose checks pass (`d6b2d0a7`). The debug APK 0.5.0 is built from it. calu on this
 machine was upgraded to that commit by the owner on 2026-12-27, who goes on working inside calu. They did not say whether `sudo calu db migrate`
 ran. Migration 0022 adds two indexes only, so calu works without it and is slower with many steps.
 

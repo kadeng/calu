@@ -15,6 +15,10 @@ the password as the subprotocol `calu.password.<base64url>` (D279). The second i
 of another site (Jupyter on another port), where the browser sends no SameSite cookie and keeps
 no key: the pane asks for the password and keeps it in the page's memory only.
 
+Where that password is the calu user password, the bridge gets the database login `calu web`
+holds, so the pane does not ask for the same password a second time. With the web password it
+gets none and finds its login itself, as `calu ide` does.
+
 Framing: only `/pane` may be shown in a frame, and only by the origins of
 `web.pane_frame_ancestors` (`SecurityHeaders`); every other page keeps `frame-ancestors 'none'`.
 
@@ -47,6 +51,7 @@ from calu.protocol.client import first_set
 
 if TYPE_CHECKING:
     from calu.credentials import CredentialStore
+    from calu.db.target import Target
 
 log = logging.getLogger(__name__)
 
@@ -262,7 +267,12 @@ async def pane_page(request: Request) -> Response:
     return HTMLResponse(page, headers={"cache-control": "no-store"})
 
 
-async def pane_socket(websocket: WebSocket, store: CredentialStore | None, panes: Panes) -> None:
+async def pane_socket(
+    websocket: WebSocket,
+    store: CredentialStore | None,
+    panes: Panes,
+    login: Target | None = None,
+) -> None:
     """Run one bridge for one browser tab until either side ends.
 
     The WebSocket carries one JSON-RPC message per text frame in both directions, the lines of
@@ -276,6 +286,8 @@ async def pane_socket(websocket: WebSocket, store: CredentialStore | None, panes
         websocket: The browser's connection; `TokenGate` has checked its login.
         store: The credential store of this process; None (in-process tests) refuses the pane.
         panes: The count of running pane bridges.
+        login: The user login the bridge holds from its start; None lets it ask for the user
+            password. Pass one only behind a `TokenGate` that checks the user password.
     """
     offered = websocket.scope.get("subprotocols") or []
     await websocket.accept(subprotocol="calu" if "calu" in offered else None)
@@ -292,20 +304,23 @@ async def pane_socket(websocket: WebSocket, store: CredentialStore | None, panes
         return
     panes.running += 1
     try:
-        await _serve(websocket, workspace, store)
+        await _serve(websocket, workspace, store, login)
     finally:
         panes.running -= 1
         with suppress(RuntimeError, WebSocketDisconnect):
             await websocket.close()
 
 
-async def _serve(websocket: WebSocket, workspace: Path, store: CredentialStore) -> None:
+async def _serve(
+    websocket: WebSocket, workspace: Path, store: CredentialStore, login: Target | None
+) -> None:
     """Connect a bridge to the WebSocket (the body of `calu.ide.bridge.serve`, with the allowlist).
 
     Args:
         websocket: The accepted connection.
         workspace: The bridge's workspace folder.
         store: The credential store.
+        login: The user login the bridge holds from its start, or None.
     """
 
     async def read_line() -> str:
@@ -329,7 +344,7 @@ async def _serve(websocket: WebSocket, workspace: Path, store: CredentialStore) 
             await websocket.send_text(line)
 
     async with anyio.create_task_group() as tasks:
-        bridge = Bridge(workspace, store, tasks)
+        bridge = Bridge(workspace, store, tasks, login=login)
         peer = Peer(read_line, write_line, checked_handler(bridge.handle))
         peer.after_response = bridge.after_response
         bridge.peer = peer

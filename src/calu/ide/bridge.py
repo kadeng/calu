@@ -84,6 +84,7 @@ from calu.acp.peer import Peer, ReadLine, RpcError, WriteLine
 from calu.acp.serve import DRAIN_S, RECONNECT_WAIT_S
 from calu.credentials import CredentialStore
 from calu.db.connection import Db
+from calu.db.target import Target
 from calu.harness import registry as harness_registry
 from calu.harness.choices import choices_in
 from calu.ide import database
@@ -292,6 +293,7 @@ class Bridge:
         hostname: str | None = None,
         user: str | None = None,
         question_engine: OpenEngine = claude_engine,
+        login: Target | None = None,
         **file_options: Any,
     ) -> None:
         """Create the bridge; `Peer` calls `handle` and `after_response`.
@@ -309,11 +311,13 @@ class Bridge:
             user: The OS user `ide.start` asks a session for; None uses this process's.
             question_engine: Opens the read-only session of a code question
                 (`calu.ide.question.QuestionDesk`); the default starts Claude Code.
+            login: The user login, if the caller has opened it already (`calu.web.pane`): the
+                bridge then never asks for the user password. None opens it as `Access` says.
             **file_options: Further arguments of `calu.ide.filesync.FileSync` (`poll_s`,
                 `quiet_s`, `upload_idle_s`, `max_file_bytes`).
         """
         self.workspace = workspace.resolve()
-        self.access = Access(store)
+        self.access = Access(store, login)
         self.store = store
         self.reconnect_wait_s = reconnect_wait_s
         self.claim_wait_s = claim_wait_s

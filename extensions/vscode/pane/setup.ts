@@ -2,14 +2,14 @@
  * First module of the pane's bundle: reads the address, starts the host and defines
  * `acquireVsCodeApi` before the webview script (`main.ts` imports it next) asks for it.
  *
- * Side effects: reads the browser's key of the `calu web` login from the origin's local storage
- * and passes it on to the bridge; the address keeps only the known parts of its fragment
+ * Side effects: for each connection to the bridge, the browser's key of the `calu web` login is
+ * read from the origin's local storage; the address keeps only the known parts of its fragment
  * (`history.replaceState`; an old `#token=` goes); the bridge connection is opened. The page
  * refreshes the session list when it becomes visible and disposes the bridge when it hides
  * (`pagehide`).
  */
 
-import { keptFragment, readPaneConfig } from './config';
+import { keptFragment, loginKey, readPaneConfig } from './config';
 import { startPane } from './webHost';
 
 /**
@@ -26,10 +26,7 @@ function storage(get: () => Storage): Storage | undefined {
   }
 }
 
-const config = readPaneConfig(
-  location.hash,
-  storage(() => localStorage),
-);
+const config = readPaneConfig(location.hash);
 history.replaceState(null, '', `${location.pathname}${location.search}${keptFragment(config)}`);
-const { view } = startPane(config);
+const { view } = startPane(config, () => loginKey(storage(() => localStorage)));
 (globalThis as unknown as { acquireVsCodeApi: () => unknown }).acquireVsCodeApi = () => view.api();

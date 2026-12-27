@@ -20,6 +20,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.routing import Route, WebSocketRoute
 from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from calu.acp.peer import RpcError
 from calu.credentials import CredentialStore
@@ -344,6 +345,39 @@ def test_one_bridge_answers_over_the_pane_websocket(tmp_path: Path) -> None:
             )
             read = json.loads(ws.receive_text())
             assert read["id"] == 3 and read["result"]["eof"] is True
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_only_a_proven_password_reaches_the_login_calu_web_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held: bool
+) -> None:
+    """The bridge starts unlocked if `calu web` gives it the login, and the gate stands before
+    that: without the password, or with a key nobody was given, no bridge starts."""
+    from calu.db import place
+    from calu.db.target import Target
+
+    monkeypatch.setattr(place, "PATH", tmp_path / "no-place.json")
+    monkeypatch.delenv(place.PATH_ENV, raising=False)
+    login = "postgresql://calu_admin:secret@127.0.0.1:1/calu"
+    store = CredentialStore(tmp_path / "credentials.json")
+    store.save("user", login, PASSWORD)
+    panes = Panes()
+    socket = functools.partial(
+        pane_socket, store=store, panes=panes, login=Target.parse(login) if held else None
+    )
+    app = TokenGate(Starlette(routes=[WebSocketRoute(PANE_RPC_PATH, socket)]), is_password)
+    with TestClient(app) as client:
+        for offered in (["calu"], ["calu", "calu.key.guess"]):
+            with pytest.raises(WebSocketDisconnect) as refused:
+                with client.websocket_connect(PANE_RPC_PATH, subprotocols=offered):
+                    pass
+            assert refused.value.code == 1008 and panes.running == 0
+        typed = f"calu.password.{encoded(PASSWORD)}"
+        with client.websocket_connect(PANE_RPC_PATH, subprotocols=["calu", typed]) as ws:
+            ws.send_text(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ide.status"}))
+            status = json.loads(ws.receive_text())["result"]
+    assert status["locked"] is not held
+    assert status["unlocked"] == (["user"] if held else [])
 
 
 def test_a_wrong_directory_closes_the_pane(tmp_path: Path) -> None:

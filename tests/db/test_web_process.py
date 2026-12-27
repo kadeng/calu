@@ -7,6 +7,7 @@ non-loopback address, so that the herd overview is never served on the network b
 exists.
 """
 
+import json
 import os
 import socket
 import sys
@@ -15,6 +16,8 @@ from pathlib import Path
 import anyio
 import httpx
 import pytest
+import websockets
+from websockets.typing import Subprotocol
 
 from calu.db import Db, connect
 from calu.db.target import Target
@@ -139,6 +142,21 @@ async def test_calu_web_serves_the_fleet_and_refuses_a_public_address(
                 assert login.status_code == 200 and "calu-key" in login.text
                 # The login set the cookie, so the fleet page is served now.
                 answer = await client.get(f"{local}/", headers=named, timeout=5)
+                # The chat pane of this browser has the login from the start, although the
+                # stored one has a password: nobody is asked for it a second time.
+                key = login.text.split('name="calu-key" content="')[1].split('"')[0]
+                cookie = "; ".join(f"{n}={v}" for n, v in client.cookies.items())
+                async with websockets.connect(
+                    f"ws://calu.localhost:{port}/pane/rpc",
+                    host="127.0.0.1",
+                    additional_headers={"Cookie": cookie},
+                    subprotocols=[Subprotocol("calu"), Subprotocol(f"calu.key.{key}")],
+                ) as pane:
+                    await pane.send(
+                        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ide.sessions"})
+                    )
+                    listed = json.loads(await pane.recv())
+            assert listed["result"]["running"] == []
             assert answer.status_code == 200
             assert "calu" in answer.text
             # An empty database is the first thing a new user sees, so the page has to say

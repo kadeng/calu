@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import * as esbuild from 'esbuild';
 import { describe, expect, it } from 'vitest';
-import { base64url, keptFragment, loginProtocols, readPaneConfig } from '../../pane/config';
+import { base64url, keptFragment, loginKey, loginProtocols, readPaneConfig } from '../../pane/config';
 import { diffLineKind } from '../../pane/dialogs';
 import { unifiedDiff } from '../../pane/diff';
 import { PANE_OPTIONS, PANE_OUT } from '../../scripts/pane-options.mjs';
@@ -25,25 +25,30 @@ function memory(): Storage {
 
 describe('the pane login', () => {
   it('reads dir and session from the fragment and drops anything else from the address', () => {
-    const config = readPaneConfig('#token=abc&dir=%2Fhome%2Fme%2Fp', memory());
-    expect(config).toEqual({ key: '', dir: '/home/me/p', session: '' });
+    const config = readPaneConfig('#token=abc&dir=%2Fhome%2Fme%2Fp');
+    expect(config).toEqual({ dir: '/home/me/p', session: '' });
     expect(keptFragment(config)).toBe('#dir=%2Fhome%2Fme%2Fp');
-    expect(keptFragment({ key: '', dir: '', session: '' })).toBe('');
+    expect(keptFragment({ dir: '', session: '' })).toBe('');
+  });
+
+  it('reads the address as the Android app writes it (form encoding)', () => {
+    expect(readPaneConfig('#dir=%2Fhome%2Fme%2Fa+b%2B%26%C3%A4&session=4f1c').dir).toBe('/home/me/a b+&ä');
   });
 
   it('keeps the session a sessions-list link names', () => {
-    const config = readPaneConfig('#dir=%2Fw&session=4f1c-77', memory());
+    const config = readPaneConfig('#dir=%2Fw&session=4f1c-77');
     expect(config.session).toBe('4f1c-77');
     expect(keptFragment(config)).toBe('#dir=%2Fw&session=4f1c-77');
   });
 
   it('offers the key of a calu web login and a typed password as WebSocket subprotocols', () => {
     const local = memory();
+    expect(loginKey(local)).toBe('');
     local.setItem('calu-key', 'k1');
-    const config = readPaneConfig('', local);
-    expect(loginProtocols(config)).toEqual(['calu', 'calu.key.k1']);
-    expect(loginProtocols(config, 'pässwort/+')).toEqual(['calu', 'calu.key.k1', `calu.password.${base64url('pässwort/+')}`]);
-    expect(loginProtocols({ key: '', dir: '', session: '' }, '')).toEqual(['calu', 'calu.password.']);
+    expect(loginKey(local)).toBe('k1');
+    expect(loginProtocols('k1')).toEqual(['calu', 'calu.key.k1']);
+    expect(loginProtocols('k1', 'pässwort/+')).toEqual(['calu', 'calu.key.k1', `calu.password.${base64url('pässwort/+')}`]);
+    expect(loginProtocols('', '')).toEqual(['calu', 'calu.password.']);
   });
 
   it('encodes the password in base64url without padding (subprotocol characters only)', () => {
@@ -54,7 +59,8 @@ describe('the pane login', () => {
 
   it('works without storage (a frame whose storage the browser blocks)', () => {
     const blocked = { getItem: () => { throw new Error('blocked'); } } as unknown as Storage;
-    expect(readPaneConfig('#dir=%2Fw', blocked)).toEqual({ key: '', dir: '/w', session: '' });
+    expect(loginKey(blocked)).toBe('');
+    expect(loginKey(undefined)).toBe('');
   });
 });
 

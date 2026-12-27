@@ -411,11 +411,11 @@ class EndToEndTest {
      *
      * It opens the web interface from the settings, opens the live view of the first session that has
      * one and waits until its WebSocket has attached the session. Then it renames that session on its
-     * page, with a form, reads the name in the app and opens its chat. From there it opens the live
-     * view directly, and Android's back returns to the chat.
+     * page, with a form, reads the name in the app and opens its chat. From there it opens the chat
+     * pane, waits until that has attached the session, and Android's back returns to the chat.
      *
-     * If the server asked for the calu user password, the app signs in each time. Otherwise the test
-     * types `caluWebPassword` into the sign-in page.
+     * If the server asked for the calu user password, the app signs in each time and the pane asks for
+     * nothing. Otherwise the test types `caluWebPassword` into the sign-in page and into the pane.
      */
     @Test
     fun theWebInterfaceSignsInAttachesASessionAndNamesIt() = connected { app ->
@@ -444,9 +444,17 @@ class EndToEndTest {
         compose.onNodeWithTag(Tags.SESSION_LIST).performScrollToKey(named.id)
         compose.onNodeWithTag(Tags.session(named.id)).performClick()
         compose.waitUntil(30_000) { app.controller.state.value.chat?.phase == ChatPhase.Attached }
-        compose.onNodeWithTag(Tags.OPEN_LIVE).performClick()
-        if (password == null) signIn()
-        compose.waitForPage("location.pathname === '/sessions/${named.id}/live' && document.getElementById('stop').disabled === false")
+        compose.onNodeWithTag(Tags.OPEN_PANE).performClick()
+        if (password == null) {
+            // The pane's page needs no login, so the pane asks for the password itself.
+            compose.waitForPage("!!document.querySelector('.pane-input')")
+            inPage("document.querySelector('.pane-input').value = '$webPassword'; document.querySelector('.pane-button.primary').click()")
+        }
+        // The title names the directory once the session is attached. A question for a password would come before that.
+        compose.waitForPage(
+            "location.pathname === '/pane' && location.hash.endsWith('session=${named.id}') && document.title.includes(' · ')",
+        )
+        assertEquals("false", inPage("!!document.querySelector('.pane-dialog')"))
         pressBack()
         compose.waitUntil(30_000) { app.controller.state.value.web == null }
         compose.onNodeWithTag(Tags.CHAT_INPUT).assertIsDisplayed()

@@ -1,9 +1,9 @@
 /**
- * The pane's configuration: the key of a `calu web` login in this origin and the parts of the
- * address's fragment. Its functions are pure apart from the storage they are given.
+ * The pane's configuration, which is the parts of the address's fragment, and the key of a
+ * `calu web` login in this origin. The functions are pure apart from the storage they are given.
  *
  *     /pane#dir=/home/me/project&session=4f1c  ──readPaneConfig──►
- *         {key: "", dir: "/home/me/project", session: "4f1c"}
+ *         {dir: "/home/me/project", session: "4f1c"}
  *     ──keptFragment──►  "#dir=%2Fhome%2Fme%2Fproject&session=4f1c"
  *
  * A pane in a frame of another site gets neither the cookie nor the key of a login. It asks for
@@ -13,8 +13,6 @@
 
 /** What the pane was opened with. */
 export interface PaneConfig {
-  /** The browser's key of a login to `calu web` in this origin, or "". */
-  key: string;
   /** The project folder for the bridge (`#dir=`), or "" for the folder `calu web` runs in. */
   dir: string;
   /** The session to attach to first (`#session=`, a session id of this machine), or "" for
@@ -23,21 +21,29 @@ export interface PaneConfig {
 }
 
 /**
- * Read the pane's address and the origin's storage.
+ * Read the pane's address.
  *
  * @param hash The address's fragment, e.g. "#dir=/home/me/project&session=4f1c".
- * @param local The origin's local storage (may be unavailable).
- * @returns The key of this browser's login (or ""), the dir and the session.
+ * @returns The dir and the session, "" for a missing one.
  */
-export function readPaneConfig(hash: string, local: Storage | undefined): PaneConfig {
+export function readPaneConfig(hash: string): PaneConfig {
   const params = new URLSearchParams(hash.replace(/^#/, ''));
-  let key = '';
+  return { dir: params.get('dir') ?? '', session: params.get('session') ?? '' };
+}
+
+/**
+ * Read the key of this browser's login to `calu web`. Read it for every connection: a sign-in
+ * after a restart of `calu web` brings a new one.
+ *
+ * @param local The origin's local storage (may be unavailable).
+ * @returns The key, or "" without a login or where the browser blocks the storage.
+ */
+export function loginKey(local: Storage | undefined): string {
   try {
-    key = local?.getItem('calu-key') ?? '';
+    return local?.getItem('calu-key') ?? '';
   } catch {
-    key = '';
+    return '';
   }
-  return { key, dir: params.get('dir') ?? '', session: params.get('session') ?? '' };
 }
 
 /**
@@ -69,15 +75,15 @@ export function base64url(text: string): string {
 /**
  * Build the WebSocket subprotocols that carry the pane's login.
  *
- * @param config The pane's config.
+ * @param key The key of this browser's login (`loginKey`), or "".
  * @param password The password a person typed into the pane, or undefined.
  * @returns "calu" (the answer `calu web` accepts with), then `calu.key.<key>` if the browser
  *   has a login, then `calu.password.<base64url>` if a password was typed. `calu web` tries
  *   the key first.
  */
-export function loginProtocols(config: PaneConfig, password?: string): string[] {
+export function loginProtocols(key: string, password?: string): string[] {
   const protocols = ['calu'];
-  if (config.key) protocols.push(`calu.key.${config.key}`);
+  if (key) protocols.push(`calu.key.${key}`);
   if (password !== undefined) protocols.push(`calu.password.${base64url(password)}`);
   return protocols;
 }

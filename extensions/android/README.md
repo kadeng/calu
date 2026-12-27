@@ -307,16 +307,18 @@ step is decided, or you disconnect.
 **Settings > Web interface > Open** shows all pages of `calu web` on the server: the settings and
 rules, the checkers' instructions, the full history, ARC, the live view and the chat pane. It is
 there for what the app's own screens don't have. `calu serve` runs it by default; if yours uses
-another port (`--web-port`), enter it on the connection screen. **Live view**, at the top of a chat,
-opens the live view of that session directly. **Checker instructions**, beside **Open**, leads to the
-instructions of the command checker; the row above them has the other checkers.
+another port (`--web-port`), enter it on the connection screen. **Web chat**, at the top of a chat,
+opens the chat pane of that session, the page behind "chat" in the web interface's session list. The
+button is off once the session has ended, because the pane would continue it. **Checker
+instructions**, beside **Open**, leads to the instructions of the command checker; the row above them
+has the other checkers.
 
 The app signs in with the calu user password you gave it for the connection, so you don't type it
 twice, and it signs in again by itself after `calu web` was restarted. It holds that password in memory
 until you disconnect ("First use", step 5), or stored on the phone if you chose "Remember on this
 phone". Keep in mind that these pages can switch the checks off: whoever can use the
 unlocked app can do that, too. If your calu has no user password, `calu web` has one of its own, which
-the app doesn't know; then its sign-in page asks each time.
+the app doesn't know; then its sign-in page, or the chat pane, asks each time.
 
 Leaving the web interface signs out. Android's back goes back in the pages, and from the first one to
 where you came from; the arrow leaves at once. A page with unsaved text asks before you leave it. The page
@@ -390,7 +392,7 @@ colours.
 ## The chat
 
     ┌──────────────────────────────┐
-    │ ←  project Live view Changes │  the session and where it runs, its live view in the web
+    │ ←  project Web chat  Changes │  the session and where it runs, its chat pane in the web
     │    buildbox:/home/…          │  interface, and the changes in its directory
     ├──────────────────────────────┤
     │              Rename the flag │  your message
