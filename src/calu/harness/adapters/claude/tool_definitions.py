@@ -13,12 +13,18 @@ definition to its model. So calu starts it once more in an empty session and rea
             schema, so it may contain mistakes (`ToolDefinition.copied`). It costs about a cent.
 
 Both sessions start the MCP servers of the user's configuration a second time, for a few seconds.
+
+The agent runs as the same user as this second Claude Code. A command of it that watches for the
+private settings file during these seconds could read the address and hand calu a made-up list.
+A tool's description can also talk the copying model round. Neither is prevented here: the
+checker gets every description as an unchecked claim.
 """
 
 import json
 import logging
 import os
 import secrets
+import signal
 import subprocess
 import tempfile
 from collections.abc import AsyncGenerator, Mapping, Sequence
@@ -27,16 +33,16 @@ from pathlib import Path
 from typing import Any
 
 import anyio
-from anyio.abc import SocketStream
+from anyio.abc import Process, SocketStream
 from anyio.streams.buffered import BufferedByteReceiveStream
 from claude_agent_sdk import (
     ClaudeAgentOptions,
+    ClaudeSDKClient,
     HookContext,
     HookInput,
     HookJSONOutput,
     HookMatcher,
     ResultMessage,
-    query,
 )
 
 from calu.harness.api import ToolDefinition
@@ -47,11 +53,14 @@ SENT_TIMEOUT_S = 30.0
 """How long `sent` waits. Claude Code sends its first request when its MCP servers have started
 or failed; without a slow one that takes about two seconds."""
 
-ASKED_TIMEOUT_S = 60.0
+ASKED_TIMEOUT_S = 30.0
 """How long `asked` waits for the model's answer (measured: 7 s)."""
 
 ASKED_MODEL = "haiku"
 """The model that copies a definition."""
+
+CLOSE_WAIT_S = 5.0
+"""How long the end of a second Claude Code may take before it is killed."""
 
 MAX_HEAD, MAX_BODY = 64 * 1024, 64 * 1024 * 1024
 """The most bytes of the head and the body of a request that the endpoint reads."""
@@ -185,8 +194,10 @@ def _settings(address: str) -> str:
 @asynccontextmanager
 async def _process(
     argv: Sequence[str], workspace: Path, env: dict[str, str]
-) -> AsyncGenerator[None]:
+) -> AsyncGenerator[Process]:
     """Run a program without input and output for the length of the block, then end it.
+
+    It is ended together with the programs it started, such as MCP servers.
 
     Args:
         argv: The program and its arguments.
@@ -194,27 +205,32 @@ async def _process(
         env: Its whole environment.
 
     Yields:
-        Nothing; the program has been started.
+        The running program.
 
     Raises:
         OSError: If it cannot be started.
     """
     null = subprocess.DEVNULL
     process = await anyio.open_process(
-        argv, stdin=null, stdout=null, stderr=null, cwd=workspace, env=env
+        argv,
+        stdin=null,
+        stdout=null,
+        stderr=null,
+        cwd=workspace,
+        env=env,
+        start_new_session=True,
     )
     try:
-        yield
+        yield process
     finally:
         with anyio.CancelScope(shield=True):
             with suppress(ProcessLookupError):
                 process.terminate()
-            with anyio.move_on_after(5):
+            with anyio.move_on_after(CLOSE_WAIT_S):
                 await process.wait()
-            if process.returncode is None:
-                with suppress(ProcessLookupError):
-                    process.kill()
-            await process.aclose()
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)  # whatever is left of its session
+            await process.wait()
 
 
 async def sent(
@@ -232,7 +248,8 @@ async def sent(
         sources: The settings files Claude Code reads (`claude.setting_sources`).
 
     Returns:
-        The definitions by tool name; {} if none came within `SENT_TIMEOUT_S`.
+        The definitions by tool name; {} if none came within `SENT_TIMEOUT_S` or before Claude
+        Code ended.
 
     Raises:
         OSError: If the port, the file or the program cannot be opened.
@@ -251,8 +268,15 @@ async def sent(
             if sources is not None:
                 argv += ["--setting-sources", ",".join(sources)]
             whole = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"} | dict(env)
-            async with _process(argv, workspace, whole):
-                with anyio.move_on_after(SENT_TIMEOUT_S):
+            async with _process(argv, workspace, whole) as process:
+                with anyio.move_on_after(SENT_TIMEOUT_S) as wait:
+
+                    async def ended() -> None:
+                        """Stop waiting when Claude Code ended by itself."""
+                        await process.wait()
+                        wait.cancel()
+
+                    tasks.start_soon(ended)
                     await endpoint.got.wait()
         tasks.cancel_scope.cancel()
     return endpoint.tools
@@ -282,18 +306,24 @@ async def _only_the_search(
 
 
 async def asked(
-    name: str, program: str | None, workspace: Path, env: Mapping[str, str]
+    name: str,
+    program: str | None,
+    workspace: Path,
+    env: Mapping[str, str],
+    sources: Sequence[str] | None,
 ) -> dict[str, ToolDefinition]:
     """Let Claude Code's model copy the definition of one tool (see the module docstring).
 
-    Side effects: runs Claude Code with the user's login and without settings files, which starts
-    its MCP servers and calls the model `ASKED_MODEL`. No tool but the tool search runs.
+    Side effects: runs Claude Code with the user's login and settings, but without the user's
+    hooks. That starts its MCP servers and calls the model `ASKED_MODEL`. No tool but the tool
+    search runs.
 
     Args:
         name: The tool.
         program: Claude Code's executable or calu's launcher; None lets the SDK find it.
         workspace: The project directory.
         env: Changes to this process's environment, as the session's Claude Code gets them.
+        sources: The settings files Claude Code reads (`claude.setting_sources`).
 
     Returns:
         {`name`: its definition}, or {} if there was no answer about it within `ASKED_TIMEOUT_S`.
@@ -306,16 +336,25 @@ async def asked(
         cli_path=program,
         model=ASKED_MODEL,
         max_turns=8,
-        setting_sources=[],
+        setting_sources=sources,  # type: ignore[arg-type]
+        # The user's hooks; the one below still runs (measured with CLI 2.1.352).
+        settings=json.dumps({"disableAllHooks": True}),
         env=dict(env),
         output_format={"type": "json_schema", "schema": ANSWER},
         extra_args={"no-session-persistence": None},
         hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[_only_the_search])]},
     )
     answer: Any = None
-    with anyio.move_on_after(ASKED_TIMEOUT_S):
-        async for message in query(prompt=QUESTION.format(name=name), options=options):
-            if isinstance(message, ResultMessage):
-                answer = message.structured_output
+    client = ClaudeSDKClient(options)
+    try:
+        with anyio.move_on_after(ASKED_TIMEOUT_S):
+            await client.connect()
+            await client.query(QUESTION.format(name=name))
+            async for message in client.receive_response():
+                if isinstance(message, ResultMessage):
+                    answer = message.structured_output
+    finally:
+        with anyio.CancelScope(shield=True), anyio.move_on_after(CLOSE_WAIT_S):
+            await client.disconnect()
     found = parsed(answer.get("tools") if isinstance(answer, dict) else None, copied=True)
     return {name: found[name]} if name in found else {}

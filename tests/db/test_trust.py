@@ -856,14 +856,18 @@ async def test_what_tools_say_about_themselves_is_kept_for_a_day(db_url: str) ->
     conn = await connect(await user_login(db_url))
     try:
         store = DatabaseSessionStore(Db(conn))
-        close = ToolDefinition("Close\x00 it.", {"type": "object", "title": "a\x00b"})
+        close = ToolDefinition(
+            "Close\x00 it.", {"type": "object", "title": "a\x00b", "x": r"\u0000"}
+        )
         find = ToolDefinition("Find.", {}, copied=True)
         await store.store_tool_definitions("box:/w", "claude", {"close": close, "find": find})
         await store.store_tool_definitions("box:/w", "antigravity", {"close": find})
         await store.store_tool_definitions("box:/w", "claude", {})
         assert await store.tool_definitions("box:/other", "claude") == {}
         assert await store.tool_definitions("box:/w", "claude") == {
-            "close": ToolDefinition("Close␀ it.", {"type": "object", "title": "a␀b"}),
+            "close": ToolDefinition(
+                "Close␀ it.", {"type": "object", "title": "a␀b", "x": r"\u0000"}
+            ),
             "find": find,
         }
         await conn.execute("UPDATE tool_definitions SET read_at = now() - interval '25 hours'")

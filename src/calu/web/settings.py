@@ -117,6 +117,9 @@ inference profile needs that profile's id instead (`calu config models auto` fin
 TOOL_ROUTES = ("allow", "command", "escalate", "deny")
 """The routes the page offers for a tool in use."""
 
+CHECKED_BY_FORM = (ToolKind.COMMAND, ToolKind.EDIT, ToolKind.QUESTION, ToolKind.AGENT_REPORT)
+"""The kinds of tool calls that have a check of their own form, which no route changes."""
+
 TOOLS_NOTE = (
     "What the agents called in the last 30 days, besides shell commands, file edits and questions"
     " to you. allow: runs without a checker (your deny rules still count). command: the command"
@@ -1333,8 +1336,8 @@ def _config_fields(src: Sources, paths: Sequence[str], used: set[str]) -> list[F
 def _tool_fields(src: Sources) -> list[Field]:
     """Build one route field per tool that was called lately (`Sources.tools`).
 
-    The field stores the key of that tool in `tool_routes`. Left out are the tools with a check
-    of their own form: shell commands, file edits and questions to the person.
+    The field stores the key of that tool in `tool_routes`. Left out are the tools of
+    `CHECKED_BY_FORM`.
 
     Args:
         src: The sources.
@@ -1352,12 +1355,12 @@ def _tool_fields(src: Sources) -> list[Field]:
             continue
         vocabulary = harness_registry.get(tool.harness).tools
         call = vocabulary.call(tool.name, {})
-        if call.kind in (ToolKind.COMMAND, ToolKind.EDIT, ToolKind.QUESTION):
+        if call.kind in CHECKED_BY_FORM:
             continue
         base = str(inherited.get(tool.name) or policy.route_call(call))
         value = str(stored.get(tool.name) or base)
         does = tool.description
-        if not does and vocabulary.describes(tool.name):
+        if vocabulary.describes(tool.name):
             # "What the tool does (calu's description, not Claude's): Lists the jobs ..."
             does = vocabulary.describe(tool.name)[0].partition("): ")[2]
         times = "1 call" if tool.calls == 1 else f"{tool.calls} calls"

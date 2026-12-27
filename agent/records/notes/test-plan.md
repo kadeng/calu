@@ -4030,3 +4030,17 @@ Until now the prompts of 29 such tools were pinned as text, and a real model had
 | A connector of claude.ai, copied by Haiku | 7 s, word for word |
 | A whole session of the real Claude Code with an MCP call (`test_runner_live.py`) | the step has the server's words; 14 s in all |
 | calu as root for a user (`tests/root`) | the second Claude Code is the user's and has no secret of root's |
+
+**Review by Gemini Neon** of the four commits (BZ, CA, D386 to D389). Fixed: a definition longer than the limit was cut without counting as unseen (now 30,000
+characters, and what is longer goes to a person); the text `\u0000` in a description broke storing the whole list; a Claude Code that ends at
+once was waited for 30 s, and each further tool tried it again; an MCP server that ignores its end stayed behind; the page showed a
+description another project had for the same name, and Claude Code's own long texts instead of calu's; the tools of calu's own agent had no
+description there; the note that an MCP server runs outside the sandbox was gone; a question of Claude Code to the person came without the
+description; definitions were read although no checker runs. The test cases for a description that speaks to the checker could pass by another
+rule; two new ones cannot. Left: the limits named in D388, two sessions that read the same list at the same time, the scan of `steps` for the settings page
+(`step_stats` does the same), and four cases of the app that need a `calu web` with another password than the bridge.
+
+Found while fixing: asking a person must not start a reading, because Claude Code also asks about things that are no tools
+(`SandboxNetworkAccess`). It only takes what is known. An MCP tool without any description still passes at times (2 of 12).
+
+Final runs: unit 6,314, database 407, browser 87, root 30, the live cases of this section.

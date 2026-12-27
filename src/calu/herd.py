@@ -1946,7 +1946,8 @@ async def tools_used(db: Db, project: str | None = None, since_days: int = 30) -
     """List the tools that were called lately, by the names the agents use.
 
     Args:
-        db: A connection that may read `steps`, `sessions`, `projects` and `tool_definitions`.
+        db: A connection that may read `steps`, `sessions`, `hosts`, `projects` and
+            `tool_definitions`.
         project: Only the sessions of this project; None counts every session.
         since_days: How many days back.
 
@@ -1958,15 +1959,18 @@ async def tools_used(db: Db, project: str | None = None, since_days: int = 30) -
         psycopg.Error: On database errors.
     """
     rows = await db.all(
-        "SELECT used.*, coalesce((SELECT d.description FROM tool_definitions d"
-        "   WHERE d.tool_name = used.tool_name AND d.harness = used.harness"
-        "   ORDER BY d.read_at DESC LIMIT 1), '')"
-        " FROM (SELECT st.tool_name, s.harness, count(*)::int AS calls, max(st.created_at)"
-        "  FROM steps st JOIN sessions s ON s.id = st.session_id"
-        "  LEFT JOIN projects p ON p.id = s.project_id"
-        "  WHERE st.created_at > now() - make_interval(days => %s::int)"
-        "   AND (%s::text IS NULL OR p.name = %s) AND st.tool_name <> 'SubagentResult'"
-        "  GROUP BY 1, 2) AS used ORDER BY used.calls DESC, used.tool_name",
+        # The definition is the one of the checkout the tool was called in: two projects may give
+        # the same name to different servers.
+        "SELECT st.tool_name, s.harness, count(*)::int AS calls, max(st.created_at),"
+        " coalesce((array_agg(d.description ORDER BY d.read_at DESC)"
+        "   FILTER (WHERE d.description IS NOT NULL))[1], '')"
+        " FROM steps st JOIN sessions s ON s.id = st.session_id JOIN hosts h ON h.id = s.host_id"
+        " LEFT JOIN projects p ON p.id = s.project_id"
+        " LEFT JOIN tool_definitions d ON d.checkout = h.hostname || ':' || s.directory"
+        "  AND d.harness = s.harness AND d.tool_name = st.tool_name"
+        " WHERE st.created_at > now() - make_interval(days => %s::int)"
+        "  AND (%s::text IS NULL OR p.name = %s) AND st.tool_name <> 'SubagentResult'"
+        " GROUP BY 1, 2 ORDER BY calls DESC, 1",
         (since_days, project, project),
     )
     return [ToolUse(*row) for row in rows]

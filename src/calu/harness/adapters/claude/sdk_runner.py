@@ -440,7 +440,7 @@ class SdkRunner:
         self.tool_routes = dict(tool_routes or {})
         self._tools_reported = False
         self._tools_sent = False
-        """Whether `tool_definitions` has read what Claude Code sends."""
+        """Whether `tool_definitions` has tried to read what Claude Code sends."""
         self.hidden_env = set(hidden_env or ())
         self.workspace = workspace
         self._stop_requested = False
@@ -990,13 +990,17 @@ class SdkRunner:
         env = self._claude_env()
         program = self._cli_path()
         found: dict[str, ToolDefinition] = {}
+        sources = self.config.setting_sources
         if not self._tools_sent:
-            found = await tool_definitions.sent(
-                program or claude_path(None), self.workspace, env, self.config.setting_sources
-            )
-            self._tools_sent = bool(found)
+            self._tools_sent = True  # once, also if it fails: it takes seconds
+            try:
+                found = await tool_definitions.sent(
+                    program or claude_path(None), self.workspace, env, sources
+                )
+            except OSError as exc:
+                log.warning("the tools Claude Code sends could not be read: %s", exc)
         if name not in found:
-            found |= await tool_definitions.asked(name, program, self.workspace, env)
+            found |= await tool_definitions.asked(name, program, self.workspace, env, sources)
         return found
 
     async def set_model(self, model: str | None) -> None:

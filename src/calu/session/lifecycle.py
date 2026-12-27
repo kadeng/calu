@@ -256,6 +256,7 @@ async def start(
     session._run_state = session._run_state.following(tg)
     # No agent of an earlier run asks for a review any more.
     session._agent_checkouts.clear()
+    session._tool_docs.clear()
     # No subagent of an earlier run can be told anything: what waits for one goes to
     # the main agent.
     found_changes._settle_remarks(session, everyone=True)

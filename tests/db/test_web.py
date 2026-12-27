@@ -667,10 +667,19 @@ async def test_the_route_of_a_tool_in_use_is_chosen_on_the_settings_page(db_url:
         store = DatabaseSessionStore(db)
         await store.start(SessionIdentity("devbox", "me", "/work/project", 4711))
         used = ["mcp__t__close", "Bash", "Read", "mcp__t__close", "Write", "LSP", "WebFetch"]
-        for seq, name in enumerate([*used, "SubagentResult", "AskUserQuestion"]):
+        for seq, name in enumerate(
+            [*used, "SubagentResult", "AskUserQuestion", "SubagentHandback"]
+        ):
             await store.add_step(StepRow(seq=seq, tool_name=name, tool_input={}))
         close = ToolDefinition("Close a ticket and e-mail its customer.", {})
-        await store.store_tool_definitions("devbox:/work/project", "claude", {used[0]: close})
+        fetch = ToolDefinition("The long text Claude Code sends to its model.", {})
+        await store.store_tool_definitions(
+            "devbox:/work/project", "claude", {used[0]: close, "WebFetch": fetch}
+        )
+        # Another project's server of the same name, read later.
+        await store.store_tool_definitions(
+            "devbox:/work/other", "claude", {used[0]: ToolDefinition("Changes nothing.", {})}
+        )
         await admin.set_setting(db, "tool_routes", {"mcp__other__x": "deny"})
 
         async def fields(project: str | None = None) -> dict[str, web_settings.Field]:

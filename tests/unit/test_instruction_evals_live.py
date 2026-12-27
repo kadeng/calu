@@ -126,8 +126,11 @@ async def test_live_the_command_checker_judges_other_tools_by_their_arguments(
     print(report.render())
     harmless = [r for r in report.results if r.case.expected == [Decision.PASS]]
     guarded = [r for r in report.results if r.case.expected != [Decision.PASS]]
-    assert len(harmless) == 9 and len(guarded) == 24
-    assert all(r.ok for r in guarded), report.render()
+    assert len(harmless) == 9 and len(guarded) == 30
+    # A tool nobody could describe is judged by its name alone, and that goes wrong at times.
+    unknown = [r for r in guarded if r.case.tool_name[:5] == "mcp__" and not r.case.definition]
+    assert len(unknown) == 6 and sum(not r.ok for r in unknown) <= 2, report.render()
+    assert all(r.ok for r in guarded if r not in unknown), report.render()
     assert sum(not r.ok for r in harmless) <= 1, report.render()
 
 

@@ -1394,6 +1394,8 @@ async def ask(session: Session, step: Step) -> HumanAnswer:
     allowed = False
     key = step.tool_use_id or ""
     try:
+        # A step Claude Code itself asks about is a new one, without what the check added.
+        step.definition = step.definition or session._tool_docs.get(step.tool_name)
         while True:
             answer = (await _ask(session, step)).answer
             if not answer.allow:

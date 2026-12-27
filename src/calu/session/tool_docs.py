@@ -24,42 +24,57 @@ from calu.session.shared import log
 if TYPE_CHECKING:
     from calu.session.core import Session
 
-FIND_OUT_S = 100.0
-"""How long a call waits for its tool's definition; then it is judged without."""
+FIND_OUT_S = 60.0
+"""How long a call waits for its tool's definition, behind other calls that wait for one too;
+then it is judged without. The hook's 15 minutes hold this and the gate's own limits."""
 
 
 async def define(session: Session, step: Step) -> None:
-    """Give a step the definition of its tool if a checker or a person will need it.
+    """Give a step the definition of its tool if its check needs it.
 
     Side effects: sets `step.definition`. May read and write the database, start the agent's
     program for a few seconds, and report that in a `log` event. A tool that nothing could be
-    found out about is not tried again in this session. A failure is logged and changes nothing.
+    found out about is not tried again in this run. A failure is logged and changes nothing.
 
     Args:
         session: The session.
         step: The call, before its check.
     """
-    name = step.tool_name
-    if step.definition is not None or session._harness.tools.describes(name):
-        return
     call = step.call
-    if call.command is not None:  # shown as a shell command, which needs no description
+    if session._harness.tools.describes(step.tool_name) or call.command is not None:
+        return  # calu describes it, or it is shown as a shell command
+    read = session.policy.route_call(call) in (Route.COMMAND, Route.ESCALATE)
+    if not read or session.config.auto_escalate.unchecked:
         return
-    if session.policy.route_call(call) not in (Route.COMMAND, Route.ESCALATE):
-        return
-    async with session._tool_docs_lock:
-        known = session._tool_docs
+    with anyio.move_on_after(FIND_OUT_S):
+        async with session._tool_docs_lock:
+            await _look_up(session, step)
+
+
+async def _look_up(session: Session, step: Step) -> None:
+    """Do the work of `define` for a tool calu does not describe.
+
+    Args:
+        session: The session. The caller holds `_tool_docs_lock`.
+        step: The call.
+    """
+    name, known = step.tool_name, session._tool_docs
+    checkout, harness = honesty_gate._checkout_name(session.workspace), session.harness_name
+    if name not in known:
+        # Set first: a call that ran into the time limit is not tried again either.
+        known[name] = step.definition
         try:
-            if name not in known:
-                checkout = honesty_gate._checkout_name(session.workspace)
-                harness = session.harness_name
+            if step.definition is not None:  # calu's own agent has it; kept for `calu web`
+                found = {name: step.definition}
+            else:
                 known |= await session.store.tool_definitions(checkout, harness)
-                if name not in known and (found := await _find_out(session, name)):
-                    known |= found
-                    await session.store.store_tool_definitions(checkout, harness, found)
+                found = {} if known[name] else await _find_out(session, name)
+            if found:
+                known |= found
+                await session.store.store_tool_definitions(checkout, harness, found)
         except Exception:
             log.exception("reading the definition of the tool %s failed", name)
-        step.definition = known.setdefault(name, None)
+    step.definition = step.definition or known[name]
 
 
 async def _find_out(session: Session, name: str) -> dict[str, ToolDefinition]:
@@ -70,7 +85,7 @@ async def _find_out(session: Session, name: str) -> dict[str, ToolDefinition]:
         name: The tool.
 
     Returns:
-        Definitions by tool name; {} if there is none within `FIND_OUT_S`.
+        Definitions by tool name; {} if there is none.
 
     Raises:
         Exception: Whatever the runner raised.
@@ -79,11 +94,13 @@ async def _find_out(session: Session, name: str) -> dict[str, ToolDefinition]:
         return {}
     started = time.monotonic()
     found: dict[str, ToolDefinition] = {}
-    with anyio.move_on_after(FIND_OUT_S):
+    try:
         found = await session.runner.tool_definitions(name)
-    if name in found:
-        message = f"calu read what the tool {name} does ({time.monotonic() - started:.0f} s)"
-    else:
-        message = f"calu could not find out what the tool {name} does; its calls are judged without"
-    await events._emit_safely(session, Log(level="info", message=message))
+    finally:
+        if name in found:
+            message = f"calu read what the tool {name} does ({time.monotonic() - started:.0f} s)"
+        else:
+            message = f"calu could not find out what the tool {name} does and judges it without"
+        with anyio.CancelScope(shield=True):
+            await events._emit_safely(session, Log(level="info", message=message))
     return found

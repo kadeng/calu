@@ -26,8 +26,10 @@ import pytest
 from calu.checkers import Step
 from calu.config import Config
 from calu.gate import Decided, PendingNarration
+from calu.harness.adapters.claude import tool_definitions
 from calu.harness.adapters.claude.sdk_runner import SdkRunner
 from calu.harness.api import NOT_FROM_USER
+from calu.launch import claude_path
 from calu.protocol.messages import ChatSendParams, ToolResult, ToolUse, TurnResult, UserInput
 from calu.session import Session
 from calu.store.memory import MemorySessionStore
@@ -210,3 +212,19 @@ async def test_the_checker_gets_what_an_mcp_server_says_about_its_tool(tmp_path:
     assert call.definition.description.startswith("Keep a note until the server ends.")
     (known,) = store.definitions.values()
     assert {"mcp__notes__list_notes", "Bash", "WebFetch"} <= set(known)
+
+
+async def test_the_model_copies_the_definition_of_a_tool(tmp_path: Path) -> None:
+    """The way for a tool that calu cannot read out of a request: Claude Code's model copies it
+    into the schema, and no tool is called."""
+    if shutil.which("claude") is None:
+        pytest.skip("no `claude` on PATH")
+    server = {"command": sys.executable, "args": [str(NOTES_SERVER)]}
+    (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": {"notes": server}}))
+    name = "mcp__notes__add_note"
+    exact = await tool_definitions.sent(claude_path(None), tmp_path, {}, ["project"])
+    copied = await tool_definitions.asked(name, None, tmp_path, {}, ["project"])
+    assert copied[name].copied and not exact[name].copied
+    assert copied[name].description.split() == exact[name].description.split()
+    assert copied[name].input_schema["properties"] == exact[name].input_schema["properties"]
+    assert await tool_definitions.asked("mcp__notes__gone", None, tmp_path, {}, ["project"]) == {}

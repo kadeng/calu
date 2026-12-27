@@ -779,7 +779,8 @@ Claude Code doesn't tell Calu these descriptions, so Calu reads them at the firs
 tool: it starts Claude Code a second time in an empty session and takes them out of the request
 that would go to the model. No model is called, and your login isn't used. That call waits about two
 seconds longer, or as long as your slowest MCP server takes to start, because the second Claude Code
-starts them again for a moment. The connectors of claude.ai need your login. For those, Calu
+starts them again for a moment (a server that allows only one copy of itself may refuse that; then
+its description stays unknown). The connectors of claude.ai need your login. For those, Calu
 asks Claude Code's Haiku to copy the description, which takes about seven seconds and costs about
 a cent on your account. Calu keeps what it read for a day per project directory. If it can't find
 out what a tool does, it says so in the session, and the checker judges the call by its name and

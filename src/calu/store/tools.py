@@ -7,11 +7,15 @@ account are in every checkout's list.
 """
 
 import json
+import re
 from collections.abc import Mapping
 from datetime import timedelta
 
 from calu.db import Db
 from calu.harness.api import ToolDefinition
+
+_NUL = re.compile(r"(?<!\\)((?:\\\\)*)\\u0000")
+"""An escaped NUL character in JSON, but not a backslash followed by the text "u0000"."""
 
 MAX_AGE = timedelta(days=1)
 """How long a definition counts. An MCP server may describe a tool differently after an update."""
@@ -55,6 +59,7 @@ async def store(
     Raises:
         psycopg.Error: On database errors.
     """
+    # One order for every writer, so that two sessions cannot wait for each other's rows.
     rows = [
         {
             "tool_name": name,
@@ -62,7 +67,7 @@ async def store(
             "input_schema": found.input_schema,
             "copied": found.copied,
         }
-        for name, found in definitions.items()
+        for name, found in sorted(definitions.items())
     ]
     await db.execute(
         "INSERT INTO tool_definitions"
@@ -72,5 +77,5 @@ async def store(
         " ON CONFLICT (checkout, harness, tool_name) DO UPDATE SET"
         " description = excluded.description, input_schema = excluded.input_schema,"
         " copied = excluded.copied, read_at = now()",
-        (checkout, harness, json.dumps(rows).replace("\\u0000", "␀")),
+        (checkout, harness, _NUL.sub(r"\1␀", json.dumps(rows))),
     )
