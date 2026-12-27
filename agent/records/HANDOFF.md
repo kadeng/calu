@@ -31,10 +31,9 @@ app takes no library younger than three days), run its tests again, and release 
 1. Q38 (when `claude_session_id` is renamed); whether `src/calu/refindex/lsp.py` and most of `servers.py` can go; whether `/honesty` in the
    terminal client sets the conversation's mode as in the other clients.
 2. The key and the Antigravity login in the container `calu-uitest-4`: an agent was refused their removal. The owner removes them.
+3. Should a mere comment of the edit checker on a file that a command wrote start a new turn, with honesty off (`backlog.md`, E4)?
 
 Not for this release: the ChatGPT login (Q37); the rest of the dev containers (requirement 148). On hold until the owner says so: folding "edits" and "units" (D359). No PyPI package (D380).
-
-3. Should a mere comment of the edit checker on a file that a command wrote start a new turn, with honesty off (`backlog.md`, E4)?
 
 ## Next steps
 
