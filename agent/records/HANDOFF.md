@@ -17,8 +17,8 @@ The full round of tests is done (requirement 154, D391, `test-plan.md` CC), and 
 phone, a lock and a terminal (requirements 155 and 156, D392, `test-plan.md` CD). The owner wants a stable release soon.
 
 Everything is on `main` on GitHub, whose checks pass (`d6b2d0a7`), and nothing is half done. The debug APK 0.5.0 is built from it. calu on this
-machine was upgraded to that commit on 2026-12-27, not by an agent. Not known: whether `sudo calu db migrate` ran after it. Migration 0022
-adds two indexes only, so calu works without it and is slower with many steps.
+machine was upgraded to that commit by the owner on 2026-12-27, who goes on working inside calu. They did not say whether `sudo calu db migrate`
+ran. Migration 0022 adds two indexes only, so calu works without it and is slower with many steps.
 
 ## Waiting for the owner
 
