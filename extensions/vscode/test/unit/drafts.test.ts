@@ -106,7 +106,7 @@ describe.skipIf(!BROWSER)('typing while a new session starts', () => {
 });
 
 describe.skipIf(!BROWSER)('a step of a subagent that asks while the user writes', () => {
-  it('leaves the tab and the text, and comes into view when the composer is empty', { timeout: PAGE_TIMEOUT }, async () => {
+  it('leaves the tab while the composer has the keyboard, and comes into view when it has not', { timeout: PAGE_TIMEOUT }, async () => {
     const ask = (n: number): ViewEvent => ({ method: 'escalation.request', params: { escalation_id: `e${n}`, agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'make' }, reason: 'why', rendered: '' } });
     const agent: ViewEvent = { method: 'agent.update', params: { agent_id: 'a1', description: 'Job', status: 'running' } };
     const first = after(attach('s1', 'C1'), agent, ask(1));
@@ -122,11 +122,14 @@ describe.skipIf(!BROWSER)('a step of a subagent that asks while the user writes'
       const out = [tab(), box().value, box().disabled];
       box().value = ''; box().dispatchEvent(new InputEvent('input', { bubbles: true }));
       send(input.second); await frame();
+      out.push(tab());
+      box().blur();
+      send(input.third); await frame();
       return [...out, tab()];`,
-      { start: { type: 'reset', state: after(attach('s1', 'C1'), agent) }, first: { type: 'event', event: ask(1) }, second: { type: 'event', event: ask(2) } },
+      { start: { type: 'reset', state: after(attach('s1', 'C1'), agent) }, first: { type: 'event', event: ask(1) }, second: { type: 'event', event: ask(2) }, third: { type: 'event', event: ask(3) } },
     );
     expect(second.focus?.seq).toBeGreaterThan(first.focus?.seq ?? 0);
-    expect(tabs).toEqual(['main', 'half a sen', false, 'a1']);
+    expect(tabs).toEqual(['main', 'half a sen', false, 'main', 'a1']);
   });
 });
 

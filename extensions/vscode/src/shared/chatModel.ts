@@ -24,7 +24,7 @@ import { busyText, changesSession, sessionChangeBusy } from './busy';
 import { formatAge } from './sessionPick';
 import { sessionEnded } from './serverLoss';
 import { IMAGE_MEDIA_TYPES, MAX_IMAGE_BASE64, MAX_IMAGES, type ImageMediaType, type WebviewMessage } from './messages';
-import { MAIN, isAttached, isQuestion, openEscalationCount, own, sessionTitle, startsAgent, type IdMap, type SetupHint, type ToolView, type ViewState } from './viewState';
+import { MAIN, isAttached, isQuestion, openEscalationCount, own, sessionEntry, sessionTitle, startsAgent, type IdMap, type SetupHint, type ToolView, type ViewState } from './viewState';
 import { isSourceRef } from './sourceRefs';
 
 // ------------------------------------------------------------------ texts
@@ -459,7 +459,7 @@ function idleSessionLabel(state: ViewState): { label: string; title: string; dot
   const ended = transcriptEnded(state);
   const id = state.sessions.attachedId ?? (ended ? state.session.sessionId : null);
   if (!id || state.link.status === 'detached') return { label: 'No session', title: 'No session is attached. Choose or start one.', dot: 'detached' };
-  const entry = state.sessions.list.find((s) => s.id === id);
+  const entry = sessionEntry(state, id);
   const label = sessionTitle(entry ?? { id, name: '', directory: state.session.workspace ?? '' });
   const where = entry?.directory || state.session.workspace || '';
   if (state.link.status !== 'attached' && !ended) {
@@ -1387,7 +1387,7 @@ export function statusBarEntry(state: ViewState, elsewhere: readonly { folder: s
     return { text: `$(shield) calu: ${total} waiting`, tooltip: `${total === 1 ? 'A step waits' : `${total} steps wait`} for your decision: ${where}.${open}`, warning: true };
   }
   const waiting = openEscalationCount(state);
-  const name = state.session.sessionId ? sessionTitle(state.sessions.list.find((s) => s.id === state.session.sessionId) ?? { id: state.session.sessionId, name: '', directory: state.session.workspace ?? '' }) : '';
+  const name = state.session.sessionId ? sessionTitle(sessionEntry(state, state.session.sessionId) ?? { id: state.session.sessionId, name: '', directory: state.session.workspace ?? '' }) : '';
   // Before the count: the open cards of an ended session can no longer be decided.
   if (transcriptEnded(state)) {
     if (state.hints.some((h) => h.id === 'server-stopped')) {
