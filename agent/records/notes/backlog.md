@@ -344,3 +344,5 @@ code or work to a central place than the case is worth. They are on the local br
   discussed with the owner on 2026-12-09 as the simpler arrangement; not designed yet.
 - codalu doesn't find the roots of Rust packages by itself, and calu names none. So `crate::` paths and traits of other packages
   stay open, and only `rust-analyzer` settles them (`lib/codalu/TODO.md`). Reading the `Cargo.toml` files would also help without it.
+- calu shows no description of an MCP tool on Antigravity CLI: every such call is its one tool `call_mcp_tool`, and the server and the tool are
+  among its arguments (D388). A question to `agy` in an empty session could give it, as for a connector of claude.ai.

@@ -22,6 +22,11 @@ faults in stopping and resuming a session.
 Since then, also pushed: `calu serve` runs the web interface by default (D384), and the
 Android app shows it in a web view (D385, `test-plan.md` BY).
 
+On the branch `feature/android-web-login`, finished and tested, waiting for the owner's word to push: the app signs in to the web
+interface itself and a chat opens its live view (D386, BZ); the checker gets the descriptions of MCP tools, which calu reads from a
+second Claude Code (D387, D388, CA; migration 0021); `calu web` lists the tools in use with a route for each (D389). Open there: the
+descriptions of MCP tools on Antigravity CLI.
+
 ## Waiting for the owner
 
 1. Q38 (when `claude_session_id` is renamed); whether `src/calu/refindex/lsp.py` and most of `servers.py` can go; whether `/honesty` in the
