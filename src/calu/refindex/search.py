@@ -358,6 +358,38 @@ class SearchIndex:
             unclear=tuple(unclear), dismissed=dismissed, complete=not problem, problem=problem
         )
 
+    def naming(self, word: str, suffixes: tuple[str, ...]) -> tuple[dict[str, str], str]:
+        """Read the files that hold a word, wherever in the file; blocks while it reads.
+
+        For a caller that parses the files itself. `find` tells the comments and strings apart,
+        which takes most of its time.
+
+        Side effects: runs `git ls-files` in the project directory and reads its files.
+
+        Args:
+            word: The word.
+            suffixes: How the names of the files end that are looked at.
+
+        Returns:
+            (file, relative to the project directory -> its text; "" or why some were not
+            looked at).
+        """
+        files, problem = self._files()
+        whole = re.compile(rf"(?<![\w]){re.escape(word)}(?![\w])")
+        found: dict[str, str] = {}
+        skipped = 0
+        for name in files:
+            if not name.endswith(suffixes):
+                continue
+            text = self._text(name)
+            if text is None:
+                skipped += 1
+            elif word in text and whole.search(text):
+                found[name] = text
+        if skipped:
+            problem = f"{problem} {skipped} file(s) were too large or unreadable.".strip()
+        return found, problem
+
     def _text(self, name: str) -> str | None:
         """Read one file as `_read` does, once per pass if there is a memo.
 

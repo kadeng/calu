@@ -13,6 +13,7 @@ from calu import dependents
 from calu.dependents import (
     ParsedFiles,
     SeenAs,
+    _may_import,  # pyright: ignore[reportPrivateUsage]
     contract_changes,
     enclosing,
     enclosing_unit,
@@ -587,3 +588,23 @@ async def test_a_line_that_writes_through_a_pointer_is_no_comment(
     change = dependents.ContractChange(path, "step", line, "the next step", "the step before")
     found = await find_dependents(SearchIndex(root), root, change, outlined_by(outline))
     assert set(found.units) == want
+
+
+@pytest.mark.parametrize(
+    ("text", "may"),
+    [
+        ("import pkg.notes", True),
+        ("from pkg import (  # the parts )\n    first,\n    # not this )\n    notes,\n)\n", True),
+        ("from pkg import first, \\\n    second, \\\n    notes\n", True),
+        ("x = 1; from pkg import notes", True),
+        ("def f():\n    from . import a, notes as n\n", True),
+        ("from pkg import first\nnotes = first.notes()\n", False),
+        ("from pkg import (\n    first,\n)\nnotes = 1\n", False),
+        ("# import the notes", True),  # may: the parser decides
+        ("import notesbook", False),
+    ],
+)
+def test_the_quick_look_rules_out_no_import(text: str, may: bool) -> None:
+    """Parsing every file that holds a common word took seconds. A file with a real import of the
+    name is never ruled out: that import would not be judged again."""
+    assert _may_import(text, "notes") is may

@@ -70,15 +70,16 @@ What it does not cover yet:
 import ast
 import hashlib
 import re
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 import anyio.to_thread
 
 from calu.checkers.symbols import changed_definitions, definition_lines, parsed_definitions
 from calu.refindex import Place, ReferenceIndex, Unit
+from calu.refindex.search import SearchIndex
 from calu.unit_texts import code_lines
 
 type DEFINITION = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
@@ -615,35 +616,66 @@ async def _importers(index: ReferenceIndex, root: Path, path: str) -> Dependents
         parts.pop()
     if not parts:
         return Dependents(())
-    search: ReferenceIndex = getattr(index, "search", index)
-    found = await search.referrers(Unit(path, parts[-1]))
-    lines: dict[str, set[int]] = {}
-    for place in (*found.referrers, *found.unclear):
-        if place.path != path:
-            lines.setdefault(place.path, set()).add(place.line)
+    search = cast("SearchIndex", getattr(index, "search", index))
 
-    def importing() -> set[tuple[str, str]]:
-        """Parse the files with the name, and choose the units with a matching import.
+    def importing() -> Dependents:
+        """Look the module's name up in the Python files, and parse those that hold it.
 
         Returns:
-            (path, unit) of each, for `Dependents`.
+            The result of `_importers`.
         """
+        files, problem = search.naming(parts[-1], (".py", ".pyi"))
         units: set[tuple[str, str]] = set()
-        for file, named in lines.items():
-            tree = _parse(root, file)
-            if tree is None:
+        for file, text in files.items():
+            if file == path or not _may_import(text, parts[-1]):
                 continue
-            for first, last in _imports(tree, file, parts):
-                units.update((file, enclosing(tree, at)) for at in named if first <= at <= last)
-        return units
+            tree = _parse(root, file)
+            if tree is not None:
+                units.update((file, enclosing(tree, at)) for at in _imports(tree, file, parts))
+        return Dependents(tuple(sorted(units)), complete=not problem, problem=problem)
 
-    # In a worker thread: a module with a common name can be named in hundreds of files. On the
-    # event loop, parsing them stopped every session of `calu serve` for seconds.
-    units = await anyio.to_thread.run_sync(importing)
-    return Dependents(tuple(sorted(units)), complete=found.complete, problem=found.problem)
+    # In a worker thread: a common name stands in hundreds of files. On the event loop, parsing
+    # them stopped every session of `calu serve` for seconds.
+    return await anyio.to_thread.run_sync(importing)
 
 
-def _imports(tree: ast.Module, importer: str, module: Sequence[str]) -> list[tuple[int, int]]:
+_IMPORT = re.compile(r"\b(?:from|import)\b")
+
+
+def _may_import(text: str, name: str) -> bool:
+    """Rule out, without parsing it, that a Python file has an import statement with a name.
+
+    Args:
+        text: The file's text.
+        name: A part of an imported name.
+
+    Returns:
+        False if no such statement holds the name; True if one may. Looked at is the text after
+        each word "from" or "import", to the end of its line, or as far as a backslash at a line's
+        end or an open parenthesis takes the statement. So the word in a string or a comment also
+        gives True.
+    """
+    lines = text.splitlines()
+    word = re.compile(rf"(?<![\w]){re.escape(name)}(?![\w])")
+    at = 0
+    while at < len(lines):
+        begins = _IMPORT.search(lines[at])
+        at += 1
+        if begins is None:
+            continue
+        said = lines[at - 1][begins.start() :]
+        # A parenthesis in a comment does not close the statement.
+        inside = "(" in said and ")" not in said.partition("#")[0]
+        while at < len(lines) and (inside or said.endswith("\\")):
+            inside = inside and ")" not in lines[at].partition("#")[0]
+            said += "\n" + lines[at]
+            at += 1
+        if word.search(said):
+            return True
+    return False
+
+
+def _imports(tree: ast.Module, importer: str, module: Sequence[str]) -> list[int]:
     """Find the import statements of a file that import a module of the project.
 
     A module `src/pkg/c.py` can be imported as `src.pkg.c`, `pkg.c` or `c`, depending on
@@ -659,9 +691,9 @@ def _imports(tree: ast.Module, importer: str, module: Sequence[str]) -> list[tup
             the parts of its directory.
 
     Returns:
-        The first and the last line of each statement that names the module.
+        The line of each statement that names the module.
     """
-    found: list[tuple[int, int]] = []
+    found: list[int] = []
     wanted = {tuple(module[start:]) for start in range(len(module))}
 
     def names(dotted: Sequence[str]) -> bool:
@@ -675,13 +707,12 @@ def _imports(tree: ast.Module, importer: str, module: Sequence[str]) -> list[tup
         """
         return any(tuple(dotted[:end]) in wanted for end in range(1, len(dotted) + 1))
 
-    for node in ast.walk(tree):
+    for node in _statements(tree):
         if not isinstance(node, (ast.Import, ast.ImportFrom)):
             continue
-        lines = (node.lineno, node.end_lineno or node.lineno)
         if isinstance(node, ast.Import):
             if any(names(alias.name.split(".")) for alias in node.names):
-                found.append(lines)
+                found.append(node.lineno)
             continue
         base = node.module.split(".") if node.module else []
         if node.level:
@@ -696,9 +727,28 @@ def _imports(tree: ast.Module, importer: str, module: Sequence[str]) -> list[tup
         for alias in node.names:
             dotted = [*base, alias.name]
             if any(tuple(dotted[:end]) in wanted_here for end in range(1, len(dotted) + 1)):
-                found.append(lines)
+                found.append(node.lineno)
                 break
     return found
+
+
+def _statements(tree: ast.Module) -> Iterator[ast.stmt]:
+    """Yield every statement of a file, nested ones included, without looking into expressions.
+
+    Args:
+        tree: The parsed file.
+
+    Yields:
+        The statements, in no particular order.
+    """
+    blocks: list[ast.AST] = [tree]
+    while blocks:
+        block = blocks.pop()
+        for name in ("body", "orelse", "finalbody", "handlers", "cases"):
+            for inner in getattr(block, name, ()):
+                blocks.append(inner)
+                if isinstance(inner, ast.stmt):
+                    yield inner
 
 
 COMMENT_STARTS = ("//", "/*", "--", ";", "%", '"""', "'''", "# ", "#!")
