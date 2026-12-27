@@ -92,6 +92,7 @@ from calu.protocol.messages import (
 log = logging.getLogger(__name__)
 
 ANTIGRAVITY_CAPABILITIES = Capabilities(
+    calls_carry_definitions=True,
     usage_report=True,
     context_usage=True,
     model_switch=True,

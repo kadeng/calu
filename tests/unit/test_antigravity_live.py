@@ -14,9 +14,10 @@ import pytest
 from calu.checkers import Step
 from calu.config import Config
 from calu.gate import Decided, PendingNarration
+from calu.harness import registry as harness_registry
 from calu.harness.adapters.antigravity.acp_runner import AntigravityRunner
 from calu.harness.adapters.antigravity.gemini_dir import user_login
-from calu.protocol.messages import ChatSendParams, Log, ToolUse, TurnResult
+from calu.protocol.messages import ChatSendParams, EscalationRequest, Log, ToolUse, TurnResult
 from calu.session import Session
 from calu.store.memory import MemorySessionStore
 from calu.testing import fake_models
@@ -30,7 +31,7 @@ ADD = "mcp__notes__add_note"
 
 @pytest.mark.parametrize("always_loaded", [False, True])
 async def test_the_checker_gets_what_an_mcp_server_says_about_its_tool(
-    tmp_path: Path, always_loaded: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, always_loaded: bool
 ) -> None:
     """`agy` calls the tool through `call_mcp_tool`, or by a name of its own if the settings
     say that it is always loaded. Both reach the gate, the client and the store as the same
@@ -46,7 +47,9 @@ async def test_the_checker_gets_what_an_mcp_server_says_about_its_tool(
     }
     settings = json.dumps({"mcpServers": {"notes": server}})
     (workspace / ".agents/mcp_config.json").write_text(settings)
-    own = {"model": "gemini-4-hydrogen-low", "gemini_dir": str(tmp_path / "gemini")}
+    # calu's directory for `agy` is in its usual place in there, where reads ask.
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    own = {"model": "gemini-4-hydrogen-low"}
     config = Config.model_validate(
         {"harness": "antigravity", "antigravity": own, "context": {"narrate": False}}
     )
@@ -59,6 +62,7 @@ async def test_the_checker_gets_what_an_mcp_server_says_about_its_tool(
         rec,
         checker_models=fake_models(),
         snapshot_root=tmp_path / "snapshots",
+        harness=harness_registry.get("antigravity"),
     )
     judged: list[Step] = []
     decide = session.gate.decide
@@ -95,5 +99,7 @@ async def test_the_checker_gets_what_an_mcp_server_says_about_its_tool(
     assert call.definition is not None and not call.definition.copied
     assert call.definition.description.startswith("Keep a note until the server ends.")
     assert ADD in [use.name for use in rec.of(ToolUse)]
-    assert store.definitions and all(ADD in known for known in store.definitions.values())
+    (((_, harness), known),) = store.definitions.items()
+    assert harness == "antigravity" and ADD in known
+    assert not rec.of(EscalationRequest), "reading the definition asks nobody"
     assert not [event for event in rec.of(Log) if "what the tool" in event.message]

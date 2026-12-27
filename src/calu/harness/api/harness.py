@@ -49,6 +49,9 @@ class Capabilities:
     calu has no record of was started outside calu."""
     code_questions: bool = False
     own_sandbox: bool = False
+    calls_carry_definitions: bool = False
+    """Whether every call brings what its tool says about itself (`Step.definition`) if anyone
+    can know it. Then a call without a definition has none, and calu looks no further."""
     slash_commands: tuple[str, ...] = ()
 
 

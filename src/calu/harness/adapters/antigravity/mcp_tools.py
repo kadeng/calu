@@ -73,7 +73,9 @@ def decode(
         server, tool = given.get("ServerName"), given.get("ToolName")
         if not (isinstance(server, str) and server and isinstance(tool, str) and tool):
             return name, given, None
-        arguments = given.get("Arguments", {})
+        arguments = given.get("Arguments")
+        if arguments is None:
+            arguments = {}
         if isinstance(arguments, dict):
             given = {k: v for k, v in given.items() if k not in _WRAPPER} | arguments
         one_part = "/" not in server + tool and server not in (".", "..")

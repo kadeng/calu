@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from pydantic_ai.models import Model
 
 PYDANTIC_AI_CAPABILITIES = Capabilities(
+    calls_carry_definitions=True,
     side_questions=True,
     context_usage=True,
     model_switch=True,

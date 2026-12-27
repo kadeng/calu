@@ -41,6 +41,18 @@ MAX_RESULT_CHARS = 100_000
 tokens."""
 
 
+def _clean(name: str) -> str:
+    """Replace what a tool's name cannot contain, as Claude Code does.
+
+    Args:
+        name: The name of a server or a tool.
+
+    Returns:
+        The name with `_` for every character but ASCII letters, digits, `_` and `-`.
+    """
+    return re.sub(r"[^A-Za-z0-9_-]", "_", name)
+
+
 @dataclass
 class GatedTools(WrapperToolset[Caller]):
     """The tools of a server. Each call goes through the gate, as the agent's own tools do."""
@@ -196,10 +208,13 @@ class Server:
             limit.deadline = anyio.current_time() + CONNECT_S
             with limit:
                 async with toolset:
-                    self.count = len(await toolset.list_tools())
+                    names = [tool.name for tool in await toolset.list_tools()]
+                    self.count = len(names)
                     limit.deadline = math.inf
-                    prefix = f"mcp__{re.sub(r'[^A-Za-z0-9_-]', '_', self.name)}_"
-                    self.tools = GatedTools(toolset.prefixed(prefix), self._rt)
+                    # A provider refuses a request with another character in a tool's name.
+                    renamed = {_clean(name): name for name in names if _clean(name) not in names}
+                    named = toolset.renamed(renamed).prefixed(f"mcp__{_clean(self.name)}_")
+                    self.tools = GatedTools(named, self._rt)
                     self.settled.set()
                     await until.wait()
             if limit.cancelled_caught:

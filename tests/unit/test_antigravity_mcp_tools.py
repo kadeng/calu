@@ -113,6 +113,13 @@ def test_a_call_that_names_no_tool_stays_as_it_is(given: dict[str, Any]) -> None
     assert decode("call_mcp_tool", given, GEMINI) == ("call_mcp_tool", given, None)
 
 
+def test_a_call_without_arguments_has_an_empty_input() -> None:
+    """`null` is no other shape, and without `agy`'s directory the name is known all the same."""
+    given = wrapped("notes", "list_notes", None)
+    assert decode("call_mcp_tool", given, None) == ("mcp__notes__list_notes", {}, None)
+    assert decode("mcp_notes_list_notes", {}, None) == ("mcp_notes_list_notes", {}, None)
+
+
 def test_an_input_of_another_shape_is_shown_whole() -> None:
     """Nothing the agent sent is left out when `Arguments` is no object."""
     given = wrapped("notes", "add_note", '{"text": "x"}')

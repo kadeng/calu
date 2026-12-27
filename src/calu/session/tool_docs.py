@@ -1,11 +1,14 @@
 """What a tool says about itself, for the check of a call of a tool that calu does not describe.
 
     a step ──► calu describes the tool, or nobody will read the step   ──► nothing to do
+           ──► the call brings the definition (Antigravity CLI, calu's own agent)
+                                                    ──► stored for `calu web` if it is new
            ──► known in this session, or stored for the checkout       ──► `Step.definition`
            ──► the runner finds out (`Runner.tool_definitions`)        ──► stored, `Step.definition`
 
-The runner takes seconds, once a day per tool and checkout. That call waits for it: without the
-description a checker lets through what a rule forbids (agent/records/PLAN.md D388).
+A stored definition never stands in for one that a call should bring: the tool may have changed
+since. The runner takes seconds, once a day per tool and checkout. That call waits for it: without
+the description a checker lets through what a rule forbids (agent/records/PLAN.md D388).
 """
 
 from __future__ import annotations
@@ -60,14 +63,17 @@ async def _look_up(session: Session, step: Step) -> None:
     """
     name, known = step.tool_name, session._tool_docs
     checkout, harness = honesty_gate._checkout_name(session.workspace), session.harness_name
-    if name not in known:
+    runner = session.runner
+    brought = runner is not None and runner.capabilities.calls_carry_definitions
+    if name not in known or (brought and known[name] != step.definition):
         # Set first: a call that ran into the time limit is not tried again either.
         known[name] = step.definition
         try:
-            if step.definition is not None:  # calu's own agent has it; kept for `calu web`
+            if step.definition is not None:
                 found = {name: step.definition}
             else:
-                known |= await session.store.tool_definitions(checkout, harness)
+                if not brought:
+                    known |= await session.store.tool_definitions(checkout, harness)
                 found = {} if known[name] else await _find_out(session, name)
             if found:
                 known |= found

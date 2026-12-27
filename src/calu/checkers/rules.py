@@ -169,19 +169,21 @@ def shown_by_agy(path: Path, private: Sequence[Path] | None = None) -> bool:
 
     Returns:
         True if `path` is such a file (`_AGY_DOCS`), as it is written and with links resolved. A
-        link from there to another file of calu's directories is none.
+        link from there to any other place is none.
     """
     try:
         forms = {Path(os.path.abspath(path)), path.resolve()}
     except OSError, RuntimeError:
         return False
-    inside = [
-        form.relative_to(directory).as_posix()
-        for directory in (calu_private_dirs() if private is None else private)
+    directories = calu_private_dirs() if private is None else private
+    return all(
+        any(
+            form.is_relative_to(directory)
+            and _AGY_DOCS.fullmatch(form.relative_to(directory).as_posix())
+            for directory in directories
+        )
         for form in forms
-        if form.is_relative_to(directory)
-    ]
-    return bool(inside) and all(map(_AGY_DOCS.fullmatch, inside))
+    )
 
 
 def program_files_rule(path: Path) -> Rule | None:

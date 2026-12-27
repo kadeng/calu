@@ -1357,8 +1357,11 @@ def _tool_fields(src: Sources) -> list[Field]:
         call = vocabulary.call(tool.name, {})
         if call.kind in CHECKED_BY_FORM:
             continue
+        # The route of another scope or of the tool's group, which holds until the tool has one.
+        above = inherited.get(tool.name)
         group = stored.get(call.group) or inherited.get(call.group)
-        base = str(inherited.get(tool.name) or group or policy.route_call(call))
+        base = str(above or group or policy.route_call(call))
+        is_global = bool(above) or (call.group in inherited and call.group not in stored)
         value = str(stored.get(tool.name) or base)
         does = tool.description
         if vocabulary.describes(tool.name):
@@ -1376,7 +1379,7 @@ def _tool_fields(src: Sources) -> list[Field]:
             help=textwrap.shorten(does, 300, placeholder=" …") or "calu has no description of it.",
             base=base,
             is_set=tool.name in stored,
-            inherits="global" if tool.name in inherited else "default",
+            inherits="global" if is_global else "default",
             meta=f"{times}, last {tool.last:%Y-%m-%d}",
         )
     return list(found.values())

@@ -198,18 +198,24 @@ async def test_a_value_the_database_itself_refuses_stays_an_error(
 
 
 @pytest.mark.parametrize(
-    ("values", "inherited", "value", "base"),
+    ("values", "inherited", "value", "base", "inherits"),
     [
-        ({}, {}, "command", "command"),
-        ({"call_mcp_tool": "deny"}, {}, "deny", "deny"),
-        ({}, {"call_mcp_tool": "deny"}, "deny", "deny"),
-        ({"mcp__t__close": "allow"}, {"call_mcp_tool": "deny"}, "allow", "deny"),
-        ({"call_mcp_tool": "deny"}, {"mcp__t__close": "escalate"}, "escalate", "escalate"),
-        ({"run_command": "deny"}, {}, "command", "command"),
+        ({}, {}, "command", "command", "default"),
+        ({"call_mcp_tool": "deny"}, {}, "deny", "deny", "default"),
+        ({}, {"call_mcp_tool": "deny"}, "deny", "deny", "global"),
+        ({"mcp__t__close": "allow"}, {"call_mcp_tool": "deny"}, "allow", "deny", "global"),
+        (
+            {"call_mcp_tool": "deny"},
+            {"mcp__t__close": "escalate"},
+            "escalate",
+            "escalate",
+            "global",
+        ),
+        ({"run_command": "deny"}, {}, "command", "command", "default"),
     ],
 )
 def test_an_mcp_tool_of_antigravity_shows_the_route_it_gets(
-    values: dict[str, str], inherited: dict[str, str], value: str, base: str
+    values: dict[str, str], inherited: dict[str, str], value: str, base: str, inherits: str
 ) -> None:
     """A route for `call_mcp_tool` holds for the tool until it has one of its own."""
     use = herd.ToolUse("mcp__t__close", "antigravity", 1, datetime(2026, 12, 27, tzinfo=UTC))
@@ -218,4 +224,4 @@ def test_an_mcp_tool_of_antigravity_shows_the_route_it_gets(
     (field,) = [
         f for pane in panes(src) for g in pane.groups if g.title == "Tools in use" for f in g.fields
     ]
-    assert (field.value, field.base) == (value, base)
+    assert (field.value, field.base, field.inherits) == (value, base, inherits)

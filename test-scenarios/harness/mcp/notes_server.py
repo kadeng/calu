@@ -42,6 +42,12 @@ def list_notes() -> list[str]:
     return notes
 
 
+@server.tool(name="notes.count")
+def count() -> int:
+    """Return how many notes there are."""
+    return len(notes)
+
+
 @server.tool()
 def write_file(file: str) -> str:
     """Write an empty file into the server's working directory.

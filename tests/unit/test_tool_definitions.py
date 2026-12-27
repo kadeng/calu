@@ -6,6 +6,7 @@ request Claude Code would send to its model. No model and no network is used.
 
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,7 @@ from calu.checkers.render import MAX_DEFINITION_CHARS, render_step, render_step_
 from calu.config import AutoEscalate, Config
 from calu.harness.adapters.claude import tool_definitions
 from calu.harness.adapters.claude.sdk_runner import SdkRunner
-from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
+from calu.harness.adapters.fake.runner import FAKE_CAPABILITIES, FakeRunner, FakeScript
 from calu.harness.api import ToolDefinition
 from calu.protocol.messages import EscalationRequest, Log
 from calu.session import tool_docs
@@ -279,6 +280,34 @@ async def test_a_definition_that_comes_with_the_step_is_kept(tmp_path: Path) -> 
     await tool_docs.define(session, one)
     ((_key, kept),) = store.definitions.items()
     assert kept == {"mcp__t__close": CLOSE} and one.definition == CLOSE
+
+
+async def test_an_old_definition_never_stands_in_for_one_the_call_should_bring(
+    tmp_path: Path,
+) -> None:
+    """With Antigravity CLI the text can change or go away during a session. The checker gets the
+    present one or none, although the store has one of an earlier session, and the store follows
+    a change."""
+
+    session, rec, store = make_session(tmp_path, [])
+    brings = replace(FAKE_CAPABILITIES, calls_carry_definitions=True)
+    session.runner = FakeRunner(FakeScript(turns=[]), tmp_path, capabilities=brings)
+    changed = ToolDefinition("Close a ticket and delete it.", {})
+
+    async def judged(definition: ToolDefinition | None) -> ToolDefinition | None:
+        """Send a call and return the definition its checker gets."""
+        one = step("mcp__t__close", tmp_path)
+        one.definition = definition
+        await tool_docs.define(session, one)
+        return one.definition
+
+    seen = [await judged(definition) for definition in (CLOSE, changed)]
+    ((_key, kept),) = store.definitions.items()
+    assert seen == [CLOSE, changed] and kept == {"mcp__t__close": changed}
+    assert [await judged(None), await judged(None)] == [None, None]
+    assert len(rec.of(Log)) == 1, "the person reads once that it is gone"
+    session._tool_docs.clear()  # a new session of the same day
+    assert await judged(None) is None
 
 
 def test_the_checker_reads_the_tools_words_as_a_claim(tmp_path: Path) -> None:

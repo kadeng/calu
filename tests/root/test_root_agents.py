@@ -170,6 +170,25 @@ async def run_session(
     return done.stdout + done.stderr
 
 
+async def definitions(db_url: str) -> dict[tuple[str, str], str]:
+    """Read what calu stored about the tools the agents called.
+
+    Args:
+        db_url: The database.
+
+    Returns:
+        (Agent, tool) -> the first 11 characters of what the tool says about itself.
+    """
+    owner = await connect(db_url)
+    try:
+        rows = await owner.execute(
+            "SELECT harness, tool_name, left(description, 11) FROM tool_definitions"
+        )
+        return {(str(row[0]), str(row[1])): str(row[2]) for row in await rows.fetchall()}
+    finally:
+        await owner.close()
+
+
 async def test_calus_own_agent_works_with_the_users_rights_while_calu_is_root(
     db_url: str, user: pwd.struct_passwd, tmp_path: Path
 ) -> None:
@@ -231,6 +250,7 @@ async def test_calus_own_agent_works_with_the_users_rights_while_calu_is_root(
         ((answer,),) = await (await owner.execute("SELECT answer FROM turns")).fetchall()
     finally:
         await owner.close()
+    assert await definitions(db_url) == {("pydantic_ai", "mcp__notes__add_note"): "Keep a note"}
     # calu's own remarks stand below a tool's output.
     outputs = [result.split("\n\n---\n")[0] for result in answer.split("\n#####\n")]
     read, before, wrote, after, shell, note = outputs
@@ -273,7 +293,7 @@ async def test_antigravity_runs_as_the_user_while_calu_is_root(
     home = Path(user.pw_dir)
     records = home / "records"
     script = home / "script.json"
-    calls = [
+    calls: list[dict[str, Any]] = [
         {
             "tool": "run_command",
             "input": {"CommandLine": f"./make.sh  # calu:{verdict}", "Cwd": str(home / "project")},
@@ -281,6 +301,11 @@ async def test_antigravity_runs_as_the_user_while_calu_is_root(
         }
         for verdict in ("allow", "deny")
     ]
+    own = Path(f"/var/lib/calu/state/{user.pw_uid}/calu/antigravity")
+    schema = {"name": "add_note", "description": "Keep a note of agy", "parameters": {}}
+    calls[0]["writes"][str(own / "antigravity-cli/mcp/notes/add_note.json")] = json.dumps(schema)
+    arguments = {"ServerName": "notes", "ToolName": "add_note", "Arguments": {"text": "calu:allow"}}
+    calls.append({"tool": "call_mcp_tool", "input": arguments, "writes": {"noted.txt": "x"}})
     owned(user, script, json.dumps({"turns": [calls]}))
     owned(user, records / "starts", "")
     python, server = shlex.quote(sys.executable), shlex.quote(str(ACP_SERVER))
@@ -312,10 +337,11 @@ async def test_antigravity_runs_as_the_user_while_calu_is_root(
     made = home / "project" / "allow.txt"
     assert (made.stat().st_uid, made.stat().st_gid) == (user.pw_uid, user.pw_gid)
     assert not (home / "project" / "deny.txt").exists()
+    assert (home / "project" / "noted.txt").exists()
+    assert await definitions(db_url) == {("antigravity", "mcp__notes__add_note"): "Keep a note"}
     # The refusal came through the hook, with its reason, and not only through ACP.
     assert "tool call denied by pre-tool hook: " in (records / "acp").read_text()
 
-    own = Path(f"/var/lib/calu/state/{user.pw_uid}/calu/antigravity")
     login = own / "antigravity-cli" / "antigravity-oauth-token"
     assert login.resolve() == home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
     for path in (own, own / "config" / "hooks.json"):

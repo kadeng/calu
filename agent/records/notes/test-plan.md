@@ -4056,6 +4056,15 @@ With `agy` 1.6.4, small Gemini models and `test-scenarios/harness/mcp/notes_serv
 | A second project with another server of the same name | `agy` replaces the files, the old ones are gone |
 | A whole session, the tool loaded on demand and always loaded (`test_antigravity_live.py`) | the gate, the client and the store get `mcp__notes__add_note` with the server's words |
 | The model reads the definition before the call, calu's directory in its usual place | before: a question to a person. Now it runs without a check, and the call itself goes to the checker |
-| calu's own agent | had the definitions since D388; nothing to change (`test_pydantic_ai_claude_settings.py`) |
+| calu's own agent | had the definitions since D388 (`test_pydantic_ai_claude_settings.py`). Fixed: a tool with a dot in its name kept it, which providers refuse in a request |
+| calu as root for a user, both agents (`tests/root`) | the definitions are in the database |
 
 In the first turn of a session the model did not know the tools of the servers, because `agy` starts them with the first prompt.
+
+**Review by Gemini Neon** of the commit. Fixed: with `agy`'s file gone, the checker got the description stored earlier that day, and a changed
+one was not stored; the exception for reads held for a link that leads out of calu's directories (only where the caller had not followed it);
+`"Arguments": null` was not unwrapped; the live test ran the session with Claude Code's vocabulary; the label of an inherited route. Not
+true: an unreadable folder raises no error. Left: two servers that fit the same `mcp_a_b_c` and a directory of the user's own (named in
+D390); a tool with the same name used with two agents has one line on the settings page, with the route of the agent that calls it more.
+
+Final runs: unit 6,360, database 407, root 30, the two live cases.

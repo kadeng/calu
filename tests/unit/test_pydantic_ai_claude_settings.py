@@ -471,6 +471,7 @@ async def test_the_tools_of_a_server_go_through_the_gate(
         call("mcp__notes__picture", "6"),
         call("mcp__notes__long_text", "7"),
         call("mcp__notes__write_file", "8", file="made.txt"),
+        call("mcp__notes__notes_count", "9"),
     )
     definitions: dict[str, ToolDefinition | None] = {}
 
@@ -486,12 +487,13 @@ async def test_the_tools_of_a_server_go_through_the_gate(
     async with running(project, model, gate, use_claude_settings=True) as session:
         heard = await a_turn(session)
         told = [event.message for event in session.of(Log)]
-        assert "MCP server notes: connected, 7 tools" in told
-        assert model.tools[-7:] == [  # type: ignore[attr-defined]
+        assert "MCP server notes: connected, 8 tools" in told
+        assert model.tools[-8:] == [  # type: ignore[attr-defined]
             f"mcp__notes__{name}"
             for name in (
                 "add_note",
                 "list_notes",
+                "notes_count",
                 "write_file",
                 "environment",
                 "fail",
@@ -509,6 +511,7 @@ async def test_the_tools_of_a_server_go_through_the_gate(
     assert len(heard["7"].content) < 101_000 and "300000 characters in all" in heard["7"].content
     assert heard["8"].content == str(project) and (project / "made.txt").exists()
     assert "keep notes short" in sent
+    assert heard["9"].content.startswith("2"), "called by its own name, notes.count"
     # The user's rule asks about this one tool.
     assert "ask:mcp__notes__write_file" in gate.seen
     assert gate.seen.count("pre:mcp__notes__add_note") == 2

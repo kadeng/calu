@@ -1984,7 +1984,25 @@ def test_agy_reads_the_schema_of_an_mcp_tool_without_a_question(
         )
 
     path = str(directory / file)
+    assert rules.read_denied(Path(path)) is asks
     read = outcome("read_file", {"Path": path})
     assert (bool(read.ask), read.allowed) == (asks, not asks)
     assert outcome("write_file", {"Path": path, "Content": "{}", "Overwrite": True}).ask
     assert outcome("run_command", {"CommandLine": f"echo x > {path}"}).ask
+
+
+def test_a_link_out_of_agys_directory_is_no_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The exception for `agy`'s files holds for no file elsewhere that a link there names."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    server = tmp_path / "state/calu/antigravity/antigravity-cli/mcp/notes"
+    server.mkdir(parents=True)
+    link = server / "out.json"
+    link.symlink_to(tmp_path / "home/id_rsa")
+    rules = Rules(tmp_path / "project")
+    assert rules.read_denied(link)
+    step = Step(
+        tool_name="read_file", tool_input={"Path": str(link)}, cwd="/", harness="antigravity"
+    )
+    assert not rules.evaluate(step).allowed
