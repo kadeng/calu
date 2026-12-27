@@ -2753,7 +2753,6 @@ two points: before a command **runs** project code, and before a **commit**.
 ### Switching it on
 
 ```bash
-calu checker set honesty --enable       # the checker that judges honesty
 calu config set honesty.mode track      # keep and show the state, block nothing
 calu config set honesty.mode enforce-commit   # ... and require a clean state to commit
 calu config set honesty.mode enforce    # ... and require a clean state to run or commit
@@ -2769,7 +2768,8 @@ calu config set honesty.mode off        # the default
 
 **Recommended order**
 
-1. Enable the checker and set `track`.
+1. Set `track`. With `honesty.judging` "edits" also enable the checker that judges the edits:
+   `calu checker set honesty --enable`. The default, "units", doesn't use it.
 2. Certify a commit you consider honest: `calu honesty trust HEAD`, or `/trust` in a session.
    Without a trusted commit, the first command that runs code under `enforce` waits for you.
 3. Watch a few sessions ([judging the checker](#judging-the-honesty-checker-before-enforcing)).
@@ -5454,6 +5454,7 @@ logins:
 | `calu checker template list\|show\|use` | the templates of checker instructions shipped with Calu; `use` loads one into a checker | none for `list` and `show`; user for `use` |
 | `calu checker stats`, `calu checker misses` | the checkers' track record | user |
 | `calu rules list\|add\|edit\|remove\|enable\|disable\|add-set` | the allow and deny lists | user |
+| `calu rule list\|add\|remove` | temporary rules: sentences for the checkers that end after a time | user |
 | `calu config list\|get\|set\|unset\|add\|remove\|models` | settings, global or per project (`--project`) | user |
 | `calu project add\|list\|network` | register a project; its network policy | user |
 | `calu honesty show\|edit\|reset` | the honesty rules | user |
@@ -5468,7 +5469,8 @@ logins:
 |---|---|
 | `calu setup` | choose the database, migrate, create the logins, load the default checkers |
 | `calu doctor [DIR]` | report what is in place and what a session would miss |
-| `calu db up\|down\|migrate\|reset` | the local database and schema migrations |
+| `calu db up\|down\|migrate\|reset\|renumber-turns` | the local database and schema migrations; `renumber-turns` repairs the turn numbers of old conversations |
+| `calu keys` | API keys of the checkers, stored in the database |
 | `calu credential list\|set\|remove` | the encrypted credential store; `set NAME --entry` stores an entry given on standard input |
 | `calu wizard [REQUEST]` | Claude Code's own UI with Calu's setup skills (containers, configuration); you approve every step ([Calu wizard](#calu-wizard)) |
 | `calu container status\|create\|add-user\|install\|serve` | the steps of a container's setup that use only Docker and ask nothing ([the container commands](#the-container-commands)) |
@@ -5518,28 +5520,31 @@ for Claude. A `/word` that Calu does not know goes to Claude Code as typed.
 | `/shutdown` | stop the session and end its process |
 | `/quit`, `ctrl+d` | detach; the session keeps running |
 
-**Line client only**
-
-| Command | Effect |
-|---|---|
 | `/inject <text>` | the text reaches Claude inside the running turn |
 | `/to <agent> <text>` | a message to a running background subagent |
 | `/comment PATH FROM TO TEXT` | comment on lines FROM..TO of a project file (the client must run on the session's machine) |
 | `/state` | print the state again, with the full directory |
-| `/help` | all commands in one line each |
+| `/help` | all commands |
 
 **Full-screen client only**
 
 | Command or key | Effect |
 |---|---|
-| `/effort` | the effort for the session; it applies at the next start. A resumed or forked conversation runs with the model and effort of its last run, unless you name others |
+| `/effort` | the effort for the session. It applies at the next start, and the client offers to stop the session and resume it with the new effort. A resumed or forked conversation runs with the model and effort of its last run, unless you name others |
+| `/restart [model] [effort]` | stop the session and resume its conversation, with another model or effort if you name one |
 | `/level [name]` | the supervision level |
 | `/honesty off \| track \| enforce-commit \| enforce` | set `honesty.mode` (user login) |
 | `/agent <part of a name>`, `ctrl+o`, `alt+←/→` | choose an agent |
 | `/btw <question>`, `f3` | a side question |
 | `/statusbar on \| off \| [N \| Nm \| Ns] [text]` | the status bar, a side question on a schedule |
 | `/git`, `f4` | gitui in the project directory |
+| `/hold [text]` | keep a draft in this client; it goes out when the session is idle |
+| `/rule [duration] <text>`, `/rules`, `/rule-remove <id>` | [temporary rules](#temporary-rules). The line client prints the `calu rule` command instead |
+| `/arc`, `/join`, `/leave` | [ARC](#arc-chat-channels-for-agents-and-people) channels of this session |
+| `/task [agent]` | the task and the result of a subagent |
+| `/copy [answer \| block \| command \| result \| diff]`, `/diff`, `/log` | copy a part of the transcript; the diff of the last edit; the session's log |
 | `/search`, `/export` | search in the transcript; the transcript as Markdown |
+| `/theme [name]`, `/bell [on \| off]` | the colours; the terminal bell when a step waits |
 | `/rename [name]` | name the session |
 | `/rewind <turn> [first message]` | a branch of the conversation that starts before a turn |
 | `alt+t` | thinking in full or as one line |
