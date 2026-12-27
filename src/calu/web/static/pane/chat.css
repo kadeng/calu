@@ -291,7 +291,7 @@ select.pill option {
 .quiet-button.honesty.clean { color: var(--calu-accent-text); }
 .quiet-button.honesty.open { color: var(--calu-warn); }
 .quiet-button.honesty.review { color: var(--vscode-foreground); }
-.header-row.quick select.pill { flex: 1 1 11em; }
+.header-row.quick select.pill { flex: 1 1 11em; max-width: 16em; }
 
 .banner {
   margin-top: 4px;
@@ -1013,7 +1013,7 @@ a.tool-head.file-link { flex: 0 1 auto; margin-right: auto; color: var(--vscode-
   flex: 1 1 auto;
   font-size: 0.9em;
 }
-.footer-slot select.pill { flex: 0 1 auto; max-width: 9em; }
+.footer-slot select.pill { flex: 0 1 auto; min-width: 5em; max-width: 13em; }
 .composer-buttons {
   display: flex;
   align-items: center;
