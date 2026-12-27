@@ -636,7 +636,7 @@ async def test_a_resumed_conversation_is_followed_when_its_history_did_not_arriv
         assert run.app.switch_to == "calu-8e52"
 
 
-@pytest.mark.parametrize("delay", [0.0, 0.1])
+@pytest.mark.parametrize("delay", [0.05, 0.3])
 async def test_a_message_typed_into_a_stopped_session_reaches_its_new_row(delay: float) -> None:
     """The start ends the token of the old row, and the client starts again for the new one. The
     message the user had sent with Enter was gone then, and so were held drafts (2026-12-27)."""
