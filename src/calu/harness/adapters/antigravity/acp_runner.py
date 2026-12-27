@@ -43,7 +43,7 @@ from anyio.abc import Process
 
 from calu.acp.peer import Peer
 from calu.checkers.model import Step
-from calu.harness.adapters.antigravity import rules
+from calu.harness.adapters.antigravity import mcp_tools, rules
 from calu.harness.adapters.antigravity.config import AntigravityConfig
 from calu.harness.adapters.antigravity.gemini_dir import (
     PRE_TOOL_TIMEOUT_S,
@@ -659,11 +659,12 @@ class AntigravityRunner:
             await self._emit(AssistantThinking(text=text))
         elif kind == "tool_call":
             await self._flush_text()
+            name, given, _ = await self._decoded(update.get("name"), update.get("rawInput"))
             await self._emit(
                 ToolUse(
                     tool_use_id=call_id,
-                    name=str(update.get("name") or "unknown"),
-                    input=dict(update.get("rawInput") or {}),
+                    name=name,
+                    input=given,
                     agent_id=self._agent_of_call(call_id),
                 )
             )
@@ -790,6 +791,23 @@ class AntigravityRunner:
         self._queue_note(decision.context, conversation, shown=False)
         return ""
 
+    async def _decoded(
+        self, name: Any, given: Any
+    ) -> tuple[str, dict[str, Any], ToolDefinition | None]:
+        """Name a call as calu does, which differs from `agy` for the tools of MCP servers.
+
+        Args:
+            name: The tool, as `agy` names it; empty or None if it names none.
+            given: The input of the call; empty or None if there is none.
+
+        Returns:
+            As `mcp_tools.decode`; "unknown" for a call without a name.
+        """
+        name, given = str(name or "unknown"), dict(given or {})
+        if not mcp_tools.is_mcp(name):
+            return name, given, None
+        return await anyio.to_thread.run_sync(mcp_tools.decode, name, given, self._directory)
+
     async def _on_hook(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Answer one call of the hook command.
 
@@ -821,13 +839,15 @@ class AntigravityRunner:
         call = payload.get("toolCall") or {}
         root = str(payload.get("rootConversationId") or self.session_id or "")
         acp_id = _acp_id(conversation, root, str(call.get("id") or ""))
+        name, given, definition = await self._decoded(call.get("name"), call.get("args"))
         step = Step(
-            tool_name=str(call.get("name") or ""),
-            tool_input=dict(call.get("args") or {}),
+            tool_name=name,
+            tool_input=given,
             cwd=str(payload.get("cwd") or self._workspace),
             tool_use_id=acp_id,
             agent_id=self._agent(conversation),
             harness="antigravity",
+            definition=definition,
         )
         if event == "PreToolUse":
             refusal = await self._decide(step, conversation)
@@ -886,13 +906,15 @@ class AntigravityRunner:
         else:
             # The hook did not run or failed, so nobody has judged this call yet.
             conversation = acp_id.partition(":")[0] if ":" in acp_id else ""
+            name, given, definition = await self._decoded(call.get("name"), call.get("rawInput"))
             step = Step(
-                tool_name=str(call.get("name") or "unknown"),
-                tool_input=dict(call.get("rawInput") or {}),
+                tool_name=name,
+                tool_input=given,
                 cwd=str(self._workspace),
                 tool_use_id=acp_id,
                 agent_id=self._agent_of_call(acp_id),
                 harness="antigravity",
+                definition=definition,
             )
             refusal = await self._decide(step, conversation)
             # A refusal over ACP carries no reason and ends the turn, so the reason follows.
@@ -1064,7 +1086,7 @@ class AntigravityRunner:
         return await anyio.to_thread.run_sync(query)
 
     async def tool_definitions(self, name: str) -> dict[str, ToolDefinition]:
-        """Tell nothing: calu does not know how to ask `agy` for the definitions of its tools.
+        """Tell nothing: a call carries its tool's definition (`mcp_tools`, `Step.definition`).
 
         Args:
             name: Unused.

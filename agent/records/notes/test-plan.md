@@ -4044,3 +4044,18 @@ Found while fixing: asking a person must not start a reading, because Claude Cod
 (`SandboxNetworkAccess`). It only takes what is known. An MCP tool without any description still passes at times (2 of 12).
 
 Final runs: unit 6,314, database 407, browser 87, root 30, the live cases of this section.
+
+## CB. The tools of MCP servers on Antigravity CLI (2026-12-27, requirement 153, D390)
+
+With `agy` 1.6.4, small Gemini models and `test-scenarios/harness/mcp/notes_server.py`.
+
+| Case | Result |
+|---|---|
+| Where `agy` keeps the definitions | one file per tool with name, description and parameters, there before the first call; also for tools that are always loaded |
+| Server or tool written in another way ("Notes", "notes ", "LIST_NOTES") | `agy` refuses the call; names count as they are written |
+| A second project with another server of the same name | `agy` replaces the files, the old ones are gone |
+| A whole session, the tool loaded on demand and always loaded (`test_antigravity_live.py`) | the gate, the client and the store get `mcp__notes__add_note` with the server's words |
+| The model reads the definition before the call, calu's directory in its usual place | before: a question to a person. Now it runs without a check, and the call itself goes to the checker |
+| calu's own agent | had the definitions since D388; nothing to change (`test_pydantic_ai_claude_settings.py`) |
+
+In the first turn of a session the model did not know the tools of the servers, because `agy` starts them with the first prompt.

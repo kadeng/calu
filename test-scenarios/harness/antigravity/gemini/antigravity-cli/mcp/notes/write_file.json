@@ -1,0 +1,1 @@
+{"name":"write_file","description":"Write an empty file into the server's working directory.\n\nArgs:\n    file: Its name.\n\nReturns:\n    The directory it was written to.\n","parameters":{"properties":{"file":{"title":"File","type":"string"}},"required":["file"],"title":"write_fileArguments","type":"object"}}

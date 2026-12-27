@@ -182,6 +182,37 @@ async def test_a_refused_call_does_not_run(tmp_path: Path, by: str, skip_hook: b
     assert reason in told
 
 
+@pytest.mark.parametrize("skip_hook", [False, True])
+async def test_a_call_of_an_mcp_tool_goes_by_the_tools_own_name(
+    tmp_path: Path, skip_hook: bool
+) -> None:
+    """The gate and the clients get the name and the input that Claude Code would give, and the
+    gate the definition, whether the hook asks or ACP does. The next call is no MCP tool."""
+    given = {"ServerName": "notes", "ToolName": "add_note", "Arguments": {"text": "x"}}
+    runner = play(
+        tmp_path,
+        [
+            {"tool": "call_mcp_tool", "input": given, "skip_hook": skip_hook},
+            {"tool": "mcp_notes_add_note", "input": {"text": "y"}, "skip_hook": skip_hook},
+            shell(skip_hook=skip_hook),
+        ],
+    )
+    runner._directory = SERVER.parent / "gemini"
+    gate = Gate()
+    async with started(runner, gate) as session:
+        await runner.send("go", "later")
+        await session.turns(1)
+    called = [
+        ("mcp__notes__add_note", {"text": "x"}),
+        ("mcp__notes__add_note", {"text": "y"}),
+        ("run_command", {"CommandLine": "true"}),
+    ]
+    assert [(step.tool_name, step.tool_input) for step in gate.steps] == called
+    assert [(use.name, use.input) for use in session.of(ToolUse)] == called
+    assert [step.definition is not None for step in gate.steps] == [True, True, False]
+    assert "succeeded:mcp__notes__add_note" in gate.seen
+
+
 async def test_an_approval_lets_a_call_run_once(tmp_path: Path) -> None:
     """Two calls with the same id, the second without its hook: the first approval is used
     up, so the gate judges the second call too, and refuses it."""

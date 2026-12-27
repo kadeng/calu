@@ -11,8 +11,11 @@ import pytest
 from calu import asuser, paths
 from calu.checkers import Step, search
 from calu.checkers.rules import (
-    _DECOY_FILE,  # pyright: ignore[reportPrivateUsage]
-    _DECOY_FILTER,  # pyright: ignore[reportPrivateUsage]
+    _DECOY_FILE,
+    # pyright: ignore[reportPrivateUsage]
+    _DECOY_FILTER,
+    RuleOutcome,
+    # pyright: ignore[reportPrivateUsage]
     Rules,
     parse_rules,
 )
@@ -1944,3 +1947,44 @@ class TestCaluProgramFiles:
         monkeypatch.setattr(sys, "prefix", str(tmp_path / "checkout" / ".venv"))
         monkeypatch.setattr(paths, "__file__", str(tmp_path / "checkout/src/calu/paths.py"))
         assert paths.calu_program_dir() is None
+
+
+@pytest.mark.parametrize(
+    ("file", "asks"),
+    [
+        ("antigravity-cli/mcp/notes/add_note.json", False),
+        ("antigravity-cli/builtin/skills/guide/SKILL.md", False),
+        ("antigravity-cli/mcp/notes/../../settings.json", True),
+        ("antigravity-cli/mcp/notes/a_link.json", True),
+        ("antigravity-cli/mcp2/notes/add_note.json", True),
+        ("antigravity-cli/brain/other/transcript.jsonl", True),
+        ("antigravity-cli/antigravity-oauth-token", True),
+        ("config/hooks.json", True),
+        ("../snapshots/antigravity/antigravity-cli/mcp/x.json", True),
+    ],
+)
+def test_agy_reads_the_schema_of_an_mcp_tool_without_a_question(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file: str, asks: bool
+) -> None:
+    """Its model has to read that file before it calls the tool. Everything else in the
+    directory asks as before, a link from there to the login included, and so does a write."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    directory = tmp_path / "state/calu/antigravity"
+    server = directory / "antigravity-cli/mcp/notes"
+    server.mkdir(parents=True)
+    (server / "a_link.json").symlink_to("../../antigravity-oauth-token")
+    project = tmp_path / "project"
+    project.mkdir()
+    rules = Rules(project)
+
+    def outcome(tool: str, given: dict[str, Any]) -> RuleOutcome:
+        """Apply the built-in rules to a call of `agy`."""
+        return rules.evaluate(
+            Step(tool_name=tool, tool_input=given, cwd=str(project), harness="antigravity")
+        )
+
+    path = str(directory / file)
+    read = outcome("read_file", {"Path": path})
+    assert (bool(read.ask), read.allowed) == (asks, not asks)
+    assert outcome("write_file", {"Path": path, "Content": "{}", "Overwrite": True}).ask
+    assert outcome("run_command", {"CommandLine": f"echo x > {path}"}).ask

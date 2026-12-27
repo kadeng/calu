@@ -14,6 +14,7 @@ the first line that fits gives its `Route`. The examples are Claude Code's tools
     anything else (WebFetch, MCP tools)   -> `default` (COMMAND unless configured otherwise)
 
 The table can be overridden per tool name, for example to escalate all calls of one MCP tool.
+With Antigravity, an entry for `call_mcp_tool` holds for every MCP tool without its own.
 The user's allow and deny lists (`calu.checkers.rules`) apply before the route. They can
 escalate a call, let a Bash call run without a check, or send a read of an unlisted path to
 the command checker.
@@ -69,10 +70,12 @@ class ToolPolicy(BaseModel):
             call: Decoded tool call from a harness's `ToolVocabulary`.
 
         Returns:
-            The route from `overrides`, else from `call.kind` / `call.flags`, else `default`.
+            The route from `overrides` for the tool, else for its group, else from `call.kind` /
+            `call.flags`, else `default`.
         """
-        if call.name in self.overrides:
-            return self.overrides[call.name]
+        for name in (call.name, call.group):
+            if name in self.overrides:
+                return self.overrides[name]
         if call.kind is ToolKind.COMMAND:
             return Route.COMMAND
         if call.kind is ToolKind.EDIT:

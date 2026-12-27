@@ -784,7 +784,16 @@ its description stays unknown). The connectors of claude.ai need your login. For
 asks Claude Code's Haiku to copy the description, which takes about seven seconds and costs about
 a cent on your account. Calu keeps what it read for a day per project directory. If it can't find
 out what a tool does, it says so in the session, and the checker judges the call by its name and
-input. On Antigravity CLI the descriptions of MCP tools are still missing.
+input.
+
+The other two agents need no such search. Calu's own agent gets the descriptions from the MCP servers
+itself. Antigravity CLI writes them to files, and Calu reads the tool's file at each call. Antigravity
+keeps one set of these files for all your projects: while two projects run different servers of the
+same name, Calu sees the description of the one that started last.
+
+An MCP tool is called `mcp__<server>__<tool>` with every agent, also in `tool_routes`. If you had set a
+route for Antigravity's `call_mcp_tool`, it still holds for each MCP tool there that has no route of
+its own.
 
 **Which tools need a checker?** `calu web` > Settings > Escalation and routing lists the tools your
 agents called in the last 30 days, with what each one does. Choose per tool: `allow` for one that is

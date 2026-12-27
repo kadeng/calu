@@ -1072,7 +1072,9 @@ class BuiltInRulesConfig(ConfigModel):
     calu_files: bool = True
     """Reading or writing calu's own directories asks: its configuration (with the logins and
     the checker keys) and its state, wherever `XDG_CONFIG_HOME` and `XDG_STATE_HOME` put them,
-    and any path with a `.config/calu` component. Writing calu's installed program files asks
+    and any path with a `.config/calu` component. Antigravity CLI may read there what it tells
+    its model to read: the definitions of MCP tools and the skills it ships. Writing calu's
+    installed program files asks
     too, because an agent that changes them changes the program that supervises it. calu run
     from a source checkout has no such files."""
     decoys: bool = True
@@ -1200,7 +1202,8 @@ class Config(ConfigModel):
     with `calu config add|remove hidden_env <NAME>`."""
     tool_routes: dict[str, Route] = Field(default_factory=dict)
     """Route per tool name, overriding the built-in table, e.g.
-    `{"mcp__deploy__ship": "escalate"}`."""
+    `{"mcp__deploy__ship": "escalate"}`. On Antigravity CLI, `call_mcp_tool` stands for every
+    tool of an MCP server that has no entry of its own."""
     default_route: Route = Route.COMMAND
     """Route for a tool the built-in table does not know, including MCP tools and tools a
     newer Claude Code adds. "command" means such a call is checked rather than allowed."""

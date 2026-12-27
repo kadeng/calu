@@ -22,10 +22,12 @@ faults in stopping and resuming a session.
 Since then, also pushed: `calu serve` runs the web interface by default (D384), and the
 Android app shows it in a web view (D385, `test-plan.md` BY).
 
-On the branch `feature/android-web-login`, finished and tested, waiting for the owner's word to push: the app signs in to the web
+Pushed on 2026-12-27 with the owner's word: the app signs in to the web
 interface itself and a chat opens its live view (D386, BZ); the checker gets the descriptions of MCP tools, which calu reads from a
-second Claude Code (D387, D388, CA; migration 0021); `calu web` lists the tools in use with a route for each (D389). Open there: the
-descriptions of MCP tools on Antigravity CLI.
+second Claude Code (D387, D388, CA; migration 0021); `calu web` lists the tools in use with a route for each (D389).
+
+On the branch `feature/agy-mcp-tools`: the same for Antigravity CLI, with names of their own for its MCP tools (D390, CB). Waits for the
+owner's word to push. calu on this machine is not upgraded yet.
 
 ## Waiting for the owner
 

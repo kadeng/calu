@@ -1571,7 +1571,8 @@ broken down or extended. Derived requirements and design decisions belong in
     first, then the routing. Did we test the behavior of the command checker when the LLM calls other tools than just
     bash ? Does it properly get the tool API docs together with the passed tool argument values?" And: "We need to have a
     way to obtain the descriptions of tools. If nothing else helps, we ask the coding agent (in an otherwise empty
-    session) to provide it in a certain schema."
+    session) to provide it in a certain schema." On 2026-12-27: "Then implement the tool description passing for agy and our
+    pydantic AI harness as well."
 
 ## Soft goals and priorities
 

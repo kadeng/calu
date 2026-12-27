@@ -1,0 +1,1 @@
+{"name":"add_note","description":"Keep a note until the server ends.\n\nArgs:\n    text: The note.\n\nReturns:\n    How many notes there are.\n","parameters":{"properties":{"text":{"title":"Text","type":"string"}},"required":["text"],"title":"add_noteArguments","type":"object"}}

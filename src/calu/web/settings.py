@@ -1357,7 +1357,8 @@ def _tool_fields(src: Sources) -> list[Field]:
         call = vocabulary.call(tool.name, {})
         if call.kind in CHECKED_BY_FORM:
             continue
-        base = str(inherited.get(tool.name) or policy.route_call(call))
+        group = stored.get(call.group) or inherited.get(call.group)
+        base = str(inherited.get(tool.name) or group or policy.route_call(call))
         value = str(stored.get(tool.name) or base)
         does = tool.description
         if vocabulary.describes(tool.name):

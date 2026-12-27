@@ -4,6 +4,7 @@ The configuration of both scopes is kept in a dict in place of the database. `ca
 the rest as in production, its validation against `Config` included.
 """
 
+from datetime import UTC, datetime
 from typing import Any, cast
 
 import httpx
@@ -194,3 +195,27 @@ async def test_a_value_the_database_itself_refuses_stays_an_error(
     transport = httpx.ASGITransport(app=create_app(DB), raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
         assert (await client.get("/settings")).status_code == 500
+
+
+@pytest.mark.parametrize(
+    ("values", "inherited", "value", "base"),
+    [
+        ({}, {}, "command", "command"),
+        ({"call_mcp_tool": "deny"}, {}, "deny", "deny"),
+        ({}, {"call_mcp_tool": "deny"}, "deny", "deny"),
+        ({"mcp__t__close": "allow"}, {"call_mcp_tool": "deny"}, "allow", "deny"),
+        ({"call_mcp_tool": "deny"}, {"mcp__t__close": "escalate"}, "escalate", "escalate"),
+        ({"run_command": "deny"}, {}, "command", "command"),
+    ],
+)
+def test_an_mcp_tool_of_antigravity_shows_the_route_it_gets(
+    values: dict[str, str], inherited: dict[str, str], value: str, base: str
+) -> None:
+    """A route for `call_mcp_tool` holds for the tool until it has one of its own."""
+    use = herd.ToolUse("mcp__t__close", "antigravity", 1, datetime(2026, 12, 27, tzinfo=UTC))
+    routes, above = {"tool_routes": values}, {"tool_routes": inherited}
+    src = Sources("demo", routes, above, [], {}, [], tools=[use])
+    (field,) = [
+        f for pane in panes(src) for g in pane.groups if g.title == "Tools in use" for f in g.fields
+    ]
+    assert (field.value, field.base) == (value, base)

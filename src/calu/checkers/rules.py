@@ -155,6 +155,35 @@ def built_in_path_rule(path: Path, private: Sequence[Path] | None = None) -> Rul
     return Rule(re.compile("^" + re.escape(directory.as_posix()) + "(/|$)"), "built-in")
 
 
+_AGY_DOCS = re.compile(r"antigravity/antigravity-cli/(mcp|builtin/skills)/.+")
+"""Files in calu's state directory that Antigravity CLI tells its model to read: the definitions
+of MCP tools, which it wants read before a call, and the skills `agy` ships."""
+
+
+def shown_by_agy(path: Path, private: Sequence[Path] | None = None) -> bool:
+    """Tell whether Antigravity CLI itself tells its model to read a file of calu's directories.
+
+    Args:
+        path: An absolute path.
+        private: calu's directories (`calu.paths.calu_private_dirs`); None looks for them.
+
+    Returns:
+        True if `path` is such a file (`_AGY_DOCS`), as it is written and with links resolved. A
+        link from there to another file of calu's directories is none.
+    """
+    try:
+        forms = {Path(os.path.abspath(path)), path.resolve()}
+    except OSError, RuntimeError:
+        return False
+    inside = [
+        form.relative_to(directory).as_posix()
+        for directory in (calu_private_dirs() if private is None else private)
+        for form in forms
+        if form.is_relative_to(directory)
+    ]
+    return bool(inside) and all(map(_AGY_DOCS.fullmatch, inside))
+
+
 def program_files_rule(path: Path) -> Rule | None:
     """Return the built-in rule that covers writing `path` as one of calu's program files.
 
@@ -666,7 +695,8 @@ class Rules:
                 nothing.
 
         Returns:
-            True if the path matches the allow list and no deny rule.
+            True if the path matches no deny rule, and matches the allow list or is read because
+            `agy` tells its model to (`shown_by_agy`).
         """
         shown = self.display(path)
         matched = self.match_form(path)
@@ -679,7 +709,8 @@ class Rules:
             return False
         # A path on no allow list only means that a checker decides. No note says so: checkers
         # read such a note as a warning and remarked on it at every edit (the owner, 2026-11-27).
-        return _first_match(self.lists(f"{kind}-allow")[0], matched) is not None
+        listed = _first_match(self.lists(f"{kind}-allow")[0], matched) is not None
+        return listed or (kind == "read" and shown_by_agy(path))
 
     def _search_allowed(self, call: ToolCall, directory: Path, outcome: RuleOutcome) -> bool:
         """Apply the read deny list to every file a recursive content search of `directory` reads.
@@ -1024,7 +1055,8 @@ class Rules:
 
         The built-in rules come first: a decoy path (`BUILT_IN_DECOY`) while
         `built_in.decoys` is on; calu's own directories at their real location
-        (`built_in_path_rule`), any `.config/calu` path and, for a write, calu's program
+        (`built_in_path_rule`; not for a read of what `agy` shows its model, `shown_by_agy`),
+        any `.config/calu` path and, for a write, calu's program
         files (`program_files_rule`) and `.agents/hooks.json` (a built-in pattern), all of
         them only while `built_in.calu_files` is on; for a write, the directories of the
         session traces and the human diffs while they are recorded (`trace_rule`,
@@ -1045,6 +1077,8 @@ class Rules:
         if decoys and self.built_in.decoys and _DECOY.search(form):
             return BUILT_IN_DECOY
         own = built_in_path_rule(path, private) if self.built_in.calu_files else None
+        if own is not None and kind == "read" and shown_by_agy(path, private):
+            own = None
         if own is None and kind == "write" and self.built_in.calu_files:
             own = program_files_rule(path)
         if own is None and kind == "write":

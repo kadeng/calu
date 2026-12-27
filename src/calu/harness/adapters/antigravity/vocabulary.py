@@ -24,6 +24,9 @@ from calu.harness.api.tools import (
 if TYPE_CHECKING:
     from calu.config import Config
 
+CALL_MCP_TOOL = "call_mcp_tool"
+"""The one tool through which `agy` calls the tools of MCP servers."""
+
 AGY_DEFAULT_READ_LINES = 800
 """Default line window returned by `agy`'s `read_file` tool when no range is given."""
 
@@ -457,7 +460,9 @@ class AntigravityVocabulary:
                 flags=_READ_FLAGS,
             )
 
-        return ToolCall(kind=ToolKind.OTHER, name=name, raw=raw, subject=name)
+        # `mcp_tools.decode` gives the tools of MCP servers names of their own.
+        group = CALL_MCP_TOOL if name.startswith("mcp_") else ""
+        return ToolCall(kind=ToolKind.OTHER, name=name, raw=raw, subject=name, group=group)
 
     def whole_file(self, path: str, content: str) -> tuple[str, dict[str, Any]]:
         """Build a synthetic Antigravity `write_file` call for `path` and `content`.

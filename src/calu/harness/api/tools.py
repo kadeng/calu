@@ -251,6 +251,9 @@ class ToolCall:
     """Raw input mapping as sent by the agent."""
     subject: str = ""
     """Short unescaped single-topic string naming what the call is about."""
+    group: str = ""
+    """The harness's one tool through which it calls this and similar tools, if there is one.
+    Its entry in `tool_routes` holds for a tool that has none."""
     command: Command | None = None
     """Shell command details when `kind is ToolKind.COMMAND`."""
     change: FileChange | None = None

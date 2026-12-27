@@ -92,7 +92,7 @@ TOOL_DOCS: dict[str, list[str]] = {
     ],
     "call_mcp_tool": [
         "Tool description (Antigravity CLI): invokes a tool on a configured MCP server.",
-        "Parameters: server / tool name and tool arguments.",
+        "Parameters: ServerName, ToolName, Arguments (the tool's input).",
     ],
 }
 
