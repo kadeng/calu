@@ -330,7 +330,7 @@ def usage_text(result: dict[str, Any]) -> str:
         return f"[usage] {limit.type or 'limit'}: {used}{resets}{when}"
 
     if not panel.limits:
-        lines.append("[usage] limits: not reported yet by Claude Code")
+        lines.append("[usage] limits: none reported yet")
     lines += [limit_line(limit, True) for limit in panel.limits]
     if panel.account_limits:
         plan = f" ({panel.subscription})" if panel.subscription else ""
@@ -343,7 +343,8 @@ def usage_text(result: dict[str, Any]) -> str:
         lines += [f"  {visible(row)}" for row in panel.claude_usage.splitlines()]
     else:
         lines.append(f"[usage] Claude Code's /usage: {panel.claude_usage_problem}")
-    cost = f"${panel.cost_usd:.4f}" if panel.cost_usd is not None else "no turn has ended yet"
+    none = "not reported" if panel.num_turns else "no turn has ended yet"
+    cost = f"${panel.cost_usd:.4f}" if panel.cost_usd is not None else none
     lines.append(f"[usage] cost {cost} · {panel.num_turns} turn(s)")
     if panel.context is not None:
         context = panel.context

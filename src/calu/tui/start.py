@@ -17,7 +17,7 @@ from calu.db.target import Target
 
 if TYPE_CHECKING:
     from calu.protocol.client import RelayTarget
-    from calu.tui.app import TuiOptions
+    from calu.tui.app import Carry, TuiOptions
 
 NOT_INSTALLED = (
     "the full-screen client's package textual is missing (install calu again: "
@@ -55,6 +55,8 @@ class TuiExit:
     closed_by: str = "the session"
     """Who closed the connection, when `message` is set and `lost` is not: the session, or
     the relay of a `calu serve` (`calu.attach.closer`)."""
+    carry: Carry | None = None
+    """What the user had written, for the client that attaches to `switch_to` next."""
     calu_session_id: str | None = None
     """The id of the session's row as the session last reported it: another one than at the
     attach if the session was stopped and started again meanwhile. None if the session never
@@ -218,6 +220,7 @@ def run_tui(
     admin_problem: str | None = None,
     relay: RelayTarget | None = None,
     gone: Callable[[], bool] | None = None,
+    carry: Carry | None = None,
 ) -> TuiExit:
     """Run the full-screen client until the user detaches or switches, or the connection ends.
 
@@ -248,6 +251,7 @@ def run_tui(
         gone: Tells whether the session's process is known to be gone; the client then ends
             at once when its connection breaks (`calu.tui.connection.Link`). None tries
             again for `calu.attach.REDIAL_FOR_S` seconds.
+        carry: What the client before this one was left with (`TuiExit.carry`).
 
     Returns:
         What the client knew when it ended.
@@ -265,6 +269,7 @@ def run_tui(
     options.show_thinking = options.show_thinking and show_thinking
     options.read_name = True
     options.gone = gone
+    options.carry = carry or options.carry
     from calu.tui.adminaccess import AdminAccess, RelayAdmin, StoreAdmin
 
     admin: AdminAccess = StoreAdmin(database=database, unavailable=admin_problem)
@@ -282,6 +287,7 @@ def run_tui(
         open_decisions=len(model.decisions),
         message=app.link.closed_reason,
         switch_to=app.switch_to,
+        carry=app.carry,
         lost=app.link.lost,
         closed_by=app.link.closed_by,
         calu_session_id=model.calu_session_id,

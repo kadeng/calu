@@ -161,6 +161,7 @@ def test_cmd_attach_starts_the_chosen_client_and_prints_what_is_left(
         admin_problem=None,
         relay=None,
         gone=None,
+        carry=None,
     ) -> TuiExit:
         """Stand in for the full-screen client."""
         started.append((address, token, after_seq))

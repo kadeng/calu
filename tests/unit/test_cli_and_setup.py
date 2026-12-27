@@ -90,7 +90,7 @@ def test_migrate_without_the_db_admin_login_says_how_to_create_one(
 def test_run_without_a_user_login_says_how_to_create_one(
     monkeypatch: pytest.MonkeyPatch, store: CredentialStore, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert run_cli(monkeypatch, store, ["run", "--batch"], "") == 1
+    assert run_cli(monkeypatch, store, ["run", "--batch", "-p", "go"], "") == 1
     assert logins.no_login() in capsys.readouterr().err
 
 
@@ -264,7 +264,7 @@ def test_a_store_with_only_old_logins_is_told_to_run_setup(
         assert run_cli(monkeypatch, store, argv, "") == 1
         assert logins.old_logins(False) in capsys.readouterr().err
     store.save("admin", bytearray(b"postgresql://calu_owner:o@127.0.0.1/calu"), b"pw")
-    for argv in (*WATCHING, *SETTINGS, ["db", "migrate"], ["run", "--batch"]):
+    for argv in (*WATCHING, *SETTINGS, ["db", "migrate"], ["run", "--batch", "-p", "go"]):
         assert run_cli(monkeypatch, store, argv, "") == 1
         assert logins.old_logins(True) in capsys.readouterr().err
 

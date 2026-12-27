@@ -67,6 +67,9 @@ only after it is written, at a higher cost, and can be refused as one calu canno
 above all outside the project directory. Do not write a script and run it in the same
 command: calu usually refuses that too.
 
+Commit with `git commit` alone on its command line, after a `git add` of its own: calu shows a
+checker what the commit holds, and refuses a commit line that does anything else as well.
+
 ## Protected files
 
 Leave every `.{COVER}` folder alone, the one in the project and the one in your home directory:

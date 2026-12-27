@@ -2484,7 +2484,7 @@ def honesty_page(model: SessionModel, view: View) -> list[Text]:
         ("", "/trust-file <path>", "certify one file as it is now"),
         ("r", "/honesty-review", "review the unreviewed files now"),
         ("", "/honesty-review-stop", "stop the running review; its files stay unreviewed"),
-        ("x", "/clear-mark <id>", "close a mark by hand, after a yes"),
+        ("x", "/clear-mark <id>", "close a mark by hand (x: after a yes)"),
         ("m", "/honesty <mode>", "change the mode (user login): " + ", ".join(meaning)),
     )
     column = max(len(name) for _, name, _ in commands) + 2
@@ -2745,7 +2745,9 @@ def usage_panel_lines(
     lines.append(Text(""))
     lines.append(Text("SESSION", f"bold {palette.fg}"))
     turns = result.num_turns
-    cost = cost_text(result.cost_usd) or "no turn has ended yet"
+    cost = cost_text(result.cost_usd) or (
+        "not reported" if result.num_turns else "no turn has ended yet"
+    )
     if result.cost_usd is not None:
         cost += f" · {turns} turn{'s' if turns != 1 else ''}"
     lines.append(Text.assemble((f" {'cost':<14} ", palette.muted), (cost, palette.fg)))

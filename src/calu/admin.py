@@ -685,12 +685,16 @@ async def unset_setting(db: Db, key: str, project: str | None = None) -> dict[st
         The stored settings of that scope after the change.
 
     Raises:
-        AdminError: If the key is malformed, the project is unknown, or the remaining settings
-            do not fit `Config`.
+        AdminError: If the key is malformed, nothing is stored there and `Config` has no such
+            key, the project is unknown, or the remaining settings do not fit `Config`.
         psycopg.Error: On database errors.
     """
     current = await settings(db, project)
     remaining = _drop(current, key)
+    if remaining == current:
+        # Nothing was stored there. A misspelled key must not look like a removed value; one that
+        # is stored can go, also when this calu knows it no more.
+        effective_value({}, key)
     _validate(remaining)
     await _write_settings(db, remaining, project)
     return remaining

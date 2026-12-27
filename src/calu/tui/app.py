@@ -31,6 +31,7 @@ nothing if it is no longer open. For `CARD_SETTLE_S` after the card began to sho
 item, the keys that decide are ignored.
 """
 
+import asyncio
 import getpass
 import os
 import shlex
@@ -183,6 +184,22 @@ SPINNER = "◐◓◑◒"
 
 
 @dataclass
+class Carry:
+    """What the user had written when the client ends to follow the session to its new row.
+
+    A stop and a start give the session a new row, and the client starts again for it
+    (`CaluApp._run_link`). The user did not ask for that, so nothing may be lost.
+    """
+
+    text: str = ""
+    """What the composer held."""
+    held: list[str] = field(default_factory=list)
+    """The held drafts (`CaluApp.held`)."""
+    send: str = ""
+    """A message that was typed into the stopped session and is still to be sent."""
+
+
+@dataclass
 class TuiOptions:
     """How the client starts."""
 
@@ -218,6 +235,8 @@ class TuiOptions:
     gone: Callable[[], bool] | None = None
     """Tells whether the session's process is known to be gone; a broken connection then
     ends the client at once (`Link`). None keeps trying for a few minutes."""
+    carry: Carry = field(default_factory=Carry)
+    """What the client before this one was left with (`CaluApp.carry`)."""
 
 
 @dataclass
@@ -316,6 +335,10 @@ class CaluApp(App[None]):
         """The id of the session to attach to next: the client ended for it after `/new`,
         `/fork`, `/rewind` or `/switch`, or because a restart gave the session a new row
         (`_run_link`). None otherwise."""
+        self.carry = Carry()
+        """What the next client gets when `switch_to` follows a restarted session."""
+        self._unsent = ""
+        """The message that starts the stopped session, until the session has taken it."""
         self._first_session_id: str | None = None
         """The session row id the client attached to first (`_run_link` compares it)."""
         self._started_id: str | None = None
@@ -351,7 +374,8 @@ class CaluApp(App[None]):
         """A yes-or-no question that waits for `y` or `n`; None otherwise."""
         self.held: list[str] = []
         """Drafts kept in this client, sent one per idle moment of the session; they are not
-        part of the session's queue and are lost when the client ends."""
+        part of the session's queue and are lost when the client ends, unless it follows the
+        restarted session (`Carry`)."""
         self.next_model: str | None = None
         """The model the next start asks for (`/model` while the session is stopped)."""
         self._was_working = False
@@ -470,9 +494,13 @@ class CaluApp(App[None]):
             self.set_keymap({k: v for k, v in self.options.keys.items() if k in known})
         self._apply_theme(self.options.theme)
         self._breakpoints()
+        self.held = list(self.options.carry.held)
+        self.composer.set_text(self.options.carry.text)
         self.run_worker(self._run_link(), name="link", group="link", exit_on_error=False)
         if self.live:
             self.set_interval(1.0, self._second)
+            # Without this, `kill` leaves the terminal on the alternate screen, with the mouse on.
+            asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, self.exit)
         self.render_all()
         if self.options.problems:
             self.flash(" · ".join(self.options.problems), error=True)
@@ -489,7 +517,8 @@ class CaluApp(App[None]):
         again, and runs a new row) is followed: when the client learned the new row's id
         (from its own start or from a snapshot) and can find sessions itself, it ends with
         that id in `switch_to`, and `calu attach` attaches to it with a token of its own, as
-        after `/switch`. Otherwise the client stays detached and says why.
+        after `/switch`. What the user had written goes along (`carry`). Otherwise the client
+        stays detached and says why.
         """
         await self.link.run()
         if self.link.error is not None:
@@ -503,6 +532,9 @@ class CaluApp(App[None]):
             and self.admin.sessions_problem() is None
         ):
             self.switch_to = now
+            text = self.composer.text
+            # A message that could not be sent any more is back in the composer.
+            self.carry = Carry("" if text == self._unsent else text, list(self.held), self._unsent)
             self.exit()
 
     async def _read_name(self) -> None:
@@ -637,6 +669,8 @@ class CaluApp(App[None]):
         self._pending.merge(change)
         if self._first_session_id is None:
             self._first_session_id = self.model.calu_session_id
+            if self._first_session_id is not None and self.options.carry.send:
+                self._spawn(self._send(self.options.carry.send, MAIN, "queued"))
         if self.options.read_name and self.model.calu_session_id:
             self.options.read_name = False  # once per client
             self._spawn(self._read_name())
@@ -2521,23 +2555,27 @@ class CaluApp(App[None]):
 
         The start resumes the session's conversation with `next_model` and `next_effort`,
         which are cleared once it worked. If it fails, a message says why, and the text goes
-        back into the composer if that is empty.
+        back into the composer if that is empty. With calu's database the start ends this
+        client's connection; the client that follows then sends the message (`Carry.send`).
 
         Args:
             text: The message.
         """
         resume = self.model.claude_session_id
+        self._unsent = text
         outcome = await self.actions.restart(resume, self.next_model, self.next_effort)
         if not outcome.ok:
+            self._unsent = ""
             if not self.composer.text:
                 self.composer.set_text(text)
             self.flash(f"the session did not start: {outcome.message}", error=True)
             return
         self.next_model = self.next_effort = None
-        await self._send(text, MAIN, "queued")
+        if await self._send(text, MAIN, "queued"):
+            self._unsent = ""
         self.render_all()
 
-    async def _send(self, text: str, target: str, delivery: str, held: bool = False) -> None:
+    async def _send(self, text: str, target: str, delivery: str, held: bool = False) -> bool:
         """Send a chat message; on a refusal keep the text and say why.
 
         Args:
@@ -2546,20 +2584,24 @@ class CaluApp(App[None]):
             delivery: "queued" or "inject".
             held: True for a held draft: a refused one goes back to the front of the held
                 drafts. Otherwise the text goes back into the composer if that is empty.
+
+        Returns:
+            Whether the session took the message.
         """
         outcome = await self.actions.send(text, target, delivery)
         if outcome.ok:
             self.flash("")
             self.transcript.follow()
-            return
+            return True
         if held:
             self.held.insert(0, text)
             self.flash(f"{outcome.message} · the draft is held again (f2 lists it)", error=True)
             self.render_all()
-            return
+            return False
         if not self.composer.text:
             self.composer.set_text(text)
         self.flash(outcome.message, error=True)
+        return False
 
     async def _answer(self, escalation_id: str, text: str | None = None) -> None:
         """Send the answer to a question of the agent.
@@ -3703,6 +3745,9 @@ class CaluApp(App[None]):
                 error=True,
             )
             return
+        if last < 2:
+            self.flash("nothing to rewind yet: no turn has ended", error=True)
+            return
         turn = int(word)
         if turn < 2:
             self.flash("before turn 1 nothing was said: /new starts an empty session", error=True)
@@ -3968,11 +4013,15 @@ class CaluApp(App[None]):
             rest: A model, an effort, or both, in any order; empty uses what `/model` and
                 `/effort` chose.
         """
-        for word in rest.split():
-            if word in ("default", *self.capabilities.efforts):
-                self.next_effort = word
-            else:
-                self.next_model = word
+        words = rest.split()
+        efforts = [word for word in words if word in ("default", *self.capabilities.efforts)]
+        models = [word for word in words if word not in efforts]
+        if len(models) > 1 or len(efforts) > 1:
+            known = ", ".join(self.capabilities.efforts)
+            self.flash(f"/restart takes one model and one effort ({known})", error=True)
+            return
+        self.next_effort = efforts[0] if efforts else self.next_effort
+        self.next_model = models[0] if models else self.next_model
         model, effort = self.next_model, self.next_effort
         resume = self.model.claude_session_id
         if self.model.state in {"stopped", "failed"}:

@@ -322,7 +322,8 @@ COMMANDS: tuple[Command, ...] = (
         "",
         "/new [first message]",
         about="Needs a running `calu serve` and this machine's calu login. The client "
-        "switches to the new session; this one keeps running.",
+        "switches to the new session. calu serve stops this one, because a directory has one "
+        "session (`serve.one_session_per_directory`); its conversation can be resumed.",
     ),
     Command(
         "fork",

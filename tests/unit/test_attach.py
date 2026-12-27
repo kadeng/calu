@@ -821,7 +821,7 @@ async def test_usage_prints_the_usage_panel(capsys):
     client.results["usage.panel"] = {"claude_usage_problem": "no Claude session is running"}
     await con.line("/usage")
     said = capsys.readouterr().out
-    assert "limits: not reported yet by Claude Code" in said
+    assert "limits: none reported yet" in said
     assert "no Claude session is running" in said
     # D250: a reported figure with its age, and why get_usage gave nothing.
     client.results["usage.panel"] = {

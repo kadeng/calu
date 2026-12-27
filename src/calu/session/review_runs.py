@@ -1393,7 +1393,9 @@ async def _follow_unit_contracts(session: Session, outcome: ReviewOutcome) -> tu
             f"; {outcome.unused} named unit(s) not used, their file has a finding "
             "or was not fully judged (asked again later)"
         )
-    await events._emit_safely(session, Log(level="info", message=message))
+    # Judged unit by unit, no file is asked for its contracts as a whole: nothing to report then.
+    if outcome.asked or outcome.contracts or outcome.unused:
+        await events._emit_safely(session, Log(level="info", message=message))
     before = _recheck_ids(session)
     failed: set[str] = set()
     for contract in outcome.contracts:

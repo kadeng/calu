@@ -1073,7 +1073,10 @@ def _require_running(session: Session) -> Runner:
     """
     agent = session._harness.agent_name
     if session.state in ("stopped", "failed", "starting") or session.runner is None:
-        raise SessionError(f"no {agent} session is running (send session.start first)")
+        raise SessionError(
+            f"no {agent} session is running here: start it again (/start in a terminal client), or "
+            "attach to the session that continues the conversation"
+        )
     if session._run_state.run_done.is_set():
         # The state changes only after the background work. A message taken now would reach
         # nobody, and the undelivered ones were counted already (`lifecycle._run`).

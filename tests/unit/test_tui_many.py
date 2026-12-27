@@ -11,6 +11,7 @@ A run through `agent/records/notes/test-plan.md` section C corrected these point
 The tests use scripted sessions and a stand-in for the database only.
 """
 
+import asyncio
 import re
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -25,6 +26,7 @@ from rich.text import Text
 from calu import herd
 from calu.protocol.messages import CLOSE_TOKEN_REVOKED, ENDED_WITH_SESSION
 from calu.tui import render, scenarios
+from calu.tui.app import Carry, TuiOptions
 from calu.tui.capabilities import Capabilities
 from calu.tui.fake import FakeAdmin, FakeSession
 from calu.tui.model import MAIN, SessionModel, StepBlock, own_words
@@ -632,6 +634,59 @@ async def test_a_resumed_conversation_is_followed_when_its_history_did_not_arriv
         await run.pilot.pause(0.2)
         assert session.sent("session.start")[0]["resume_id"] == "0ther000-claude"
         assert run.app.switch_to == "calu-8e52"
+
+
+@pytest.mark.parametrize("delay", [0.0, 0.1])
+async def test_a_message_typed_into_a_stopped_session_reaches_its_new_row(delay: float) -> None:
+    """The start ends the token of the old row, and the client starts again for the new one. The
+    message the user had sent with Enter was gone then, and so were held drafts (2026-12-27)."""
+
+    class NewRow(FakeSession):
+        async def handle(self, method: str, params: dict[str, Any]) -> Any:
+            if method == "chat.send" and self.calu_session_id == "calu-8e52":
+                raise ConnectionError("the connection closed before the response arrived")
+            if method == "session.start":
+                self.calu_session_id = "calu-8e52"
+            answer = await super().handle(method, params)
+            if method == "session.start":
+                asyncio.get_running_loop().call_later(
+                    delay, self.drop, CLOSE_TOKEN_REVOKED, ENDED_WITH_SESSION
+                )
+            return answer
+
+    async with running("stopped", session=NewRow()) as run:
+        run.app.held.append("a held draft")
+        await run.type("go on with the tests")
+        await run.press("enter")
+        await run.pilot.pause(0.5)
+        assert run.app.switch_to == "calu-8e52"
+        carry = run.app.carry
+        assert carry == Carry(text="", held=["a held draft"], send="go on with the tests")
+
+    # What `calu attach` starts next: it sends the message once, and keeps the draft.
+    following = FakeSession()
+    async with running(session=following, options=TuiOptions(bell=False, carry=carry)) as run:
+        await run.pilot.pause(0.2)
+        assert [sent["text"] for sent in following.sent("chat.send")] == ["go on with the tests"]
+        assert run.app.held == ["a held draft"] and run.composer == ""
+
+
+async def test_text_being_typed_goes_along_when_another_client_restarts_the_session() -> None:
+    """The user did nothing here, so nothing of theirs may go."""
+    session = FakeSession()
+    async with running("simple_turn", session=session) as run:
+        await run.type("half a sen")
+        await session.emit("session.state", {"state": "stopped"})
+        session.calu_session_id = "calu-8e52"
+        await session.emit("session.state", {"state": "starting"})
+        await session.emit("session.state", {"state": "idle"})
+        await run.pilot.pause(0.2)
+        session.drop(CLOSE_TOKEN_REVOKED, ENDED_WITH_SESSION)
+        await run.pilot.pause(0.2)
+        assert run.app.carry == Carry(text="half a sen")
+    async with running(options=TuiOptions(bell=False, carry=run.app.carry)) as again:
+        assert again.composer == "half a sen"
+        assert again.session.sent("chat.send") == []
 
 
 async def test_a_token_that_ended_with_the_only_row_known_leaves_the_client_detached() -> None:

@@ -1380,7 +1380,9 @@ class Client:
         try:
             params = model.model_validate(raw)
         except ValidationError as exc:
-            raise RpcError(-32602, "invalid params", json.loads(exc.json())) from exc
+            first = exc.errors()[0]
+            what = f"{'.'.join(str(part) for part in first['loc'])}: {first['msg']}"
+            raise RpcError(-32602, f"invalid params: {what}", json.loads(exc.json())) from exc
         session = self.server.session
         match method:
             case "initialize":

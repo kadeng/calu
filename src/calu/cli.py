@@ -3978,6 +3978,10 @@ def cmd_run(args: argparse.Namespace, store: CredentialStore) -> None:
         not args.batch or not math.isfinite(args.background_timeout) or args.background_timeout <= 0
     ):
         raise CliError("--background-timeout needs --batch and a number of seconds above 0")
+    if args.batch and not (prompt or "").strip():
+        raise CliError(
+            "--batch needs a first message (--prompt or --prompt-file): it runs one turn"
+        )
     _check_conversation_choice(args)
     if args.continue_last and (args.resume or args.fork):
         raise CliError(
@@ -4897,6 +4901,7 @@ def _attach(
     try:
         if full_screen:
             # On a terminal: the full-screen client (`calu.tui`); it shows thinking by itself.
+            carry = None
             while True:
                 ended = tui_start.run_tui(
                     endpoint.address,
@@ -4906,9 +4911,11 @@ def _attach(
                     admin_problem=admin_problem,
                     relay=endpoint.relay,
                     gone=endpoint.gone,
+                    carry=carry,
                 )
                 if ended.switch_to is None:
                     break
+                carry = ended.carry
                 # `/new`, `/fork` or `/switch` in the client: the session it named is attached
                 # next, with a token of its own; the one of the session that was left is
                 # revoked. Through a relay the server token covers every session.
@@ -5062,6 +5069,8 @@ def _attach_failure(endpoint: Endpoint, exc: BaseException) -> str:
             )
         # The peer's sentence without the JSON-RPC code (which `str(exc)` appends).
         said = str(exc.error.get("message") or exc)
+        if exc.error.get("code") == -32602:
+            return f"cannot attach to {address}: the session does not accept the options ({said})"
         if "server token" in said:
             # The relay's sentence repeats the advice below, so it is left out.
             return (
@@ -8399,6 +8408,11 @@ def cmd_arc(args: argparse.Namespace, store: CredentialStore) -> None:
         if args.action is None:
             if args.words:
                 raise CliError(f"{args.words[0]!r} is no action of calu arc")
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise CliError(
+                    "the full-screen client of calu arc needs a terminal; `calu arc --help` "
+                    "lists the actions that print text"
+                )
             asyncio.run(_with_admin(target, screen))
         elif args.action == "tail" and args.follow:
             if len(args.words) != 1:
@@ -9645,11 +9659,16 @@ def _error_text(exc: Exception) -> str:
     Returns:
         For a wrong password of a stored credential, a sentence that names the credential
         (the exception itself carries only the credential's name); for a password the
-        database refused, the server's own sentence once; for a `CliError` its message; else
+        database refused, the server's own sentence once; for a `CliError` or an `AdminError` its
+        message; for a text where the database expects an id, a sentence that says so; else
         "<type name>: <message>".
     """
-    if isinstance(exc, CliError):
+    if isinstance(exc, CliError | admin.AdminError):
         return str(exc)  # written for the user; the type name would only be noise
+    if isinstance(exc, psycopg.errors.InvalidTextRepresentation) and "uuid" in str(exc):
+        given = re.search(r'"([^"]*)"', str(exc))
+        what = repr(given.group(1)) if given else "that"
+        return f"{what} is no whole session id (`calu sessions` lists them)"
     if isinstance(exc, WrongPassword):
         return f"wrong password for the credential {str(exc)!r}"
     if isinstance(exc, LoginRefused) and exc.code == "28P01":
