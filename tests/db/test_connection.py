@@ -446,7 +446,8 @@ async def test_a_login_leaves_the_event_loop_running(db_url: str) -> None:
     try:
         # One transaction: the setting holds for the role's password alone.
         async with owner.transaction():
-            await owner.execute("SET LOCAL scram_iterations = 200000")
+            # So many that a fast processor needs a while, too: GitHub's does 200,000 in 0.1 s.
+            await owner.execute("SET LOCAL scram_iterations = 1000000")
             await owner.execute("CREATE ROLE calu_slow_login LOGIN PASSWORD 'slow'")
         url = make_conninfo(db_url, user="calu_slow_login", password="slow")
         worst, stop = 0.0, anyio.Event()
