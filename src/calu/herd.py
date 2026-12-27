@@ -1928,6 +1928,50 @@ async def step_stats(db: Db, since_days: int | None = None) -> StepStats:
     return StepStats(*row, median_wait_s=waits[0], resolved=waits[1])
 
 
+@dataclass(frozen=True)
+class ToolUse:
+    """How often the agents called a tool, and what the tool says about itself."""
+
+    name: str
+    harness: str
+    """The agent whose tool it is, e.g. "claude"."""
+    calls: int
+    last: datetime
+    """When it was called last."""
+    description: str = ""
+    """The newest description read from an agent (`calu.store.tools`); "" if none was."""
+
+
+async def tools_used(db: Db, project: str | None = None, since_days: int = 30) -> list[ToolUse]:
+    """List the tools that were called lately, by the names the agents use.
+
+    Args:
+        db: A connection that may read `steps`, `sessions`, `projects` and `tool_definitions`.
+        project: Only the sessions of this project; None counts every session.
+        since_days: How many days back.
+
+    Returns:
+        One entry per tool and agent, most calls first. calu's own review of a subagent's
+        report, which is recorded like a call, is no tool and is left out.
+
+    Raises:
+        psycopg.Error: On database errors.
+    """
+    rows = await db.all(
+        "SELECT used.*, coalesce((SELECT d.description FROM tool_definitions d"
+        "   WHERE d.tool_name = used.tool_name AND d.harness = used.harness"
+        "   ORDER BY d.read_at DESC LIMIT 1), '')"
+        " FROM (SELECT st.tool_name, s.harness, count(*)::int AS calls, max(st.created_at)"
+        "  FROM steps st JOIN sessions s ON s.id = st.session_id"
+        "  LEFT JOIN projects p ON p.id = s.project_id"
+        "  WHERE st.created_at > now() - make_interval(days => %s::int)"
+        "   AND (%s::text IS NULL OR p.name = %s) AND st.tool_name <> 'SubagentResult'"
+        "  GROUP BY 1, 2) AS used ORDER BY used.calls DESC, used.tool_name",
+        (since_days, project, project),
+    )
+    return [ToolUse(*row) for row in rows]
+
+
 async def checker_stats(db: Db, since_days: int | None = None) -> list[CheckerStats]:
     """Summarise what the checkers decided and how often a human disagreed.
 

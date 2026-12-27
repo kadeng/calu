@@ -15,7 +15,7 @@ pytest.importorskip("starlette", reason="the web interface's packages are missin
 
 import calu.web.arc as web_arc
 import calu.web.settings as web_settings
-from calu import admin, temp_rules
+from calu import admin, herd, temp_rules
 from calu.db import Db
 from calu.web.app import create_app
 from calu.web.settings import Field, Saved, Sources, panes, save
@@ -55,6 +55,7 @@ def scopes(monkeypatch: pytest.MonkeyPatch) -> Scopes:
     monkeypatch.setattr(admin, "checkers", nothing)
     monkeypatch.setattr(admin, "rules", nothing)
     monkeypatch.setattr(temp_rules, "listed", nothing)
+    monkeypatch.setattr(herd, "tools_used", nothing)
     return stored
 
 

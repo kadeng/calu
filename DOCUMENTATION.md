@@ -771,8 +771,30 @@ A prompt that a cron job, a `/loop` wakeup or a monitor gives Claude later is ne
 user's message. It cannot authorize a step, and the test triggers in it mean nothing.
 
 For a call of any tool other than Bash and the edit tools, the command checker gets the input
-as JSON together with Calu's description of the tool and its parameters. For an MCP tool or a
-tool Calu does not know, the checker is told that Calu has no description.
+as JSON together with Calu's description of the tool and its parameters. Calu has none for the
+tools of your MCP servers and for tools a Claude Code update adds. There the checker gets what the
+tool says about itself, marked as a claim nobody has checked.
+
+Claude Code doesn't tell Calu these descriptions, so Calu reads them at the first call of such a
+tool: it starts Claude Code a second time in an empty session and takes them out of the request
+that would go to the model. No model is called, and your login isn't used. That call waits about two
+seconds longer, or as long as your slowest MCP server takes to start, because the second Claude Code
+starts them again for a moment. The connectors of claude.ai need your login. For those, Calu
+asks Claude Code's Haiku to copy the description, which takes about seven seconds and costs about
+a cent on your account. Calu keeps what it read for a day per project directory. If it can't find
+out what a tool does, it says so in the session, and the checker judges the call by its name and
+input. On Antigravity CLI the descriptions of MCP tools are still missing.
+
+**Which tools need a checker?** `calu web` > Settings > Escalation and routing lists the tools your
+agents called in the last 30 days, with what each one does. Choose per tool: `allow` for one that is
+safe by design, `command` to have the command checker judge each call, `escalate` to be asked every
+time, `deny` to refuse it. Your deny rules count in every case. The choice is the setting
+`tool_routes`, also on the command line:
+
+```bash
+calu config set tool_routes.mcp__tickets__find allow
+calu config set tool_routes.mcp__tickets__close escalate
+```
 
 ### The four decisions
 

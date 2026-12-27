@@ -13,6 +13,7 @@ import pytest
 from calu import admin, herd, temp_rules
 from calu.context.turns import StepRecord, TurnRecord
 from calu.db import Db, connect
+from calu.harness.api import ToolDefinition
 from calu.setup import setup
 from calu.store import (
     CheckerRun,
@@ -28,6 +29,7 @@ WEB_EXTRA = "the web interface's packages are missing: uv sync"
 pytest.importorskip("starlette", reason=WEB_EXTRA)
 pytest.importorskip("jinja2", reason=WEB_EXTRA)
 
+from calu.web import settings as web_settings  # ruff: ignore[module-import-not-at-top-of-file] (as below)
 from calu.web.app import NotLocal, check_host, create_app  # ruff: ignore[module-import-not-at-top-of-file] (imported after the guard above)
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
@@ -650,6 +652,59 @@ async def test_the_codalu_mode_is_chosen_among_its_four_values_on_the_settings_p
             page = (await client.get("/settings")).text
             start = page.index('name="honesty.codalu.mode"')
             assert '<option value="enforce" selected>' in page[start : start + 600]
+    finally:
+        await conn.close()
+
+
+async def test_the_route_of_a_tool_in_use_is_chosen_on_the_settings_page(db_url: str) -> None:
+    """The settings page lists the tools that were called, with the route each one has now and
+    what it does: in the tool's own words, or in calu's. Shell commands and edits are not
+    among them. A choice is stored under the tool's name and leaves the other routes alone."""
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "test:model")
+        db = Db(conn)
+        store = DatabaseSessionStore(db)
+        await store.start(SessionIdentity("devbox", "me", "/work/project", 4711))
+        used = ["mcp__t__close", "Bash", "Read", "mcp__t__close", "Write", "LSP", "WebFetch"]
+        for seq, name in enumerate([*used, "SubagentResult", "AskUserQuestion"]):
+            await store.add_step(StepRow(seq=seq, tool_name=name, tool_input={}))
+        close = ToolDefinition("Close a ticket and e-mail its customer.", {})
+        await store.store_tool_definitions("devbox:/work/project", "claude", {used[0]: close})
+        await admin.set_setting(db, "tool_routes", {"mcp__other__x": "deny"})
+
+        async def fields(project: str | None = None) -> dict[str, web_settings.Field]:
+            """Return the fields of the tools in use by tool name."""
+            panes = web_settings.panes(await web_settings.load(db, project))
+            (group,) = [g for pane in panes for g in pane.groups if g.title == "Tools in use"]
+            return {field.label: field for field in group.fields}
+
+        found = await fields()
+        assert {name: (field.value, field.meta[:7]) for name, field in found.items()} == {
+            "mcp__t__close": ("command", "2 calls"),
+            "LSP": ("command", "1 call,"),
+            "Read": ("allow", "1 call,"),
+            "WebFetch": ("command", "1 call,"),
+        }
+        assert next(iter(found)) == "mcp__t__close", "the most used tool comes first"
+        assert found["mcp__t__close"].help == "Close a ticket and e-mail its customer."
+        assert found["WebFetch"].help.startswith("Fetches a public URL")
+        assert found["LSP"].help == "calu has no description of it."
+
+        async with await client_for(db) as client:
+            chosen = {"tool_routes.mcp__t__close": "escalate", "tool_routes.Read": "command"}
+            await client.post("/settings", data=chosen)
+            routes = {"mcp__other__x": "deny", "mcp__t__close": "escalate", "Read": "command"}
+            assert (await admin.settings(db))["tool_routes"] == routes
+            answer = await client.post("/settings", data={"tool_routes.LSP": "sometimes"})
+            assert "Not saved" in answer.text or "refused" in answer.text
+            assert (await admin.settings(db))["tool_routes"] == routes
+            await client.post(
+                "/settings", data={"tool_routes.Read": "allow", "_reset": "tool_routes.Read"}
+            )
+        found = await fields()
+        assert (found["Read"].value, found["Read"].is_set) == ("allow", False)
+        assert (found["mcp__t__close"].value, found["mcp__t__close"].is_set) == ("escalate", True)
     finally:
         await conn.close()
 

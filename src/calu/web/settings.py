@@ -28,6 +28,7 @@ A field's form name says where it is stored:
 import hashlib
 import json
 import re
+import textwrap
 import types
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -38,6 +39,7 @@ from pydantic import BaseModel
 
 from calu import admin, herd, temp_rules
 from calu.admin import SHIPPED_SETTINGS
+from calu.checkers.policy import Route, ToolPolicy
 from calu.checkers.rules import RULE_LISTS
 from calu.config import CheckerConfig, Config
 from calu.db import Db
@@ -51,6 +53,7 @@ from calu.defaults.instructions import (
     system_part,
 )
 from calu.harness import registry as harness_registry
+from calu.harness.api import ToolKind
 
 Kind = Literal[
     "bool",
@@ -110,6 +113,17 @@ coding agent): (provider, ((model string, label), ...)). A suggestion list, not 
 field takes any model string.
 The Bedrock entries are model ids; an account that reaches a model only through a regional
 inference profile needs that profile's id instead (`calu config models auto` finds one)."""
+
+TOOL_ROUTES = ("allow", "command", "escalate", "deny")
+"""The routes the page offers for a tool in use."""
+
+TOOLS_NOTE = (
+    "What the agents called in the last 30 days, besides shell commands, file edits and questions"
+    " to you. allow: runs without a checker (your deny rules still count). command: the command"
+    " checker judges each call. escalate: always asks you. deny: never runs. The text is the tool's"
+    " own and not checked by calu, or calu's for a tool it knows."
+)
+"""The note above the tools in use."""
 
 OTHER_MODEL_NAMES = frozenset({"claude.model", "antigravity.model"})
 """The model settings that take a name of the agent's own instead of a Pydantic AI model
@@ -394,6 +408,8 @@ class Sources:
     """The newest steps a checker approved that a human then denied."""
     step_lines: Sequence[str] = ()
     """What `herd.StepStats.lines` says about all steps: paths through the gate and delays."""
+    tools: Sequence[herd.ToolUse] = ()
+    """The tools the agents called lately, in this project or in all."""
     temporary_rules: Sequence[temp_rules.TemporaryRule] = ()
     """Every temporary rule that counts now, of every scope, newest first."""
 
@@ -439,6 +455,7 @@ async def load(db: Db, project: str | None, record: bool = True) -> Sources:
         stats={row.checker_name: row for row in await herd.checker_stats(db)} if record else {},
         misses=await herd.checker_misses(db, limit=MISSES_READ) if record else (),
         step_lines=(await herd.step_stats(db)).lines() if record else (),
+        tools=await herd.tools_used(db, project),
         temporary_rules=await temp_rules.listed(db),
     )
 
@@ -1117,6 +1134,8 @@ def _session_panes(src: Sources, used: set[str]) -> list[Pane]:
         ),
         groups=[Group("Context", _section_fields(src, "context", used))],
     )
+    if tools := _tool_fields(src):
+        escalation.groups.append(Group("Tools in use", tools, note=TOOLS_NOTE))
     narrator = next((row for row in src.checkers if row.name == "narrator"), None)
     if narrator is not None:
         context.groups.append(Group("Narrator instructions", [_prompt_field(src, narrator)]))
@@ -1309,6 +1328,54 @@ def _config_fields(src: Sources, paths: Sequence[str], used: set[str]) -> list[F
         if item is not None:
             found.append(item)
     return found
+
+
+def _tool_fields(src: Sources) -> list[Field]:
+    """Build one route field per tool that was called lately (`Sources.tools`).
+
+    The field stores the key of that tool in `tool_routes`. Left out are the tools with a check
+    of their own form: shell commands, file edits and questions to the person.
+
+    Args:
+        src: The sources.
+
+    Returns:
+        The fields, most used tool first.
+    """
+    found: dict[str, Field] = {}
+    stored = src.values.get("tool_routes") or {}
+    inherited = src.inherited.get("tool_routes") or {}
+    default = _lookup(src.values, "default_route") or _lookup(src.inherited, "default_route")
+    policy = ToolPolicy(default=Route(default or Route.COMMAND))
+    for tool in src.tools:
+        if tool.harness not in harness_registry.known() or "." in tool.name or tool.name in found:
+            continue
+        vocabulary = harness_registry.get(tool.harness).tools
+        call = vocabulary.call(tool.name, {})
+        if call.kind in (ToolKind.COMMAND, ToolKind.EDIT, ToolKind.QUESTION):
+            continue
+        base = str(inherited.get(tool.name) or policy.route_call(call))
+        value = str(stored.get(tool.name) or base)
+        does = tool.description
+        if not does and vocabulary.describes(tool.name):
+            # "What the tool does (calu's description, not Claude's): Lists the jobs ..."
+            does = vocabulary.describe(tool.name)[0].partition("): ")[2]
+        times = "1 call" if tool.calls == 1 else f"{tool.calls} calls"
+        found[tool.name] = Field(
+            name=f"tool_routes.{tool.name}",
+            label=tool.name,
+            kind="choice",
+            value=value,
+            key=f"tool_routes.{tool.name}",
+            choices=tuple(dict.fromkeys((*TOOL_ROUTES, value))),
+            required=True,
+            help=textwrap.shorten(does, 300, placeholder=" …") or "calu has no description of it.",
+            base=base,
+            is_set=tool.name in stored,
+            inherits="global" if tool.name in inherited else "default",
+            meta=f"{times}, last {tool.last:%Y-%m-%d}",
+        )
+    return list(found.values())
 
 
 def _config_field(src: Sources, path: str) -> Field | None:
