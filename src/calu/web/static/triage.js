@@ -51,6 +51,11 @@
     render();
   }
 
+  // Returns the text field of the card on screen: the note, or the answer in one's own words.
+  function field() {
+    return el("current").querySelector("#note, input.own-answer");
+  }
+
   // Marks the entry on screen as decided elsewhere (another client, or its session ended). It
   // stays where it is, with the typed note, and its buttons become one "Next": another step under
   // the pointer would get the click that was meant for this one.
@@ -93,7 +98,7 @@
     el("count").textContent = queue.length ? `· ${queue.length} waiting` : "· nothing waiting";
     if (shown && !settled && !queue.some((waiting) => waiting.id === shown)) {
       // Nobody looks at a hidden page: the next step may come up there, with its notification.
-      if (document.hidden && !(el("note") && el("note").value)) shown = null;
+      if (document.hidden && !(field() && field().value)) shown = null;
       else settle();
     }
     const entry = next();
@@ -258,7 +263,8 @@
       if (!result.ok) { alert(`not answered: ${result.message}`); }
       if (answered.status === 503) return;
       queue = queue.filter((other) => other.id !== entry.id);
-      shown = null;
+      // Refused, so the step does not wait any more: it stays on screen with the typed note.
+      if (result.ok) shown = null;
     } catch (error) {
       alert("not answered: calu web cannot be reached");
       return;
@@ -283,7 +289,7 @@
   addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const typing = document.activeElement && document.activeElement.id === "note";
-    if (settled && event.key === "s" && !typing) { event.preventDefault(); forward(); return; }
+    if (settled && event.key === "s" && document.activeElement !== field()) { event.preventDefault(); forward(); return; }
     // Enter in the note decides nothing: a note is typed before a denial as often as before
     // an approval, so the decision is always a button or its key (Escape leaves the note).
     if (asking) return;  // no key works while a question is shown: it needs a typed answer

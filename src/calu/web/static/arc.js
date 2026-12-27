@@ -14,7 +14,8 @@
   let channel = script.dataset.channel ? `#${script.dataset.channel}` : "";
   let shown = "";        // what the last drawing showed, to skip drawing the same again
   let failed = 0;        // reads that failed in a row
-  let sending = Promise.resolve();   // ends when every line sent so far was answered
+  let waiting = [];      // lines typed and not sent yet, oldest first
+  let sending = false;   // true while a line is on its way
 
   function node(tag, className, text) {
     const made = document.createElement(tag);
@@ -141,11 +142,14 @@
   // of date.
   async function read() {
     try {
-      const query = channel ? `?channel=${encodeURIComponent(channel)}` : "";
+      const asked = channel;
+      const query = asked ? `?channel=${encodeURIComponent(asked)}` : "";
       const response = await fetch(`${api}${query}`, { headers: { accept: "application/json" } });
       if (response.status === 401) { stale("signed-out"); return; }
       if (!response.ok) throw new Error(`status ${response.status}`);
-      draw(await response.json());
+      const view = await response.json();
+      // A line such as /join changed the channel meanwhile: this answer is about the one before.
+      if (asked === channel) draw(view);
       failed = 0;
       stale("");
     } catch (error) {
@@ -184,23 +188,36 @@
     return true;
   }
 
-  // The field is free for the next line at once, and the lines go out one after another. A line
-  // that was not carried out comes back into the field, before what was typed meanwhile.
+  // Sends the waiting lines one after another. A line that was not carried out comes back into the
+  // field with those behind it, before what was typed meanwhile: they may have relied on it.
+  async function sendWaiting() {
+    if (sending) return;
+    sending = true;
+    while (waiting.length) {
+      const line = waiting.shift();
+      if (await send(line)) continue;
+      const input = el("arc-line");
+      input.value = [line, ...waiting, input.value].filter(Boolean).join(" ");
+      waiting = [];
+    }
+    sending = false;
+  }
+
   el("arc-form").addEventListener("submit", (event) => {
     event.preventDefault();
     const input = el("arc-line");
     const line = input.value;
     if (!line.trim()) return;
     input.value = "";
-    sending = sending.then(async () => {
-      if (!(await send(line))) input.value = input.value ? `${line} ${input.value}` : line;
-    });
+    waiting.push(line);
+    sendWaiting();
   });
 
   el("arc-channels").addEventListener("click", (event) => {
     const link = event.target.closest("a[data-channel]");
     if (!link) return;
     event.preventDefault();
+    if (sending) { answer("A line for this channel is still on its way.", true); return; }
     channel = link.dataset.channel;
     answer("");
     read();

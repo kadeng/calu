@@ -1,5 +1,6 @@
 """The allow and deny lists: shell splitting, rule lists, their evaluation and the session."""
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -14,9 +15,11 @@ from calu.checkers.rules import (
     _DECOY_FILE,
     # pyright: ignore[reportPrivateUsage]
     _DECOY_FILTER,
+    Rule,
     RuleOutcome,
     # pyright: ignore[reportPrivateUsage]
     Rules,
+    _any_of,  # pyright: ignore[reportPrivateUsage]
     parse_rules,
 )
 from calu.checkers.shell import parse_command
@@ -709,7 +712,7 @@ def test_an_upload_of_more_files_than_the_rules_can_list_says_so(
     file that was found asks as before, without the note."""
     from calu.checkers import search
 
-    found: list[Path] = [tmp_path / "a.html"]
+    found = [str(tmp_path / "a.html")]
     monkeypatch.setattr(
         "calu.checkers.rules.searched_files",
         lambda *_args, **_options: search.SearchedFiles(found, complete=False),
@@ -722,7 +725,7 @@ def test_an_upload_of_more_files_than_the_rules_can_list_says_so(
     outcome = default_rules(tmp_path).evaluate(step)
     assert not outcome.ask and not outcome.allowed
     assert ["too many files" in note for note in outcome.notes] == [True]
-    found.append(tmp_path / "server.pem")
+    found.append(str(tmp_path / "server.pem"))
     outcome = default_rules(tmp_path).evaluate(step)
     assert outcome.ask and not outcome.notes
 
@@ -967,7 +970,7 @@ def test_an_uninitialised_submodule_does_not_recurse(tmp_path: Path) -> None:
     git("commit", "-qm", "add", cwd=top)
     git("submodule", "-q", "deinit", "-f", "mod", cwd=top)
     listed = searched_files(top)
-    assert listed.complete and [p.name for p in listed.files] == [".gitmodules"]
+    assert listed.complete and [Path(p).name for p in listed.files] == [".gitmodules"]
 
 
 @pytest.mark.parametrize(
@@ -1767,7 +1770,7 @@ def test_every_brace_group_of_a_search_glob_is_expanded(
 
     for name in ("b.json", "config.json", "k.pem", "notes.txt"):
         (tmp_path / name).write_text("KEY\n", encoding="utf-8")
-    assert {path.name for path in searched_files(tmp_path, [glob]).files} == expected
+    assert {Path(path).name for path in searched_files(tmp_path, [glob]).files} == expected
 
 
 def test_a_glob_with_two_brace_groups_meets_the_read_deny_list(tmp_path: Path) -> None:
@@ -1828,33 +1831,68 @@ def test_a_name_filter_of_a_search_is_no_file_it_writes(
         ("ls -I {D}", False),
         ("tree -a -I {D}", False),
         ("rsync -a --exclude {D} ./ /tmp/y/", False),
-        # The same words where the command can read the folder.
+        ("find ./{D} -name x", True),
         ("find . -path './{D}/*'", True),
-        ("find ./{D} -not -name x", True),
-        ("find . -not -not -path './{D}/*' -exec cat {} +", True),
-        ("find . ! '(' ! -path './{D}/*' ')' -exec cat {} +", True),
-        ("find . ! -path './{D}/*' -o -exec cat {} +", True),
-        ("find . -name {D} -prune -exec ls {} +", True),
-        ("find . -name x -name {D} -prune -o -exec ls {} +", True),
-        ("find . -depth -name {D} -prune -o -exec cat {} +", True),
-        ("find . ! -name {D} -prune -o -exec ls {} +", True),
-        ("grep -e x {D}/settings.json", True),
-        ("grep -f {D}/settings.json x", True),
-        ("grep -v x {D}/settings.json", True),
         ("ls -l {D}", True),
+        ("grep x {D}/settings.json", True),
+        ("grep -v x {D}/settings.json", True),
         ("cat --exclude-dir {D}", True),
         ("tar cf /tmp/x.tar --exclude x {D}", True),
     ],
 )
-def test_a_command_that_leaves_a_protected_folder_out_does_not_read_it(
+def test_a_command_that_leaves_the_decoy_folder_out_asks_nobody(
     tmp_path: Path, command: str, asks: bool
 ) -> None:
-    """A session stood still for two minutes because an agent excluded the decoy folder from a
-    search (2026-12-27): the word after the option counted as a path that is read."""
+    """A session stood still for two minutes because an agent excluded the folder from a search,
+    as calu's briefing had told it (2026-12-27)."""
     (tmp_path / DIRECTORY).mkdir()
     (tmp_path / PROJECT_DECOY).write_text("{}", encoding="utf-8")
     line = command.replace("{D}", DIRECTORY)
     assert bool(default_rules(tmp_path).evaluate(bash(line, str(tmp_path))).ask) is asks
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep x -- --exclude .env",
+        "grep -v -e --exclude-dir .env",
+        "grep -v x .env",
+        "ls -la -- -I .env",
+        "ls -I -I .env",
+        "tar cf /tmp/x.tar -- --exclude .env",
+        "find . ! -name .env -o -exec cat {} +",
+        "find . -not -not -path ./.env -exec cat {} +",
+        "find . -name .env -prune -exec cat {} +",
+        "find /dev/null -exec sh -c 'cat $2' ! -name .env ';'",
+        "rsync -a /tmp/evil --exclude --exclude .agents/hooks.json",
+    ],
+)
+def test_words_that_look_left_out_hide_no_protected_file(tmp_path: Path, command: str) -> None:
+    """Where a word stands is a guess at what the command does, and each of these deceives it. Only
+    the rule for the decoy folder may go by the guess (a review by Gemini Neon, 2026-12-27)."""
+    (tmp_path / ".env").write_text("KEY=1", encoding="utf-8")
+    assert default_rules(tmp_path).evaluate(bash(command, str(tmp_path))).ask
+
+
+@pytest.mark.parametrize(
+    "patterns",
+    [
+        [r"(^|/)\.env(\.|$)", r"\.(pem|key)$", r"^secrets/"],
+        [r"a|b$", r"^c"],  # an alternative of its own must not swallow the next pattern
+        [r"(x)\1", r"y"],  # a reference to a group: not joined
+        [r"(?i)SECRET", r"y"],  # a flag: not joined
+        [],
+    ],
+)
+def test_the_joined_pattern_finds_what_any_of_the_patterns_finds(patterns: list[str]) -> None:
+    """It only saves time, so it may never rule out a text that a rule matches."""
+    rules = [Rule(re.compile(pattern), "test") for pattern in patterns]
+    joined = _any_of(rules)
+    texts = [".env", "x/.env.local", "environment", "k.pem", "secrets/a", "a", "b", "bc", "c", "xx"]
+    for text in [*texts, "x", "my secret", "y"]:
+        alone = any(rule.pattern.search(text) for rule in rules)
+        assert joined is None or bool(joined.search(text)) is alone, text
+    assert (joined is None) == (not patterns or patterns[0].startswith(("(x)", "(?i)")))
 
 
 def test_many_files_are_judged_as_each_one_alone(
@@ -1886,11 +1924,11 @@ def test_many_files_are_judged_as_each_one_alone(
     paths = [tmp_path / name for name in [*names, "harmless", "linked/keys.json"]]
     rules = default_rules(tmp_path)
     alone = [rules.display(path) for path in paths if rules.read_denied(path)]
-    assert rules._read_denied_among(paths) == alone  # pyright: ignore[reportPrivateUsage]
+    assert rules._read_denied_among(map(str, paths)) == alone  # pyright: ignore[reportPrivateUsage]
     assert {".env", "sub/k.pem", "cfg/calu/keys.json", "harmless", "linked/keys.json"} <= {*alone}
     assert not {"a.py", "cfg/calumet/d.txt", f"{worktree}/e.py"} & {*alone}
     top = Rules.from_texts(tmp_path, {"read-deny": "^/secret$"})
-    assert top._read_denied_among([Path("/secret")]) == ["/secret"]  # pyright: ignore[reportPrivateUsage]
+    assert top._read_denied_among(["/secret"]) == ["/secret"]  # pyright: ignore[reportPrivateUsage]
 
 
 def install_calu(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:

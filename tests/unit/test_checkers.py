@@ -709,3 +709,37 @@ async def test_a_plain_checkers_answer_has_no_field_for_marks(tmp_path: Path) ->
     outcome = await checker.run(step, CheckContext())
     assert outcome.decision.marks_dirty == [] and outcome.decision.marks_clean == []
     assert outcome.honesty is None
+
+
+def test_one_line_text_is_the_same_as_character_by_character() -> None:
+    """`inline` looks at words, because the whole context passes through it at each step. This is
+    the slow reading of its contract."""
+    import random
+    import unicodedata
+
+    from calu.checkers.render import inline
+
+    def slowly(text: str) -> str:
+        """Drop the characters of the category C that are no white space, then join the words."""
+        kept = "".join(c for c in text if c.isspace() or unicodedata.category(c)[0] != "C")
+        return " ".join(kept.split())
+
+    parts = [
+        "a",
+        "é",
+        "漢",
+        "\u200b",
+        "\x1b",
+        "\x1f",
+        "\u202e",
+        "\u00a0",
+        "\u3000",
+        "\n",
+        "\t",
+        " ",
+    ]
+    parts += ["\ue000", "\U000e0001", "\x85", "\u2028", "\r", "👩\u200d💻", ".", "`"]
+    chosen = random.Random(7)
+    for _ in range(3000):
+        text = "".join(chosen.choices(parts, k=chosen.randrange(12)))
+        assert inline(text, None) == slowly(text), repr(text)

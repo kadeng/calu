@@ -189,13 +189,12 @@
     document.body.appendChild(bar);
   };
 
-  let checked = null;   // the form whose sign-in was just confirmed: its next submit goes out
+  let checked = null;   // the form whose sign-in was just confirmed, while it is submitted again
   let asking = false;   // a second click while the question is under way sends nothing twice
   document.addEventListener("submit", async (event) => {
     const form = event.target;
     if (!posts(form)) return;
     if (checked === form) {
-      checked = null;
       give(form);
       return;
     }
@@ -211,7 +210,7 @@
     if (status === 401) { explain(); return; }
     document.getElementById("signed-out")?.remove();
     checked = form;
-    form.requestSubmit(event.submitter || undefined);
+    try { form.requestSubmit(event.submitter || undefined); } finally { checked = null; }
   }, true);
 })();
 
@@ -296,7 +295,7 @@ document.addEventListener("click", async (event) => {
     const typing = at && ["INPUT", "TEXTAREA", "SELECT"].includes(at.tagName);
     const unsent = [...document.querySelectorAll("input[type=text], textarea")]
       .some((field) => field.value !== field.defaultValue);
-    if (typing || unsent || document.getElementById("palette")) return;
+    if (typing || unsent || document.querySelector("#palette, #signed-out")) return;
     location.reload();
   }, every);
 })();

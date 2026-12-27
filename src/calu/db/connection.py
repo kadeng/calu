@@ -29,6 +29,7 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from functools import partial
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -298,6 +299,10 @@ def _parameters(conninfo: str) -> dict[str, Any]:
 async def connect(url: str | bytes | bytearray) -> psycopg.AsyncConnection:
     """Open an async connection in autocommit mode, with the parameters of `_parameters`.
 
+    The login runs in a worker thread. libpq computes the answer to the server's password
+    challenge in one go, about a second with calu's number of rounds
+    (`agent/records/PLAN.md` D279). On the event loop it stopped every session of `calu serve`.
+
     Args:
         url: A libpq connection string or URL, e.g. "postgresql://user:pw@host:5432/calu".
 
@@ -313,7 +318,30 @@ async def connect(url: str | bytes | bytearray) -> psycopg.AsyncConnection:
         params = _parameters(conninfo)
     except psycopg.ProgrammingError as exc:
         raise psycopg.OperationalError(f"invalid connection string: {exc}") from exc
-    return await psycopg.AsyncConnection.connect(autocommit=True, **params)
+    opened = psycopg.AsyncConnection[Any](
+        await anyio.to_thread.run_sync(partial(_log_in, params), abandon_on_cancel=True)
+    )
+    await opened.set_autocommit(True)
+    return opened
+
+
+def _log_in(params: dict[str, Any]) -> pq.abc.PGconn:
+    """Connect to the server and log in, blocking (see `connect`).
+
+    Args:
+        params: The connection parameters.
+
+    Returns:
+        libpq's connection, taken out of psycopg's object for blocking use. It closes itself when
+        nobody holds it any more, e.g. when the caller was cancelled meanwhile.
+
+    Raises:
+        psycopg.OperationalError: As `connect`.
+    """
+    connection = psycopg.Connection.connect(autocommit=True, **params)
+    raw = connection.pgconn
+    del connection.pgconn  # else psycopg warns that the connection was not closed
+    return raw
 
 
 class ConnectionSource:

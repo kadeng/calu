@@ -2,6 +2,7 @@
 
 import logging
 import os
+import time
 
 import anyio
 import psycopg
@@ -435,3 +436,44 @@ async def test_a_hint_is_weaker_than_a_notification() -> None:
     dirty.set()
     assert await dirty.wait() is True
     assert not dirty.is_set()
+
+
+async def test_a_login_leaves_the_event_loop_running(db_url: str) -> None:
+    """libpq computes the answer to a password challenge in one go, about a second with calu's
+    number of rounds. On the event loop each start of a session stopped all others (2026-12-27).
+    The login still works as an async connection in autocommit mode."""
+    owner = await connect(db_url)
+    try:
+        # One transaction: the setting holds for the role's password alone.
+        async with owner.transaction():
+            await owner.execute("SET LOCAL scram_iterations = 200000")
+            await owner.execute("CREATE ROLE calu_slow_login LOGIN PASSWORD 'slow'")
+        url = make_conninfo(db_url, user="calu_slow_login", password="slow")
+        worst, stop = 0.0, anyio.Event()
+
+        async def tick() -> None:
+            """Measure the longest time between two turns of the event loop."""
+            nonlocal worst
+            last = time.perf_counter()
+            while not stop.is_set():
+                await anyio.sleep(0.005)
+                now = time.perf_counter()
+                worst, last = max(worst, now - last), now
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(tick)
+            await anyio.sleep(0.05)
+            began = time.perf_counter()
+            opened = await connect(url)
+            took = time.perf_counter() - began
+            await anyio.sleep(0.05)
+            stop.set()
+        async with opened:
+            assert opened.autocommit
+            row = await (await opened.execute("SELECT current_user::text")).fetchone()
+            assert row == ("calu_slow_login",)
+        assert took > 0.2, "the login was too fast to say anything"
+        assert worst < took / 2
+    finally:
+        await owner.execute("DROP ROLE IF EXISTS calu_slow_login")
+        await owner.close()

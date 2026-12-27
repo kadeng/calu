@@ -1090,8 +1090,9 @@ class StepGate:
             order of the route's checkers (then the changeset checkers), for the
             `checker_runs` rows.
         """
-        left_out = await anyio.to_thread.run_sync(self._left_out_edit, step)
-        no_honesty = bool(left_out) or self._honesty_by_review()
+        no_honesty = self._honesty_by_review() or bool(
+            await anyio.to_thread.run_sync(self._left_out_edit, step)
+        )
         jobs = [
             (checker, extra, extra_cut)
             for checker in self._checkers()[route]

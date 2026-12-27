@@ -75,6 +75,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+import anyio.to_thread
+
 from calu.checkers.symbols import changed_definitions, definition_lines, parsed_definitions
 from calu.refindex import Place, ReferenceIndex, Unit
 from calu.unit_texts import code_lines
@@ -615,21 +617,34 @@ async def _importers(index: ReferenceIndex, root: Path, path: str) -> Dependents
         return Dependents(())
     search: ReferenceIndex = getattr(index, "search", index)
     found = await search.referrers(Unit(path, parts[-1]))
-    trees: dict[str, ast.Module | None] = {}
-    units: set[tuple[str, str]] = set()
+    lines: dict[str, set[int]] = {}
     for place in (*found.referrers, *found.unclear):
-        if place.path == path:
-            continue
-        if place.path not in trees:
-            trees[place.path] = _parse(root, place.path)
-        tree = trees[place.path]
-        if tree is not None and _imports(tree, place.line, place.path, parts):
-            units.add((place.path, enclosing(tree, place.line)))
+        if place.path != path:
+            lines.setdefault(place.path, set()).add(place.line)
+
+    def importing() -> set[tuple[str, str]]:
+        """Parse the files with the name, and choose the units with a matching import.
+
+        Returns:
+            (path, unit) of each, for `Dependents`.
+        """
+        units: set[tuple[str, str]] = set()
+        for file, named in lines.items():
+            tree = _parse(root, file)
+            if tree is None:
+                continue
+            for first, last in _imports(tree, file, parts):
+                units.update((file, enclosing(tree, at)) for at in named if first <= at <= last)
+        return units
+
+    # In a worker thread: a module with a common name can be named in hundreds of files. On the
+    # event loop, parsing them stopped every session of `calu serve` for seconds.
+    units = await anyio.to_thread.run_sync(importing)
     return Dependents(tuple(sorted(units)), complete=found.complete, problem=found.problem)
 
 
-def _imports(tree: ast.Module, line: int, importer: str, module: Sequence[str]) -> bool:
-    """Tell whether the import statement at a line imports a module of the project.
+def _imports(tree: ast.Module, importer: str, module: Sequence[str]) -> list[tuple[int, int]]:
+    """Find the import statements of a file that import a module of the project.
 
     A module `src/pkg/c.py` can be imported as `src.pkg.c`, `pkg.c` or `c`, depending on
     the import path, so each of these names counts. An import of something inside a package
@@ -639,14 +654,14 @@ def _imports(tree: ast.Module, line: int, importer: str, module: Sequence[str]) 
 
     Args:
         tree: The parsed importing file.
-        line: A line of the statement.
         importer: The importing file, relative to the project directory.
         module: The path of the module without its suffix, in parts; for an `__init__.py`
             the parts of its directory.
 
     Returns:
-        True if an import statement spans the line and names the module.
+        The first and the last line of each statement that names the module.
     """
+    found: list[tuple[int, int]] = []
     wanted = {tuple(module[start:]) for start in range(len(module))}
 
     def names(dotted: Sequence[str]) -> bool:
@@ -663,11 +678,10 @@ def _imports(tree: ast.Module, line: int, importer: str, module: Sequence[str]) 
     for node in ast.walk(tree):
         if not isinstance(node, (ast.Import, ast.ImportFrom)):
             continue
-        if not node.lineno <= line <= (node.end_lineno or node.lineno):
-            continue
+        lines = (node.lineno, node.end_lineno or node.lineno)
         if isinstance(node, ast.Import):
             if any(names(alias.name.split(".")) for alias in node.names):
-                return True
+                found.append(lines)
             continue
         base = node.module.split(".") if node.module else []
         if node.level:
@@ -682,8 +696,9 @@ def _imports(tree: ast.Module, line: int, importer: str, module: Sequence[str]) 
         for alias in node.names:
             dotted = [*base, alias.name]
             if any(tuple(dotted[:end]) in wanted_here for end in range(1, len(dotted) + 1)):
-                return True
-    return False
+                found.append(lines)
+                break
+    return found
 
 
 COMMENT_STARTS = ("//", "/*", "--", ";", "%", '"""', "'''", "# ", "#!")

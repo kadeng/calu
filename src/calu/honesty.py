@@ -2637,6 +2637,24 @@ class HonestyState:
         except OSError, ValueError:
             return absolute.as_posix()
 
+    def _prefix(self, top: Path) -> str | None:
+        """Return what stands before a file's name in git's list to make its `key`.
+
+        git names each file relative to the repository's top directory, without "." or "..", so
+        the key is the key of that directory plus the name. `key` itself costs more, and it is
+        asked for every file of a checkout.
+
+        Args:
+            top: The top directory of the repository.
+
+        Returns:
+            The prefix; None if the workspace lies below `top`, where the files inside the
+            workspace and those beside it have keys of two kinds.
+        """
+        if top != self.workspace and top in self.workspace.parents:
+            return None
+        return self.key(top / "x")[:-1]
+
     def _content(self, key: str, status: os.stat_result | None = None) -> ContentIds | None:
         """Hash a file's present content, reusing the last result while the file is unchanged.
 
@@ -4573,31 +4591,32 @@ class HonestyState:
         """The paths the index holds, relative to the repository's top directory."""
         stale: dict[str, ContentIds] = {}
         """Path -> the working file's content, where the index holds another, unverified one."""
-        entries: list[tuple[str, str, bytes]] = []
-        for record in staged.split(b"\0"):
-            head, tab, name = record.partition(b"\t")
+        entries: list[tuple[str, str, str]] = []
+        # Decoded as a whole: one call per file took a sixth of this method.
+        for record in os.fsdecode(staged).split("\0"):
+            head, tab, name = record.partition("\t")
             parts = head.split()
             if tab and len(parts) == 3:
-                entries.append((os.fsdecode(name), parts[1].decode(), parts[2]))
+                entries.append((name, parts[1], parts[2]))
         # One `git cat-file --batch` for the staged contents whose SHA-256 is needed and not
         # known yet: those of the files with a settled content (`_staged_source`).
         if self.settled:
             self._hash_blobs(
                 blob
                 for inside, blob, stage in entries
-                if stage == b"0"
+                if stage == "0"
                 and (base.get(inside) or ("", ""))[1] != blob
                 and self.key(top / inside) in self.settled
             )
         for inside, blob, stage in entries:
             tracked.add(inside)
             entry = base.get(inside)
-            if stage == b"0" and entry is not None and entry[1] == blob:
+            if stage == "0" and entry is not None and entry[1] == blob:
                 continue
             key = self.key(top / inside)
-            if stage == b"0" and self._staged_source(key, blob) is not None:
+            if stage == "0" and self._staged_source(key, blob) is not None:
                 continue
-            ids = self._content(key) if stage == b"0" else None
+            ids = self._content(key) if stage == "0" else None
             # The working file with the staged content is judged below, with every other
             # file. Any other staged content is not reviewed.
             if ids is None or ids.blob != blob:
@@ -4606,12 +4625,13 @@ class HonestyState:
                     stale[key] = ids
         # Paths as text in this loop: it runs once per listed file, several times per review,
         # and a `Path` per file cost a third of it (measured 2026-12-18 on 2,500 files).
-        above = os.fspath(top)
-        for raw in set(output.split(b"\0")) - {b""}:
-            inside = os.fsdecode(raw).rstrip("/")
+        above = os.path.join(os.fspath(top), "")
+        prefix = self._prefix(top)
+        for name in set(os.fsdecode(output).split("\0")) - {""}:
+            inside = name.rstrip("/")
             entry = base.get(inside)
-            where = os.path.join(above, inside)
-            key = self.key(where)
+            where = above + inside
+            key = self.key(where) if prefix is None else prefix + inside
             listed.add(key)
             try:
                 status = os.lstat(where)
@@ -4625,6 +4645,17 @@ class HonestyState:
                 )
                 if not at_baseline:
                     found.add(key)
+                continue
+            known = self._hashed.get(key)
+            if (
+                known is not None
+                and entry is not None
+                and known[1].blob == entry[1]
+                and entry[0] != GITLINK_MODE
+                and known[0] == _signature(status)
+            ):
+                # Nearly every file: unchanged since the last look, with the baseline's content. It
+                # is reviewed, text or not. What follows says the same and takes five times as long.
                 continue
             if stat.S_ISREG(status.st_mode) and self._no_text(key, where, status):
                 continue  # a jar, an image, compiled output: nothing a review can read
@@ -4709,20 +4740,23 @@ class HonestyState:
         top = self._repository()
         output = run_git(top, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
         staged = run_git(top, ["ls-files", "-z", "--stage"])
-        # git names each file relative to `top` and without "." or "..", so every key is
-        # the key of `top` plus that name. `key` itself costs a `Path.relative_to` per file.
-        prefix = self.key(top / "x")[:-1]
-        keys = {prefix + os.fsdecode(raw).rstrip("/") for raw in set(output.split(b"\0")) - {b""}}
+        prefix = self._prefix(top)
+        names = {name.rstrip("/") for name in os.fsdecode(output).split("\0") if name}
+        keys = (
+            {self.key(top / name) for name in names}
+            if prefix is None
+            else {prefix + name for name in names}
+        )
         rules = (self.excluded, self.excluded_files)
         if rules != self._skip_rules:
             self._skipped.clear()
             self._skip_rules = rules
         found = {INDEX_ENTRY: hashlib.sha256(staged).hexdigest()}
-        base = str(self.workspace)
+        base = os.path.join(str(self.workspace), "")
         for key in sorted(keys | self.watched):
             try:
-                # `os.path.join` gives an absolute key back as it is, like `workspace / key`.
-                status = os.lstat(os.path.join(base, key))
+                # An absolute key stays as it is, as with `workspace / key`.
+                status = os.lstat(key if key.startswith("/") else base + key)
             except OSError:
                 self._skipped.pop(key, None)
                 continue  # deleted
@@ -4745,7 +4779,8 @@ class HonestyState:
                     self._skipped[key] = (seen, skip)
             if skip:
                 continue
-            ids = self._content(key, status)
+            known = self._hashed.get(key)
+            ids = known[1] if known and known[0] == seen else self._content(key, status)
             if ids is not None:
                 found[key] = ids.sha256
         return found

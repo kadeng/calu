@@ -1299,13 +1299,20 @@ async def test_a_resumed_conversation_keeps_its_name(db_url: str) -> None:
     try:
         await setup(owner, db_url, "test:model")
 
-        async def run(conversation: str) -> str:
-            """Store a run of a conversation with one turn, and return its row's id."""
+        async def run(conversation: str, starts: bool = True) -> str:
+            """Store a run of a conversation with one turn, and return its row's id.
+
+            Args:
+                conversation: Its id.
+                starts: False for a run that failed before it took the name over.
+            """
             store = DatabaseSessionStore(db)
             session_id = await store.start(
                 SessionIdentity(hostname="box", os_user="u", directory="/w", pid=7)
             )
             await store.set_claude_session(conversation)
+            if starts:
+                await store.keep_name()
             await store.save_turn(TurnRecord(index=1, user_inputs=["fix the parser"]))
             return session_id
 
@@ -1313,20 +1320,25 @@ async def test_a_resumed_conversation_keeps_its_name(db_url: str) -> None:
             """Return the stored name of a session."""
             return str(await db.scalar("SELECT name FROM sessions WHERE id = %s", (session_id,)))
 
+        async def listed() -> str:
+            """Return the name of c1 in the list of conversations."""
+            rows = await herd.conversations(db, "/w", "box", "u")
+            (row,) = [row for row in rows if row.claude_session_id == "c1"]
+            return row.name
+
         first = await run("c1")
         await herd.rename_session(db, first, "Näme")
-        second = await run("c1")
-        assert await name_of(second) == "Näme"
+        assert await name_of(await run("c1", starts=False)) == ""
+        assert await listed() == "Näme", "a start that failed takes no name away"
+        third = await run("c1")
+        assert await name_of(third) == "Näme"
         assert await name_of(await run("c2")) == ""
-        (row,) = [
-            one
-            for one in await herd.conversations(db, "/w", "box", "u")
-            if one.claude_session_id == "c1"
-        ]
-        assert row.name == "Näme" and "Näme: fix the parser" in row.line()
+        # Another name of a later run wins, and a name of its own is kept.
+        await herd.rename_session(db, third, "Better")
+        assert await name_of(await run("c1")) == await listed() == "Better"
 
-        # The name somebody took away stays away.
-        await herd.rename_session(db, second, "")
-        assert await name_of(await run("c1")) == ""
+        # The name somebody took away stays away, whichever run it is taken from.
+        await herd.rename_session(db, third, "")
+        assert await name_of(await run("c1")) == await listed() == ""
     finally:
         await owner.close()

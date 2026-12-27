@@ -611,6 +611,8 @@ async def _save_field(
         return
     else:
         new = parse(item.kind, posted[item.name])
+        if item.kind == "json":
+            new = _whole_object(item, new, src.project)
     space, _, rest = item.name.partition(":")
     if space != "prompt":
         if item.name not in resets and posted.get(f"version:{item.name}") == fingerprint(new):
@@ -664,6 +666,33 @@ async def _save_field(
         result.count += 1
         if new is True and item.name in admin.ENABLE_OFFERS:
             result.offers.append(item.name)
+
+
+def _whole_object(item: Field, new: Any, project: str | None) -> Any:
+    """Check the object an editor holds, which shows all entries that count in the scope.
+
+    Args:
+        item: The field.
+        new: The parsed object.
+        project: The project whose settings the page shows; None for the global ones.
+
+    Returns:
+        `new`; None for an empty object where nothing is inherited, so that the stored value is
+        removed.
+
+    Raises:
+        ValueError: If a project's object lacks an entry of the global one: a project's entries
+            are added to the global ones, so the entry would still count.
+    """
+    base = item.base if isinstance(item.base, dict) else {}
+    if not new and not base:
+        return None
+    if project and (gone := sorted(set(base) - set(new or {}))):
+        raise ValueError(
+            f"{', '.join(gone)}: set in the global settings, so a project cannot remove it. "
+            "Give it another value here, or remove it there"
+        )
+    return new
 
 
 def fingerprint(value: Any) -> str:
@@ -1354,20 +1383,24 @@ def _tool_fields(src: Sources) -> list[Field]:
     found: dict[str, Field] = {}
     uses: dict[str, list[herd.ToolUse]] = {}
     for tool in src.tools:
-        if tool.harness in harness_registry.known() and "." not in tool.name:
+        if (
+            tool.harness in harness_registry.known()
+            and "." not in tool.name
+            and harness_registry.get(tool.harness).tools.call(tool.name, {}).kind
+            not in CHECKED_BY_FORM
+        ):
             uses.setdefault(tool.name, []).append(tool)
+    calls = {name: sum(tool.calls for tool in tools) for name, tools in uses.items()}
     stored = src.values.get("tool_routes") or {}
     inherited = src.inherited.get("tool_routes") or {}
     default = _lookup(src.values, "default_route") or _lookup(src.inherited, "default_route")
     policy = ToolPolicy(default=Route(default or Route.COMMAND))
-    for name, tools in uses.items():
+    for name, tools in sorted(uses.items(), key=lambda use: -calls[use[0]]):
         bases: dict[str, tuple[str, str]] = {}  # agent -> (route without one of its own, whence)
         does = ""
         for tool in tools:
             harness = harness_registry.get(tool.harness)
             call = harness.tools.call(name, {})
-            if call.kind in CHECKED_BY_FORM:
-                continue
             # The route of another scope or of the tool's group holds until the tool has one.
             if name in inherited:
                 base = (str(inherited[name]), "global")
@@ -1381,8 +1414,6 @@ def _tool_fields(src: Sources) -> list[Field]:
                 # "What the tool does (calu's description, not Claude's): Lists the jobs ..."
                 does = does or harness.tools.describe(name)[0].partition("): ")[2]
             does = does or tool.description
-        if not bases:
-            continue
         routes = {route for route, _whence in bases.values()}
         base, whence = next(iter(bases.values())) if len(routes) == 1 else (None, "default")
         value = stored.get(name) or base
@@ -1392,7 +1423,6 @@ def _tool_fields(src: Sources) -> list[Field]:
         if len(routes) > 1:
             each = ", ".join(f"{route} for {agent}" for agent, (route, _) in bases.items())
             help_text = f"Without a route of its own: {each}. {help_text}"
-        calls = sum(tool.calls for tool in tools)
         found[name] = Field(
             name=f"tool_routes.{name}",
             label=name,
@@ -1405,7 +1435,7 @@ def _tool_fields(src: Sources) -> list[Field]:
             base=base,
             is_set=name in stored,
             inherits=whence,
-            meta=f"{', '.join(bases)} · {'1 call' if calls == 1 else f'{calls} calls'}, "
+            meta=f"{', '.join(bases)} · {calls[name]} call{'' if calls[name] == 1 else 's'}, "
             f"last {max(tool.last for tool in tools):%Y-%m-%d}",
         )
     return list(found.values())
@@ -1450,6 +1480,8 @@ def _config_field(src: Sources, path: str) -> Field | None:
         stored = default if stored is None else stored
         inherited = default if inherited is None else inherited
     base = inherited if is_inherited else default
+    if kind == "json" and is_set and isinstance(base, dict) and isinstance(stored, dict):
+        stored = admin.merge_settings(base, stored)  # what counts: see `_whole_object`
     nullable = _without_none(info.annotation) is not info.annotation
     note = diff = update = ""
     if path in SHIPPED_SETTINGS and isinstance(stored, str) and stored.strip():

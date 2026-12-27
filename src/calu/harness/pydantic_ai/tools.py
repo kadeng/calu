@@ -223,11 +223,12 @@ def project_files(
     if not base.exists():
         raise FileNotFoundError(f"there is no {directory}")
     if base.is_file():
-        listed = SearchedFiles([base])
+        listed = SearchedFiles([str(base)])
     else:
         listed = searched_files(base, [glob] if glob else [])
     root = workspace.resolve()
-    files = {p.relative_to(root).as_posix(): p for p in listed.files if not p.is_symlink()}
+    paths = [Path(text) for text in listed.files]
+    files = {p.relative_to(root).as_posix(): p for p in paths if not p.is_symlink()}
     remarks = []
     if not listed.complete:
         remarks.append("[not every file was looked at: the directory is too large]")

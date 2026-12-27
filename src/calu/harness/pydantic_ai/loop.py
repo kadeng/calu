@@ -599,10 +599,11 @@ class CodingAgent:
         # user's messages do: a note of calu's must not set the agent to work again.
         left = list(self._steering.values())
         self._steering.clear()
-        if end.subtype == "interrupted":
-            self._held_notes += [one for one in left if one.source == NOT_FROM_USER]
-            left = [one for one in left if one.source != NOT_FROM_USER]
         self._queue.extendleft(reversed(left))
+        if end.subtype == "interrupted":
+            waiting = list(self._queue)
+            self._held_notes += [one for one in waiting if one.source == NOT_FROM_USER]
+            self._queue = deque(one for one in waiting if one.source != NOT_FROM_USER)
         if run is not None:
             self._history = repair_messages(run.all_messages())
             added = repair_messages(turn_messages(run, start))

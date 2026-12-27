@@ -21,6 +21,7 @@ the step ask; a file missed would be read unchecked.
 import fnmatch
 import os
 import re
+import stat
 import subprocess
 import time
 from collections.abc import Sequence
@@ -52,7 +53,8 @@ file, because each further group multiplies their number."""
 class SearchedFiles:
     """The files a directory search reads, as far as they could be listed."""
 
-    files: list[Path] = field(default_factory=list)
+    files: list[str] = field(default_factory=list)
+    """Their absolute paths, as text: a `Path` per file took a third of the time of a check."""
     complete: bool = True
     """False when the listing stopped at `LIMIT` or `TIME_LIMIT_S`."""
 
@@ -97,7 +99,7 @@ def searched_files(
         The files, absolute, and whether the listing is complete.
     """
     if directory.is_file():
-        return SearchedFiles([directory])
+        return SearchedFiles([str(directory)])
     if not directory.is_dir():
         return SearchedFiles()
     found = SearchedFiles()
@@ -127,12 +129,13 @@ def searched_files(
                 relative += [entry + name for name in inner]
                 complete = complete and whole
     found.complete = complete and len(relative) <= LIMIT
+    top = os.path.join(directory, "")
     for rel in relative[:LIMIT]:
         if patterns and not named(rel):
             continue
         if not hidden and any(part.startswith(".") for part in Path(rel).parts):
             continue
-        found.files.append(directory / rel)
+        found.files.append(top + rel)
     return found
 
 
@@ -168,9 +171,19 @@ def _listing(
     if listed is None:
         return _walk(directory, deadline)
     relative: list[str] = []
+    top = os.path.join(directory, "")
     for entry in listed:
         if time.monotonic() > deadline or len(relative) > LIMIT:
             return relative, False
+        if not entry.endswith("/"):
+            try:
+                mode = os.lstat(top + entry).st_mode
+            except OSError:
+                mode = stat.S_IFREG  # deleted, or not to be read: listed as git names it
+            if not (stat.S_ISDIR(mode) or stat.S_ISLNK(mode)):
+                # Nearly every entry. What follows is for nested repositories and links.
+                relative.append(entry)
+                continue
         path = directory / entry.rstrip("/")
         resolved = path.resolve()
         if resolved == here:

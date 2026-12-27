@@ -2561,8 +2561,8 @@ async def resolve(request: Request, state: _State) -> Response:
     redirect then goes to the escalation's page, which says why.
 
     An escalation that is not open any more is left as it is: the answer is its page, which says
-    that this decision was not recorded and shows the one that was. A ticked rule is still
-    added if the escalation exists.
+    that this decision was not recorded and shows the one that was. A ticked rule is not
+    added then.
 
     Side effects: resolves the escalation; may insert a `temporary_rules` row.
 
@@ -2588,6 +2588,9 @@ async def resolve(request: Request, state: _State) -> Response:
     # A suggested rule is only a suggestion: the box "Create this temporary rule" must be ticked.
     rule_text = str(form.get("rule") or "").strip() if form.get("create_rule") else ""
     row = await herd.escalation(state.db, escalation_id) if rule_text else None
+    if row is not None and row.state != "open":
+        # Too late: a rule that belongs to this decision must not count without it.
+        return await _escalation_page(request, state, escalation_id, (decision, note))
     if rule_text and row is not None:
         from calu.web import start
 
