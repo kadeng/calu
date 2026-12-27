@@ -80,7 +80,14 @@ async def test_subagents_are_told_apart_and_two_open_cards_are_answered_on_their
         # A note typed into one card survives the answer given in the other card.
         publish = page.locator(".escalation", has_text="twine upload")
         await publish.locator("input[type=text]").fill("only to the test index")
+        place = "(card) => card.getBoundingClientRect().top + scrollY"
+        before = await publish.evaluate(place)
         await page.locator(".escalation .questions").get_by_role("button", name="test").click()
+        # The decided card stays for a moment: the other one moved up below a click otherwise.
+        await page.wait_for_selector(".escalation.decided")
+        assert await page.locator(".escalation.decided button:enabled").count() == 0
+        assert await page.inner_text(".escalation.decided .status") == "answered"
+        assert await publish.evaluate(place) == before
         await page.wait_for_function("document.querySelectorAll('.escalation').length === 1")
         assert await publish.locator("input[type=text]").input_value() == "only to the test index"
         assert (await page.title()).startswith("(1) ")

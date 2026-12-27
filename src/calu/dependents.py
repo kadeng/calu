@@ -642,6 +642,20 @@ async def _importers(index: ReferenceIndex, root: Path, path: str) -> Dependents
 _IMPORT = re.compile(r"\b(?:from|import)\b")
 
 
+def _opened(line: str) -> int:
+    """Count the parentheses a line of Python opens and does not close.
+
+    Args:
+        line: The line. What follows its first "#" does not count: a parenthesis in a comment
+            does not close a statement.
+
+    Returns:
+        The number of "(" less that of ")"; negative if the line closes more than it opens.
+    """
+    code = line.partition("#")[0]
+    return code.count("(") - code.count(")")
+
+
 def _may_import(text: str, name: str) -> bool:
     """Rule out, without parsing it, that a Python file has an import statement with a name.
 
@@ -663,14 +677,13 @@ def _may_import(text: str, name: str) -> bool:
         at += 1
         if begins is None:
             continue
-        said = lines[at - 1][begins.start() :]
-        # A parenthesis in a comment does not close the statement.
-        inside = "(" in said and ")" not in said.partition("#")[0]
-        while at < len(lines) and (inside or said.endswith("\\")):
-            inside = inside and ")" not in lines[at].partition("#")[0]
-            said += "\n" + lines[at]
+        said = [lines[at - 1][begins.start() :]]
+        depth = _opened(said[0])
+        while at < len(lines) and (depth > 0 or said[-1].endswith("\\")):
+            said.append(lines[at])
+            depth += _opened(lines[at])
             at += 1
-        if word.search(said):
+        if word.search("\n".join(said)):
             return True
     return False
 

@@ -131,6 +131,8 @@
 
   <form class="st-main" id="st-form" method="post"
         action="{{ url_for('settings') }}{% if project %}?project={{ project | urlencode }}{% endif %}">
+    {# Enter in a field presses the first submit button of its form: this one, not an "Add <set>". #}
+    <button type="submit" hidden></button>
     {% if saved is not none %}
       <div class="st-flash st-flash--ok" role="status">
         <strong>{{ saved }} change{{ '' if saved == '1' else 's' }} saved.</strong>
@@ -231,6 +233,8 @@
       {% endif %}
       {% if pane.temporary_rules is not none %}
         <div class="st-group">
+          {# Enter in a field presses the first submit button of its form: this one, not a "Remove". #}
+          <button type="submit" form="st-temp-rules" name="add" value="1" hidden></button>
           <h2>Counting now</h2>
           {% if rule_message %}<p class="st-note{{ ' is-warn' if rule_failed }}" role="status">{{ rule_message }}</p>{% endif %}
           <div class="st-card">

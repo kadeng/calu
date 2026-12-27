@@ -1577,6 +1577,11 @@ broken down or extended. Derived requirements and design decisions belong in
     Android) with/without honesty checking. Look for usability issues, performance issues, bugs, corner cases etc. - get creative,
     don't feel limited by, but use scenarios to get started". On the routes per tool (requirement 153), asked whether each tool
     should be check, pass, deny or allow, and after hearing that `allow` means "pass" today: "It's ok that way".
+155. The Android app (stated 2026-12-27): "Please add an SSH Terminal tab to the Android app. Ensure that editing checker
+    instructions works in the Android UI."
+156. A lock for the Android app (stated 2026-12-27): "Maybe we should make the app protected, requires an additional unlock step
+    (biometrics or pin or whatever is configured for the phone) to unlock. It's true, the app is sensitive. Should be possible
+    to disable that check. Should be possible to require that check on each switch, on first start, never."
 
 ## Soft goals and priorities
 

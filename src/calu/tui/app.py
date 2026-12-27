@@ -342,7 +342,9 @@ class CaluApp(App[None]):
         self._first_session_id: str | None = None
         """The session row id the client attached to first (`_run_link` compares it)."""
         self._started_id: str | None = None
-        """The session row id that this client's last start answered with (`_restart`)."""
+        """The session row id that this client's last start answered with (`_restart`,
+        `_start_and_send`). The present state, which names it too, may not be read any more
+        before the connection ends."""
         self.environ: Mapping[str, str] = os.environ
         """The environment `f4` reads `CALU_GIT_TOOL` from."""
         self.which: gittool.Which = shutil.which
@@ -2572,6 +2574,7 @@ class CaluApp(App[None]):
             self.flash(f"the session did not start: {outcome.message}", error=True)
             return
         self.next_model = self.next_effort = None
+        self._started_id = (outcome.data or {}).get("calu_session_id")
         if not (await self._send(text, MAIN, "queued")).cut_off:
             self._unsent = ""  # taken, or refused and back in the composer
         self.render_all()

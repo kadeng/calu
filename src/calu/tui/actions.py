@@ -21,6 +21,7 @@ from calu.tui.connection import Link
 from calu.tui.model import MAIN, Diff, SessionModel
 
 METHOD_NOT_FOUND = -32601
+UNAUTHENTICATED = -32001
 """The JSON-RPC code of a request the session does not know."""
 
 VERBATIM = frozenset({"checkers.get"})
@@ -44,7 +45,9 @@ class Outcome:
     unsupported: bool = False
     """True if the session does not know the request (an older calu)."""
     cut_off: bool = False
-    """True if there was no connection, or it closed before the answer came."""
+    """True if there was no connection, or it ended before the request was carried out: it closed
+    before the answer came, or the session refused the request because it had revoked this
+    client's token, after which it closes the connection."""
 
 
 class Actions:
@@ -84,7 +87,8 @@ class Actions:
                 return Outcome(
                     False, f"this session does not support it ({method})", unsupported=True
                 )
-            return Outcome(False, visible(str(error.error.get("message") or error)))
+            message = visible(str(error.error.get("message") or error))
+            return Outcome(False, message, cut_off=error.code == UNAUTHENTICATED)
         except ConnectionError as error:
             return Outcome(False, f"not sent: {visible(str(error))}", cut_off=True)
 

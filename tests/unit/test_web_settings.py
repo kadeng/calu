@@ -182,6 +182,23 @@ async def test_a_null_character_in_a_request_is_a_bad_request(
         assert "Bad request" in answer.text and "NUL" in answer.text
 
 
+async def test_an_id_too_large_for_the_database_is_a_bad_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A person's typo in an address is no defect of a statement of calu's."""
+
+    async def resolve(*_: object, **__: object) -> bool:
+        """Fail as the server does for a number that does not fit its column."""
+        raise psycopg.errors.NumericValueOutOfRange("bigint out of range")
+
+    monkeypatch.setattr(herd, "resolve", resolve)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(DB)), base_url="http://127.0.0.1"
+    ) as client:
+        answer = await client.post(f"/api/escalations/{10**20}/resolve", json={"decision": "allow"})
+    assert answer.status_code == 400 and answer.json()["ok"] is False
+
+
 async def test_a_value_the_database_itself_refuses_stays_an_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

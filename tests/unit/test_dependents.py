@@ -596,6 +596,8 @@ async def test_a_line_that_writes_through_a_pointer_is_no_comment(
         ("import pkg.notes", True),
         ("from pkg import (  # the parts )\n    first,\n    # not this )\n    notes,\n)\n", True),
         ("from pkg import first, \\\n    second, \\\n    notes\n", True),
+        ("from pkg import \\\n    (first,\n    notes)\n", True),
+        ("from a import (b); from pkg import (\n    notes,\n)\n", True),
         ("x = 1; from pkg import notes", True),
         ("def f():\n    from . import a, notes as n\n", True),
         ("from pkg import first\nnotes = first.notes()\n", False),

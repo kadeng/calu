@@ -1,5 +1,7 @@
 """Session names, the turn that still runs, and two editors of one checker's instructions."""
 
+import re
+
 import httpx
 import pytest
 
@@ -82,6 +84,48 @@ async def test_the_steps_of_a_turn_that_still_runs_are_on_the_session_page(db_ur
         await conn.close()
 
 
+def version_of(page: str) -> str:
+    """Return what a settings page posts back as the version of the edit checker's instructions.
+
+    Args:
+        page: The page's HTML.
+
+    Returns:
+        The value of its hidden field.
+    """
+    found = re.search(r'name="version:prompt:edit" value="([^"]*)"', page)
+    assert found is not None
+    return found[1]
+
+
+async def test_an_old_page_leaves_instructions_alone_that_nobody_touched_on_it(
+    db_url: str,
+) -> None:
+    """A page posts every field. The old text it still held was refused as a change, and the next
+    save, which the refusal offers, replaced the newer text."""
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "test:model")
+        db = Db(conn)
+        old = await admin.instructions(db, "edit")
+        async with await client_for(db) as client:
+            seen = version_of((await client.get("/settings")).text)
+            await admin.set_checker(db, "edit", instructions_text="The newer text.")
+            answer = await client.post(
+                "/settings",
+                data={
+                    "prompt:edit": old.replace("\n", "\r\n"),  # as a browser sends it
+                    "version:prompt:edit": seen,
+                    "store_failures_before_stop": "4",
+                },
+            )
+            assert answer.status_code == 200
+            assert (await admin.instructions(db, "edit")).strip() == "The newer text."
+            assert (await admin.settings(db))["store_failures_before_stop"] == 4
+    finally:
+        await conn.close()
+
+
 async def test_a_stale_page_does_not_overwrite_instructions_saved_meanwhile(
     db_url: str,
 ) -> None:
@@ -93,12 +137,13 @@ async def test_a_stale_page_does_not_overwrite_instructions_saved_meanwhile(
         before = next(row for row in await admin.checkers(db) if row.name == "edit")
         async with await client_for(db) as client:
             page = await client.get("/settings")
-            assert f'name="version:prompt:edit" value="{before.version}"' in page.text
+            shown = version_of(page.text)
+            assert shown.partition(":")[0] == str(before.version)
             # Someone else saves first (another tab, `calu checker edit`, an editor).
             await admin.set_checker(db, "edit", instructions_text="The other editor's text.")
             late = await client.post(
                 "/settings",
-                data={"prompt:edit": "My text.", "version:prompt:edit": str(before.version)},
+                data={"prompt:edit": "My text.", "version:prompt:edit": shown},
             )
             assert late.status_code == 400
             assert "changed by someone else meanwhile" in late.text
@@ -107,10 +152,10 @@ async def test_a_stale_page_does_not_overwrite_instructions_saved_meanwhile(
             # The page that reports the refusal carries the stored version: saving again is
             # the deliberate overwrite.
             stored = next(row for row in await admin.checkers(db) if row.name == "edit")
-            assert f'name="version:prompt:edit" value="{stored.version}"' in late.text
+            seen = version_of(late.text)
+            assert seen.partition(":")[0] == str(stored.version)
             again = await client.post(
-                "/settings",
-                data={"prompt:edit": "My text.", "version:prompt:edit": str(stored.version)},
+                "/settings", data={"prompt:edit": "My text.", "version:prompt:edit": seen}
             )
             assert again.status_code == 200
             assert (await admin.instructions(db, "edit")).strip() == "My text."

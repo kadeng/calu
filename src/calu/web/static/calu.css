@@ -867,6 +867,9 @@ main.st-shell { max-width: 84rem; padding-top: 0; padding-bottom: 0; }
   border-radius: var(--radius);
   box-shadow: var(--shadow);
 }
+body:has(.st-save:not([hidden])) .signed-out { bottom: 5.5rem; }
+.is-sending { cursor: progress; }
+.is-sending button[type=submit], .is-sending form button:not([type]) { opacity: .55; cursor: progress; }
 .st-save-text { margin-right: auto; min-width: 0; font-size: .9rem; }
 .st-save-where { color: var(--muted); }
 .st-save kbd { margin-left: .35rem; background: transparent; border-color: color-mix(in srgb, currentColor 35%, transparent); color: inherit; }
@@ -973,6 +976,8 @@ button.link:hover { background: none; }
 #waiting .notice { border-left-color: var(--warn); font-weight: 550; }
 .escalation-head { margin-top: 0; }
 .escalation.sent { opacity: .7; }
+/* Its line is there from the start: the cards below must not move when a text appears. */
+.escalation .status:empty::before { content: "\00a0"; }
 .escalation pre { max-height: 22rem; overflow: auto; }
 .escalation .row input[type=text] { flex: 1 1 14rem; width: auto; }
 .questions .question { font-weight: 600; margin-bottom: .3rem; }

@@ -7148,6 +7148,8 @@ def cmd_config(args: argparse.Namespace, store: CredentialStore) -> None:
         if args.action == "get":
             values = await admin.settings(db, args.project)
             if args.key:
+                if not _is_set(values, args.key):
+                    admin.effective_value({}, args.key)  # refuses a key there is not
                 for part in args.key.split("."):
                     values = values.get(part, {}) if isinstance(values, dict) else {}
             return json.dumps(values, indent=2, sort_keys=True)
