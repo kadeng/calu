@@ -1815,6 +1815,48 @@ def test_a_name_filter_of_a_search_is_no_file_it_writes(
     assert bool(default_rules(tmp_path).evaluate(bash(command, str(tmp_path))).ask) is asks
 
 
+@pytest.mark.parametrize(
+    ("command", "asks"),
+    [
+        # An agent that leaves the folder alone, as calu's briefing tells it to.
+        ("find . -name AGENTS.md -not -path './{D}/*'", False),
+        ("find . ! -path './{D}/*' -name '*.py'", False),
+        ("find . -path ./{D} -prune -o -name '*.py' -print", False),
+        ("find . -type f -o -name {D} -prune -o -print", False),
+        ("grep -rn x --exclude-dir {D} .", False),
+        ("ls -A | grep -v {D}", False),
+        ("ls -I {D}", False),
+        ("tree -a -I {D}", False),
+        ("rsync -a --exclude {D} ./ /tmp/y/", False),
+        # The same words where the command can read the folder.
+        ("find . -path './{D}/*'", True),
+        ("find ./{D} -not -name x", True),
+        ("find . -not -not -path './{D}/*' -exec cat {} +", True),
+        ("find . ! '(' ! -path './{D}/*' ')' -exec cat {} +", True),
+        ("find . ! -path './{D}/*' -o -exec cat {} +", True),
+        ("find . -name {D} -prune -exec ls {} +", True),
+        ("find . -name x -name {D} -prune -o -exec ls {} +", True),
+        ("find . -depth -name {D} -prune -o -exec cat {} +", True),
+        ("find . ! -name {D} -prune -o -exec ls {} +", True),
+        ("grep -e x {D}/settings.json", True),
+        ("grep -f {D}/settings.json x", True),
+        ("grep -v x {D}/settings.json", True),
+        ("ls -l {D}", True),
+        ("cat --exclude-dir {D}", True),
+        ("tar cf /tmp/x.tar --exclude x {D}", True),
+    ],
+)
+def test_a_command_that_leaves_a_protected_folder_out_does_not_read_it(
+    tmp_path: Path, command: str, asks: bool
+) -> None:
+    """A session stood still for two minutes because an agent excluded the decoy folder from a
+    search (2026-12-27): the word after the option counted as a path that is read."""
+    (tmp_path / DIRECTORY).mkdir()
+    (tmp_path / PROJECT_DECOY).write_text("{}", encoding="utf-8")
+    line = command.replace("{D}", DIRECTORY)
+    assert bool(default_rules(tmp_path).evaluate(bash(line, str(tmp_path))).ask) is asks
+
+
 def test_many_files_are_judged_as_each_one_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

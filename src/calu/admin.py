@@ -409,30 +409,42 @@ def _drop(current: dict[str, Any], key: str) -> dict[str, Any]:
     return result
 
 
-async def set_setting(db: Db, key: str, value: Any, project: str | None = None) -> dict[str, Any]:
+async def set_setting(
+    db: Db, key: str, value: Any, project: str | None = None, replace: bool = False
+) -> dict[str, Any]:
     """Set one configuration value of one scope.
 
     The new settings of the scope are validated against `Config` before they are written, so a
     value that no session could use is refused here. A value that is a JSON object is merged into
-    the stored object key by key (`merge_settings`), so entries it does not name stay; to replace
-    the object, call `unset_setting` first.
+    the stored object key by key (`merge_settings`), so entries it does not name stay, unless
+    `replace` is set.
 
     Args:
         db: A connection that may change `config`.
         key: A dotted path into the configuration, e.g. "claude.model" or "context.narrate".
         value: The value to store (see `parse_value`).
         project: The project whose settings to change, or None for the global ones.
+        replace: Store an object as it is: entries it does not name are removed. For a form that
+            shows the whole object.
 
     Returns:
         The stored settings of that scope after the change.
 
     Raises:
         AdminError: If the key is malformed, the key or a key inside an object value names
-            nothing in `Config`, the project is unknown, or the result does not fit `Config`.
+            nothing in `Config`, the project is unknown, the result does not fit `Config`, or
+            an empty object is to be merged into one with entries, which would change nothing.
         psycopg.Error: On database errors.
     """
     current = await settings(db, project)
+    if replace:
+        current = _drop(current, key)
     merged = merge_settings(current, _nest(key, value))
+    if value == {} and merged == current and not replace:
+        raise AdminError(
+            f"an empty object changes nothing: the entries of an object are added to the stored "
+            f"ones. `calu config unset {key}` removes them all, `calu config unset {key}.NAME` one"
+        )
     _validate(merged)
     _refuse_unknown(effective_value(merged, key), value, key)
     await _write_settings(db, merged, project)

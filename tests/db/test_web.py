@@ -689,11 +689,12 @@ async def test_the_route_of_a_tool_in_use_is_chosen_on_the_settings_page(db_url:
             return {field.label: field for field in group.fields}
 
         found = await fields()
-        assert {name: (field.value, field.meta[:7]) for name, field in found.items()} == {
-            "mcp__t__close": ("command", "2 calls"),
-            "LSP": ("command", "1 call,"),
-            "Read": ("allow", "1 call,"),
-            "WebFetch": ("command", "1 call,"),
+        today = f"{await db.scalar('SELECT now()'):%Y-%m-%d}"
+        assert {name: (field.value, field.meta) for name, field in found.items()} == {
+            "mcp__t__close": ("command", f"Claude Code · 2 calls, last {today}"),
+            "LSP": ("command", f"Claude Code · 1 call, last {today}"),
+            "Read": ("allow", f"Claude Code · 1 call, last {today}"),
+            "WebFetch": ("command", f"Claude Code · 1 call, last {today}"),
         }
         assert next(iter(found)) == "mcp__t__close", "the most used tool comes first"
         assert found["mcp__t__close"].help == "Close a ticket and e-mail its customer."
@@ -1121,8 +1122,8 @@ async def test_the_fork_points_of_a_session_are_offered_per_turn(db_url: str) ->
         async with await client_for(db) as client:
             page = (await client.get(f"/sessions/{session_id}")).text
             # One button per fork point, labelled with what the fork keeps and drops (D219).
-            assert "new session that keeps turn 1 and drops turn 2" in page
-            assert "new session that keeps turns 1 to 2 and drops turn 3" in page
+            assert "Fork here: keep turn 1<" in page and "Fork here: keep turns 1 to 2<" in page
+            assert "keeps turns 1 to 2 and drops turn 3 and everything after it" in page
             assert 'name="fork_before_turn" value="2"' in page
             assert "calu run --resume claude-xyz --fork-before-turn 2" in page
     finally:
@@ -2303,5 +2304,50 @@ async def test_the_session_page_links_a_step_to_the_commit_it_ran_on(db_url: str
             page = (await client.get(f"/sessions/{session_id}")).text
         assert page.count(f'href="http://localhost:8080/calu/commit/{head}"') == 1
         assert page.count("http://localhost:8080/calu/commit/") == 1
+    finally:
+        await conn.close()
+
+
+async def test_a_decision_that_comes_too_late_is_said_and_its_note_is_shown(db_url: str) -> None:
+    """Another client allowed the step first: the page must not look as if "Deny" had worked."""
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "test:model")
+        db = Db(conn)
+        _session_id, escalation = await populate(db)
+        assert await herd.resolve(db, escalation, "allow", "fine", actor="ann@box")
+        async with await client_for(db) as client:
+            late = await client.post(
+                f"/escalations/{escalation}/resolve",
+                data={"decision": "deny", "note": "never <b>push</b>", "back": "/escalations"},
+            )
+            assert late.status_code == 409
+            assert "was not recorded" in late.text and "allowed already" in late.text
+            assert "never &lt;b&gt;push&lt;/b&gt;" in late.text
+            still = await herd.escalation(db, escalation)
+            assert still is not None and (still.state, still.note) == ("allowed", "fine")
+            assert (
+                await client.post("/escalations/99/resolve", data={"decision": "deny"})
+            ).status_code == 404
+    finally:
+        await conn.close()
+
+
+async def test_an_entry_deleted_in_the_editor_of_the_tool_routes_is_gone(db_url: str) -> None:
+    """The editor shows the whole object, so what is missing in it is removed, "allow" first."""
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "test:model")
+        db = Db(conn)
+        await admin.set_setting(db, "tool_routes", {"WebFetch": "allow", "WebSearch": "deny"})
+        async with await client_for(db) as client:
+            await client.post("/settings", data={"tool_routes": '{"WebSearch": "deny"}'})
+            assert await admin.settings(db) == {"tool_routes": {"WebSearch": "deny"}}
+            await client.post("/settings", data={"tool_routes": "{}"})
+            assert not (await admin.settings(db)).get("tool_routes")
+        # The command line adds to an object. An empty one would do nothing and says so.
+        await admin.set_setting(db, "tool_routes", {"WebFetch": "allow"})
+        with pytest.raises(admin.AdminError, match="calu config unset tool_routes"):
+            await admin.set_setting(db, "tool_routes", {})
     finally:
         await conn.close()

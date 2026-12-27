@@ -10,21 +10,24 @@
   let busy = false;
   let asking = false;    // the one on screen is a question of the agent, not a step to judge
   let failed = 0;        // polls that failed in a row
-  let key = "";          // the key of this browser's login (login.js), sent with every answer
-  try { key = localStorage.getItem("calu-key") || ""; } catch (e) { /* storage blocked */ }
+  let settled = false;   // the one on screen was decided elsewhere; it stays until "Next"
 
   // A poll that fails leaves the last queue on screen, which may be out of date: sessions can
   // wait that are not shown. One failure can be a restart; from the second on the page says so,
-  // until a poll succeeds again.
-  function stale(on) {
+  // until a poll succeeds again. `why` is "" for a poll that succeeded, "signed-out" when calu web
+  // does not know this browser any more, and anything else when it cannot be reached.
+  function stale(why) {
     const box = el("stale");
-    if (!on) { box.replaceChildren(); return; }
-    if (box.firstChild) return;
+    if (box.dataset.why === why) return;
+    box.dataset.why = why;
+    box.replaceChildren();
+    if (!why) return;
     const card = document.createElement("div");
     card.className = "card escalation";
-    card.textContent =
-      "calu web or its database cannot be reached: this list may be out of date, and " +
-      "sessions may wait that are not shown here. The page keeps trying.";
+    card.append(why === "signed-out"
+      ? window.caluShared.signedOutNote("then go on here. Until then this list is out of date.")
+      : "calu web or its database cannot be reached: this list may be out of date, and " +
+        "sessions may wait that are not shown here. The page keeps trying.");
     box.appendChild(card);
   }
 
@@ -35,15 +38,44 @@
       const entry = next();
       const url = entry ? `${api}?for=${encodeURIComponent(entry.id)}` : api;
       const answer = await fetch(url, { headers: { accept: "application/json" } });
+      if (answer.status === 401) { stale("signed-out"); return; }
       if (!answer.ok) throw new Error(`status ${answer.status}`);
       queue = (await answer.json()).escalations || [];
     } catch (error) {
       failed += 1;
-      stale(failed >= 2);
+      if (failed >= 2) stale("unreachable");
       return;
     }
     failed = 0;
-    stale(false);
+    stale("");
+    render();
+  }
+
+  // Marks the entry on screen as decided elsewhere (another client, or its session ended). It
+  // stays where it is, with the typed note, and its buttons become one "Next": another step under
+  // the pointer would get the click that was meant for this one.
+  function settle() {
+    settled = true;
+    const card = el("current").firstElementChild;
+    if (!card) return;
+    for (const control of card.querySelectorAll("button, input[type=checkbox]")) control.disabled = true;
+    const row = document.createElement("p");
+    row.className = "row";
+    row.setAttribute("role", "status");
+    const said = document.createElement("strong");
+    said.textContent = "This step does not wait any more: it was decided elsewhere, or its session ended.";
+    const go = document.createElement("button");
+    go.textContent = "Next (s)";
+    go.onclick = forward;
+    row.append(said, go);
+    card.prepend(row);
+  }
+
+  // Leaves the entry on screen and shows the next one; one that still waits counts as skipped.
+  function forward() {
+    if (shown && !settled) skipped.add(shown);
+    shown = null;
+    settled = false;
     render();
   }
 
@@ -59,8 +91,15 @@
   // user allowed them, when it puts an entry on screen while the page is hidden.
   function render() {
     el("count").textContent = queue.length ? `· ${queue.length} waiting` : "· nothing waiting";
+    if (shown && !settled && !queue.some((waiting) => waiting.id === shown)) {
+      // Nobody looks at a hidden page: the next step may come up there, with its notification.
+      if (document.hidden && !(el("note") && el("note").value)) shown = null;
+      else settle();
+    }
     const entry = next();
-    if (!entry && queue.length) {
+    if (settled) {
+      // Nothing takes the place of the entry on screen before the person goes on.
+    } else if (!entry && queue.length) {
       const text = document.createElement("p");
       text.className = "empty";
       text.textContent = "You skipped every step that waits. ";
@@ -134,7 +173,7 @@
       skipRow.className = "row";
       const skipButton = document.createElement("button");
       skipButton.textContent = "Skip";
-      skipButton.onclick = () => { skipped.add(entry.id); shown = null; render(); };
+      skipButton.onclick = forward;
       skipRow.appendChild(skipButton);
       card.append(...parts, form, skipRow);
       el("current").innerHTML = "";
@@ -161,7 +200,7 @@
     deny.onclick = () => answer("deny");
     const skip = document.createElement("button");
     skip.textContent = "Skip (s)";
-    skip.onclick = () => { skipped.add(entry.id); shown = null; render(); };
+    skip.onclick = forward;
     row.append(note, allow, deny, skip);
     card.append(...parts, rendered, row);
     if (entry.command) {
@@ -171,7 +210,7 @@
       box.id = "remember";
       const label = document.createElement("label");
       label.htmlFor = "remember";
-      label.textContent = window.caluShared.visible(` and remember exactly this command: ${entry.command}`);
+      label.textContent = window.caluShared.visible(` and remember exactly this command, in every project: ${entry.command}`);
       remember.append(box, label);
       card.appendChild(remember);
     }
@@ -188,7 +227,7 @@
   // message, but stays when the server could not be reached or could not handle the answer.
   async function answer(decision, text) {
     const entry = next();
-    if (!entry || entry.id !== shown || busy) return;
+    if (!entry || entry.id !== shown || settled || busy) return;
     busy = true;
     const note = el("note");
     const remember = el("remember");
@@ -196,7 +235,7 @@
     try {
       const answered = await fetch(`${api}/${entry.id}/resolve`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-calu-key": key },
+        headers: { "content-type": "application/json", "x-calu-key": window.caluShared.loginKey() },
         body: JSON.stringify({
           decision,
           note: decision === "answer" ? "" : given,
@@ -209,9 +248,10 @@
       let result = null;
       try { result = await answered.json(); } catch (error) { result = null; }
       if (!answered.ok && !(result && result.message)) {
+        if (answered.status === 401) stale("signed-out");
         alert(answered.status === 401
-          ? "not answered: this browser is not logged in to calu web any more. Open the " +
-            "address that `calu web` printed again."
+          ? "not answered: this browser is not signed in to calu web any more. Sign in in " +
+            "another tab, then answer again."
           : `not answered: calu web answered with status ${answered.status}`);
         return;
       }
@@ -243,6 +283,7 @@
   addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const typing = document.activeElement && document.activeElement.id === "note";
+    if (settled && event.key === "s" && !typing) { event.preventDefault(); forward(); return; }
     // Enter in the note decides nothing: a note is typed before a denial as often as before
     // an approval, so the decision is always a button or its key (Escape leaves the note).
     if (asking) return;  // no key works while a question is shown: it needs a typed answer
@@ -252,7 +293,7 @@
     if (event.key === "s") {
       event.preventDefault();
       const entry = next();
-      if (entry) { skipped.add(entry.id); shown = null; render(); }
+      if (entry) { shown = entry.id; forward(); }
     }
     if (event.key === "n") { event.preventDefault(); if (el("note")) el("note").focus(); }
     if (event.key === "Escape" && el("note")) el("note").blur();

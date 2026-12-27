@@ -117,15 +117,21 @@ def wrong(left: int, blank: bool = False) -> str:
     return f"Not done: {what[0].lower()}{what[1:]}. {FORGOT}"
 
 
-def refused(blank: bool = False) -> str:
+def refused(blank: bool = False, web: bool = False) -> str:
     """Say that a password was refused, for a front end that asks again by itself.
 
     Args:
         blank: Whether nothing was typed.
+        web: Whether the web password was asked for (`calu.web.password`), another one than
+            the calu user password.
 
     Returns:
-        "That is not the calu user password." (or that none was typed), followed by `FORGOT`.
+        "That is not the calu user password." (or that none was typed), followed by `FORGOT`;
+        for the web password the same with its name and how to set it anew.
     """
+    if web:
+        what = "No password was typed" if blank else "That is not the password of calu web"
+        return f"{what}. Forgot it? `calu web --set-password` in a terminal sets a new one."
     what = (
         "No password was typed, and this login has one"
         if blank

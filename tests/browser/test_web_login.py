@@ -321,3 +321,40 @@ async def test_the_triage_says_when_its_list_may_be_out_of_date(db_url: str, pag
             )
     finally:
         await conn.close()
+
+
+async def test_a_form_sent_after_the_sign_in_has_ended_keeps_what_was_typed(
+    db_url: str, page
+) -> None:
+    """A restarted calu web knows no browser. The settings used to be answered with a bare text,
+    and everything typed was lost. Now the page stays, and after a sign-in in another tab the
+    same click saves."""
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "test:model")
+        db = Db(conn)
+        app = create_app(db, check_password=is_password, host_name=WEB_HOST_NAME)
+        async with serve(app) as bound:
+            base = named(bound)
+            await page.goto(f"{base}/settings#escalation")
+            await sign_in(page)
+            await page.wait_for_selector("#st-form")
+            await page.goto(f"{base}/settings#escalation")
+            await page.fill("[name=store_failures_before_stop]", "4")
+            await page.context.clear_cookies()  # for the browser the same as a restart
+            await page.get_by_role("button", name="Save changes").click()
+            await page.wait_for_selector("#signed-out")
+            assert await page.input_value("[name=store_failures_before_stop]") == "4"
+            assert await admin.settings(db) == {}
+
+            async with page.context.expect_page() as opened:
+                await page.locator("#signed-out a").click()
+            other = await opened.value
+            await sign_in(other)
+            await other.wait_for_selector("header")
+            async with page.expect_navigation():
+                await page.get_by_role("button", name="Save changes").click()
+            assert "1 change saved" in await page.inner_text(".st-flash")
+            assert await admin.settings(db) == {"store_failures_before_stop": 4}
+    finally:
+        await conn.close()

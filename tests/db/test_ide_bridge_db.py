@@ -549,6 +549,33 @@ async def test_an_editor_is_told_that_its_session_was_started_again(
         assert await db.all("SELECT kind FROM session_requests") == [("new",)]
 
 
+async def test_a_session_that_somebody_ended_is_not_resumed_by_the_editor_that_lost_it(
+    db_url: str, tmp_path: Path, store: CredentialStore
+):
+    """`/shutdown` in another client: VSCode lost the session and started it again by itself 17 s
+    later. The person's own "Resume the conversation" still does, and so does the editor after
+    the server was started again."""
+    session_url = await prepare(db_url, tmp_path)
+    store.save("user", session_url, None)
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    lost = {"automatic": True, "after_loss": True}
+    host = socket.gethostname()
+    async with bridged(workspace, store, user=USER, claim_wait_s=5, reconnect_wait_s=1) as editor:
+        async with serving(session_url, hostname=host, user=USER):
+            ended = (await editor.request("ide.start", {"kind": "new"}))["session_id"]
+            await editor.call("shutdown")
+            await editor.wait_link("lost")
+            with pytest.raises(Failed) as refused:
+                await editor.request("ide.attach", {"session": ended, **lost})
+            assert refused.value.code == -32011 and "was ended" in str(refused.value)
+            again = await editor.request("ide.attach", {"session": ended})
+            assert again["session_id"] != ended
+        async with serving(session_url, hostname=host, user=USER):
+            back = await editor.request("ide.attach", {"session": again["session_id"], **lost})
+            assert back["session_id"] not in (ended, again["session_id"])
+
+
 async def test_two_editors_that_return_after_a_restart_share_the_conversation(
     db_url: str, tmp_path: Path, store: CredentialStore
 ):

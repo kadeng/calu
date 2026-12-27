@@ -201,9 +201,15 @@ async def test_a_value_the_database_itself_refuses_stays_an_error(
     ("values", "inherited", "value", "base", "inherits"),
     [
         ({}, {}, "command", "command", "default"),
-        ({"call_mcp_tool": "deny"}, {}, "deny", "deny", "default"),
-        ({}, {"call_mcp_tool": "deny"}, "deny", "deny", "global"),
-        ({"mcp__t__close": "allow"}, {"call_mcp_tool": "deny"}, "allow", "deny", "global"),
+        ({"call_mcp_tool": "deny"}, {}, "deny", "deny", "call_mcp_tool"),
+        ({}, {"call_mcp_tool": "deny"}, "deny", "deny", "global call_mcp_tool"),
+        (
+            {"mcp__t__close": "allow"},
+            {"call_mcp_tool": "deny"},
+            "allow",
+            "deny",
+            "global call_mcp_tool",
+        ),
         (
             {"call_mcp_tool": "deny"},
             {"mcp__t__close": "escalate"},
@@ -225,3 +231,61 @@ def test_an_mcp_tool_of_antigravity_shows_the_route_it_gets(
         f for pane in panes(src) for g in pane.groups if g.title == "Tools in use" for f in g.fields
     ]
     assert (field.value, field.base, field.inherits) == (value, base, inherits)
+
+
+def tool_field(routes: dict[str, str], *uses: herd.ToolUse) -> Field:
+    """Build the one field of "Tools in use" for some uses of one tool.
+
+    Args:
+        routes: The stored `tool_routes`.
+        uses: The uses.
+
+    Returns:
+        The field.
+    """
+    src = Sources(None, {"tool_routes": routes}, {}, [], {}, [], tools=list(uses))
+    (field,) = [
+        f for pane in panes(src) for g in pane.groups if g.title == "Tools in use" for f in g.fields
+    ]
+    return field
+
+
+def test_a_tool_of_two_agents_shows_no_route_that_only_one_of_them_has() -> None:
+    """A route for `call_mcp_tool` is Antigravity's only: the row names the route of each agent."""
+    at = datetime(2026, 12, 27, tzinfo=UTC)
+    uses = (
+        herd.ToolUse("mcp__t__close", "claude", 5, at, "Closes a ticket."),
+        herd.ToolUse("mcp__t__close", "antigravity", 2, at),
+    )
+    field = tool_field({"call_mcp_tool": "allow"}, *uses)
+    assert (field.value, field.required, field.is_set) == (None, False, False)
+    assert "command for Claude Code, allow for Antigravity CLI" in field.help
+    assert "Closes a ticket." in field.help
+    assert "7 calls" in field.meta
+
+    # The same route for both, and a route of the tool's own, are shown as the value.
+    assert tool_field({}, *uses).value == "command"
+    own = tool_field({"call_mcp_tool": "allow", "mcp__t__close": "deny"}, *uses)
+    assert (own.value, own.is_set) == ("deny", True)
+
+
+async def test_an_unknown_page_is_an_error_page_with_the_ways_on() -> None:
+    """An address without a page, and the same for a script."""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(DB)), base_url="http://127.0.0.1"
+    ) as client:
+        page = await client.get("/nosuch")
+        script = await client.get("/api/nosuch")
+    assert page.status_code == script.status_code == 404
+    assert "calu web has no page at this address" in page.text and "<nav" in page.text
+    assert script.text == "Not Found"
+
+
+async def test_a_decision_that_is_no_json_object_is_refused() -> None:
+    """The triage page's address answers a malformed body with a reason, not with an error 500."""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(DB)), base_url="http://127.0.0.1"
+    ) as client:
+        for body in (b"[1]", b"nonsense", b""):
+            answer = await client.post("/api/escalations/1/resolve", content=body)
+            assert (answer.status_code, answer.json()["ok"]) == (400, False)

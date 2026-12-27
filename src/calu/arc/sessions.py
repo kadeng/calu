@@ -16,10 +16,12 @@ from typing import Any
 
 from calu.arc.model import ArcError, nick_from
 from calu.db import Db
+from calu.herd import STALE_AFTER_S
 
 _NEWEST = (
     "SELECT DISTINCT ON (s.claude_session_id) s.claude_session_id, s.id::text, s.name,"
-    " s.state, s.directory, h.hostname, coalesce(p.name, ''), s.ended_at IS NULL,"
+    " s.state, s.directory, h.hostname, coalesce(p.name, ''), s.ended_at IS NULL"
+    f" AND s.last_seen > now() - make_interval(secs => {STALE_AFTER_S}),"
     " coalesce(s.model, ''), coalesce(s.effort, '')"
     " FROM sessions s JOIN hosts h ON h.id = s.host_id"
     " LEFT JOIN projects p ON p.id = s.project_id"
@@ -48,7 +50,7 @@ class Run:
     project: str
     """The registered project's name; "" for none."""
     live: bool
-    """True if the run has not ended."""
+    """True if the run has not ended and its process was heard within `STALE_AFTER_S`."""
     model: str = ""
     """The model of the coding agent in this run; "" if not recorded."""
     effort: str = ""
@@ -69,7 +71,7 @@ class Run:
         """Say what the conversation is doing, for a member list.
 
         Returns:
-            `NOT_RUNNING` when the run has ended, and when its state is "stopped" or
+            `NOT_RUNNING` when the run is not `live`, and when its state is "stopped" or
             "failed", even if its end is not recorded. Otherwise the state, with "waiting for
             a decision" for "escalated".
         """

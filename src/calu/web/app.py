@@ -70,7 +70,7 @@ from starlette.applications import Starlette
 from starlette.datastructures import URL
 from starlette.middleware import Middleware
 from starlette.requests import HTTPConnection, Request
-from starlette.responses import JSONResponse, RedirectResponse, Response
+from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
@@ -117,6 +117,22 @@ log = logging.getLogger(__name__)
 
 HERE = Path(__file__).parent
 TEMPLATES = Jinja2Templates(directory=str(HERE / "templates"))
+
+
+def _lasted(seconds: float) -> str:
+    """Write a duration in the largest unit that fits: "5 min", "3 h", "4 days".
+
+    Args:
+        seconds: The duration.
+
+    Returns:
+        The rounded text; at least "1 min".
+    """
+    minutes = max(1, round(seconds / 60))
+    if minutes < 120:
+        return f"{minutes} min"
+    hours = round(minutes / 60)
+    return f"{hours} h" if hours < 48 else f"{round(hours / 24)} days"
 
 
 def _prose(text: str) -> Markup:
@@ -176,6 +192,7 @@ def _template_path_to(context: Context, name: str, /, **parameters: Any) -> URL:
 cast(dict[str, Any], TEMPLATES.env.globals)["url_for"] = _template_path_to
 TEMPLATES.env.filters["prose"] = _prose
 TEMPLATES.env.filters["home"] = tilde_path
+TEMPLATES.env.filters["lasted"] = _lasted
 """The page templates; they ship with the package. `home` writes a session's directory with
 its user's home as `~` (`calu.homes.tilde_path`); the full path goes into the `title`."""
 
@@ -267,9 +284,9 @@ calu process, which is not something a page should do by accident."""
 
 GROUPS: tuple[tuple[str, str, frozenset[str]], ...] = (
     ("needs_you", "Needs you", frozenset({"escalated"})),
-    ("gone", "Gone (no heartbeat)", frozenset()),
     ("working", "Working", frozenset({"running", "checking", "tool_call", "starting"})),
     ("idle", "Idle", frozenset({"idle"})),
+    ("gone", "Gone (no heartbeat)", frozenset()),
     ("ended", "Ended", frozenset({"stopped", "failed"})),
 )
 """How the fleet page groups the sessions, in the order it shows them (agent/records/PLAN.md D33).
@@ -280,7 +297,8 @@ human — Claude Code's agent view groups into "Needs input", "Working", "Comple
 waits comes first, and a session with an open escalation counts as waiting whatever its state
 says, unless it has ended or is gone (`_group_of`). "Gone" holds the sessions whose process
 stopped saying it is there (D56): their row still claims a state, and nothing an operator does
-for them has any effect, so they are kept out of "needs you" and named for what they are.
+for them has any effect, so they are kept out of "needs you", come after the sessions that
+run, and are named for what they are.
 """
 
 RECENT_ENDED = 10
@@ -476,6 +494,7 @@ def create_app(
             psycopg.DataError: _unstorable,
             psycopg.errors.UndefinedTable: _schema_too_old,
             psycopg.errors.UndefinedColumn: _schema_too_old,
+            404: _no_such_page,
         },
     )
 
@@ -730,6 +749,7 @@ class TokenGate:
         """
         self.app = app
         self.check_password = check_password
+        self.web_password = web_password
         self.password_name = (
             "the password of calu web" if web_password else ("the calu user password")
         )
@@ -897,7 +917,7 @@ class TokenGate:
             if right is None:
                 problem = "The password could not be checked. Try again."
             else:
-                problem = logins.refused(not password)
+                problem = logins.refused(not password, self.web_password)
         if delay:
             await anyio.sleep(delay)
         await self._ask_password(send, onward, problem)
@@ -1367,7 +1387,7 @@ async def fleet(request: Request, state: _State) -> Response:
         {
             "groups": [(title, found) for title, found in groups if found],
             "sessions": rows,
-            "running": sum(1 for row in rows if row.ended_at is None),
+            "running": sum(1 for row in rows if row.ended_at is None and not row.stale),
             "recent_ended": RECENT_ENDED,
             "open_escalations": len(waiting),
             "show_all": show_all,
@@ -2482,12 +2502,30 @@ async def escalation_page(request: Request, state: _State) -> Response:
     Returns:
         The escalation page, or a 404 page if no escalation has that id.
     """
-    escalation_id = int(request.path_params["escalation_id"])
+    return await _escalation_page(request, state, int(request.path_params["escalation_id"]))
+
+
+async def _escalation_page(
+    request: Request, state: _State, escalation_id: int, refused: tuple[str, str] | None = None
+) -> Response:
+    """Render the page of one escalation.
+
+    Args:
+        request: The request; for `?rule=` see `escalation_page`.
+        state: The shared state.
+        escalation_id: The escalation.
+        refused: A decision that was not recorded because the escalation was not open any more,
+            with its note: the page says so first.
+
+    Returns:
+        The escalation page (status 409 with `refused`), or a 404 page if no escalation has
+        that id.
+    """
     row = await herd.escalation(state.db, escalation_id)
     if row is None:
         return _not_found(request, str(escalation_id))
     context = await herd.escalation_context(state.db, escalation_id)
-    return _render(
+    page = _render(
         request,
         "escalation.html",
         {
@@ -2503,8 +2541,12 @@ async def escalation_page(request: Request, state: _State) -> Response:
             # what became of a rule sent with the last decision (`resolve`).
             "suggested_rule": str(context.get("suggested_rule") or ""),
             "rule_message": request.query_params.get("rule", ""),
+            "refused": refused,
         },
     )
+    if refused:
+        page.status_code = 409
+    return page
 
 
 async def resolve(request: Request, state: _State) -> Response:
@@ -2516,8 +2558,8 @@ async def resolve(request: Request, state: _State) -> Response:
     holds the checker's suggestion. A rule that is refused does not stop the decision; the
     redirect then goes to the escalation's page, which says why.
 
-    An escalation that is not open any more, or does not exist, is left as it is: the answer is
-    the same redirect, and only the log says that nothing was resolved. A ticked rule is still
+    An escalation that is not open any more is left as it is: the answer is its page, which says
+    that this decision was not recorded and shows the one that was. A ticked rule is still
     added if the escalation exists.
 
     Side effects: resolves the escalation; may insert a `temporary_rules` row.
@@ -2530,8 +2572,9 @@ async def resolve(request: Request, state: _State) -> Response:
 
     Returns:
         A redirect to `back` if that is an address of this interface, else to the escalations
-        page (with a rule, to the escalation's page with `?rule=` saying what was done); or a
-        400 page if the decision is not "allow" or "deny".
+        page (with a rule, to the escalation's page with `?rule=` saying what was done); the
+        escalation's page with status 409 if it was not open any more, a 404 page if it does not
+        exist; or a 400 page if the decision is not "allow" or "deny".
     """
     escalation_id = int(request.path_params["escalation_id"])
     form = await request.form()
@@ -2562,6 +2605,8 @@ async def resolve(request: Request, state: _State) -> Response:
     # `calu web` (schema 37), whose login the browser holds.
     resolved = await herd.resolve(state.db, escalation_id, decision, note, actor=herd.caller())
     log.info("escalation %s %s by the web interface (%s)", escalation_id, decision, resolved)
+    if not resolved:
+        return await _escalation_page(request, state, escalation_id, (decision, note))
     # Only a path of this interface: the field travels through the browser, and an address
     # elsewhere would turn the answer into a redirect to a page of someone else's choosing.
     back = str(form.get("back") or "")
@@ -2730,10 +2775,16 @@ async def resolve_json(request: Request, state: _State) -> Response:
     Returns:
         `{"ok": true, "remembered": pattern}`, where the pattern is "" if no rule was added (also
         when adding it failed, which only the log says); or `{"ok": false, "message": ...}` with
-        status 400 if the decision is none of them or the escalation is not open any more.
+        status 400 if the body is no JSON object, the decision is none of them or the escalation
+        is not open any more.
     """
     escalation_id = int(request.path_params["escalation_id"])
-    body = await request.json()
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        return JSONResponse({"ok": False, "message": "a JSON object, please"}, status_code=400)
     answer = body.get("answer")
     decision = "answer" if answer else str(body.get("decision") or "")
     if decision not in ("allow", "deny", "answer"):
@@ -3085,6 +3136,23 @@ def _error(
     page = _render(request, "error.html", {"title": title, "message": message, "retry": retry})
     page.status_code = status
     return page
+
+
+async def _no_such_page(request: Request, exc: Exception) -> Response:
+    """Answer a request for an address this interface does not have.
+
+    Args:
+        request: The request.
+        exc: Starlette's exception with status 404.
+
+    Returns:
+        Status 404: the error page, with the ways on that every page has; for the paths under
+        `/api/` and `/static/` a plain text.
+    """
+    path = request.url.path
+    if path.startswith(("/api/", "/static/")):
+        return PlainTextResponse("Not Found", status_code=404)
+    return _error(request, 404, "Not found", "calu web has no page at this address.")
 
 
 async def _database_down(request: Request, exc: Exception) -> Response:

@@ -744,6 +744,7 @@ class Bridge:
                 a running session continues its conversation ─► attach to that one
                 `automatic`, another session runs in its directory and that directory's
                 `serve.one_session_per_directory` is on ─► NO_SESSION (no resume)
+                `after_loss`, the server that ran it still runs ─► NO_SESSION (no resume)
                 else ─► resume the conversation through `calu serve`, as `ide.start`
                         {kind: "resume"} does, in the session's directory
 
@@ -755,6 +756,10 @@ class Bridge:
         of this host and user in the directory, whoever runs it. A person's own action sends no
         `automatic` and resumes the session. Such an action is a press of "Restart it" or the
         choice of the session.
+
+        `after_loss` marks an automatic reattach whose reason is that the attached session went
+        away. If its server stopped, the conversation goes on with the next server. If its
+        server still runs, somebody ended the session (`/shutdown`), and it stays ended.
 
         Side effects:
             - Detaches first if a session is attached.
@@ -770,8 +775,8 @@ class Bridge:
         Args:
             params: `session` (an id or its beginning; null for the workspace's session),
                 `after_seq`, `password`, `automatic` (true for a reattach the editor makes by
-                itself; default false), and for a session that is not found through this
-                machine's sockets or database `address` and `token`.
+                itself; default false), `after_loss` (default false), and for a session that is
+                not found through this machine's sockets or database `address` and `token`.
 
         Returns:
             `{attached: true, session_id, initialize, snapshot, events, complete}`. After a
@@ -792,6 +797,7 @@ class Bridge:
         address = _text(params, "address")
         password = _password(params)
         automatic = params.get("automatic") is True
+        after_loss = params.get("after_loss") is True
         async with self._attaching:
             if address:
                 endpoint = Endpoint(address, _text(params, "token") or "")
@@ -802,7 +808,7 @@ class Bridge:
             except RpcError as error:
                 if error.code != NO_SESSION or not hint:
                     raise
-                woken = await self._dormant(hint, password, automatic)
+                woken = await self._dormant(hint, password, automatic, after_loss)
                 if woken is None:
                     raise
                 if isinstance(woken, Endpoint):
@@ -893,7 +899,11 @@ class Bridge:
         return Endpoint(newest.address, token, token_id, newest.id, password)
 
     async def _dormant(
-        self, hint: str, password: str | None, automatic: bool = False
+        self,
+        hint: str,
+        password: str | None,
+        automatic: bool = False,
+        after_loss: bool = False,
     ) -> Endpoint | SessionRequest | None:
         """Find out how to continue the session `hint` names when it does not run (D280).
 
@@ -911,7 +921,8 @@ class Bridge:
         directory and `serve.one_session_per_directory` is on there (`_directory_taken`). Any
         running session of this host and user counts. The resume would stop that session if
         the same `calu serve` runs it. Otherwise it would put a second session into the
-        directory.
+        directory. With `after_loss` it is not resumed if the session ended while its server
+        went on (`herd.outlived_by_server`).
 
         Side effects: reads `sessions`; if the named session does not run, closes the open
         escalations of sessions that are gone (`herd.sessions`); for a running successor,
@@ -922,6 +933,7 @@ class Bridge:
             hint: The session id, or its beginning, that `ide.attach` named.
             password: The password of a protected credential, if the request brought one.
             automatic: True for a reattach the editor made by itself.
+            after_loss: True if it made it because the attached session went away.
 
         Returns:
             The endpoint of the running successor (token minted); else the resume request
@@ -931,7 +943,8 @@ class Bridge:
         Raises:
             RpcError: `NEEDS_PASSWORD` or `NO_DATABASE`. `NO_SESSION` if `automatic` is set,
                 another session runs in the session's directory and
-                `serve.one_session_per_directory` is on there; the message says so.
+                `serve.one_session_per_directory` is on there, or if `after_loss` is set and
+                the session's server still runs; the message says so.
         """
         if os.geteuid() == 0 and asuser.active() is None:
             return None
@@ -951,7 +964,7 @@ class Bridge:
 
             Raises:
                 RpcError: `NO_SESSION` if `automatic` and the directory is taken
-                    (`_directory_taken`).
+                    (`_directory_taken`), or if `after_loss` and somebody ended the session.
             """
             row = await herd.dormant_session(db, self.hostname, recorded, None, hint)
             if row is None or row.claude_session_id is None:
@@ -961,6 +974,12 @@ class Bridge:
             successor = await self._running_with(db, row.claude_session_id, password)
             if successor is not None:
                 return successor
+            if after_loss and await herd.outlived_by_server(db, row.id):
+                raise RpcError(
+                    NO_SESSION,
+                    f"the session {row.id[:8]} was ended, and its server still runs; "
+                    "it is not resumed automatically",
+                )
             if automatic:
                 mine = [
                     other

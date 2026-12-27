@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
+import anyio
 import pytest
 
 import calu.web.app as web_app
@@ -598,3 +599,94 @@ async def test_the_arc_page_shows_bidirectional_controls_as_signs(page: Any, bas
     assert messages[1].endswith("* back⟦RLO⟧end ⟦LRO⟧joined")
     assert await page.text_content("#arc-topic") == "#dev: to⟦LRI⟧pic"
     assert await page.text_content("#arc-members") == "a⟦RLM⟧b idle/w⟦RLO⟧ · wake all"
+
+
+async def test_triage_keeps_a_step_that_somebody_else_decided_until_the_person_goes_on(
+    page: Any, base: str
+) -> None:
+    """The next step used to take its place under the pointer: a click then allowed the wrong
+    one, and a half-typed note was gone."""
+    waiting = [
+        {
+            "id": number,
+            "where": f"box:/w{number}",
+            "reason": f"step {number}",
+            "rendered": f"./deploy.sh region-{number}",
+            "session_url": "/",
+            "created_at": "2026-12-27T12:00:00",
+            "complete": True,
+        }
+        for number in (1, 2)
+    ]
+    answered: list[str] = []
+
+    async def escalations(route: Any) -> None:
+        """Answer a poll with what waits, and record a decision."""
+        if route.request.method == "POST":
+            answered.append(route.request.url)
+            await route.fulfill(json={"ok": True})
+            return
+        await route.fulfill(json={"escalations": waiting})
+
+    await page.route("**/api/escalations**", escalations)
+    await page.goto(f"{base}/triage")
+    await page.wait_for_selector("text=region-1")
+    await page.fill("#note", "not on a Friday")
+    waiting.pop(0)
+    await page.wait_for_selector("text=decided elsewhere")
+    assert "region-1" in await page.inner_text("#current")
+    assert await page.input_value("#note") == "not on a Friday"
+    allow = page.get_by_role("button", name="Allow (a)")
+    assert await allow.is_disabled()
+    await page.press("#note", "Escape")
+    await page.keyboard.press("a")
+    assert answered == []
+
+    await page.get_by_role("button", name="Next").click()
+    await page.wait_for_selector("text=region-2")
+    await allow.click()
+    with anyio.fail_after(5):
+        while not answered:
+            await anyio.sleep(0.05)
+    assert answered[0].endswith("/2/resolve")
+
+
+async def test_arc_keeps_what_is_typed_while_a_line_is_on_its_way(page: Any, base: str) -> None:
+    """The field was emptied when the answer came, with the next line already in it. The lines
+    go out in their order, and one that was refused comes back."""
+    channel = {"channel": "#dev", "topic": "", "enabled": True, "messages": [], "members": []}
+    view = {**channel, "channels": [{"name": "#dev", "unread": 0}]}
+    lines: list[str] = []
+
+    async def line(route: Any) -> None:
+        """Take a line after a delay; refuse "/nope"."""
+        text = json.loads(route.request.post_data)["line"]
+        await anyio.sleep(0.3)
+        lines.append(text)
+        refused = text == "/nope"
+        body = (
+            {"ok": False, "message": "no such command"}
+            if refused
+            else {"ok": True, "answer": "", "channel": "#dev"}
+        )
+        await route.fulfill(status=400 if refused else 200, json=body)
+
+    await page.route("**/api/arc?**", lambda route: route.fulfill(json=view))
+    await page.route("**/api/arc", lambda route: route.fulfill(json=view))
+    await page.route("**/api/arc/line", line)
+    await page.goto(f"{base}/arc/dev")
+    await page.wait_for_selector("#arc-channels a")
+    await page.fill("#arc-line", "first")
+    await page.press("#arc-line", "Enter")
+    await page.fill("#arc-line", "second")
+    await page.press("#arc-line", "Enter")
+    await page.fill("#arc-line", "/nope")
+    await page.press("#arc-line", "Enter")
+    await page.fill("#arc-line", "third, not sent yet")
+    with anyio.fail_after(10):
+        while len(lines) < 3:
+            await anyio.sleep(0.05)
+    assert lines == ["first", "second", "/nope"]
+    await page.wait_for_function(
+        "document.getElementById('arc-line').value === '/nope third, not sent yet'"
+    )

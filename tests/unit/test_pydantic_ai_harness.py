@@ -1024,6 +1024,46 @@ async def test_a_message_the_interrupted_turn_did_not_take_starts_the_next(tmp_p
     ]
 
 
+async def test_a_note_of_calus_does_not_start_the_agent_the_user_interrupted(
+    tmp_path: Path,
+) -> None:
+    """A note waited for the next request when the user interrupted a long command. It opened a
+    turn, and the agent ran the command again while the user's next message waited (2026-12-27).
+    The note comes with the user's next message, and it comes once."""
+    asked: list[str] = []
+
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Run a command in the first turn, answer in the others."""
+        asked.append(" | ".join(str(p.content) for p in parts_of(messages, UserPromptPart)))
+        if len(asked) == 1:
+            return ModelResponse(parts=[call("shell", "c", command="true")])
+        return ModelResponse(parts=[TextPart("ok")])
+
+    async def interrupt_meanwhile(_step: Step) -> None:
+        """Let calu send a note, then interrupt the turn."""
+        await session.runner.send_note("a finding")
+        await session.runner.interrupt()
+        await anyio.sleep_forever()
+
+    async with running(tmp_path, model, Gate(during=interrupt_meanwhile)) as session:
+        await session.runner.send("work", "later")
+        await session.turns(1)
+        await anyio.sleep(0.2)
+        assert len(asked) == 1 and len(session.of(UserInput)) == 1, "the agent was set to work"
+        await session.runner.send("go on without it", "later")
+        await session.turns(2)
+        await session.runner.send("and now?", "later")
+        await session.turns(3)
+    assert sum("a finding" in one for one in asked) >= 1
+    assert asked[-1].count("a finding") == 1
+    assert [event.text for event in session.of(UserInput)] == [
+        *("work", "go on without it", "a finding", "and now?")
+    ]
+    assert [event.subtype for event in session.of(TurnResult)] == [
+        *("interrupted", "success", "success")
+    ]
+
+
 async def test_an_interrupt_right_after_the_message_is_not_lost(tmp_path: Path) -> None:
     """The user interrupts while the session still stores the message: the model is not asked."""
     asked: list[int] = []

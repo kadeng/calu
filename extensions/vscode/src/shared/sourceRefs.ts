@@ -26,18 +26,22 @@ export const SOURCE_EXTENSIONS = [
   'clj', 'zig', 'nim', 'jl', 'cmake', 'mk', 'lock', 'csv', 'tsv',
 ];
 
+/** What counts as a word character in a path, for a character class of a "u" pattern. */
+const WORD = String.raw`\p{L}\p{M}\p{N}_`;
+
 /**
- * The pattern matches one reference. Group 1 is the path, group 2 the line (or undefined).
+ * The pattern matches one reference. A word character is a letter, a combining mark, a digit or "_"
+ * of any script (`zahlung/überweisung.py`). Group 1 is the path, group 2 the line (or undefined).
  * The path may have a "#" inside (`docs/a#c.md`). It is not preceded by a word character, `.`, `/`, `\`, `:`, `@`, `#` or `-`. That rules
  * out absolute paths, e-mail addresses and the usual URLs, but not a path after another
  * character of a URL (`src/app.py` in `https://x.org/?file=src/app.py`). After the reference,
  * no word character, `/` or `\` may follow. A `.` may, so `foo.md` matches in `foo.md.bak`.
  */
 export const SOURCE_REF = new RegExp(
-  String.raw`(?<![\w./\\:@#-])((?:\.{1,2}/)?(?:[\w.-][\w.#-]*/)*[\w-][\w.#-]*\.(?:` +
+  String.raw`(?<![${WORD}.\/\\:@#\-])((?:\.{1,2}\/)?(?:[${WORD}.\-][${WORD}.#\-]*\/)*[${WORD}\-][${WORD}.#\-]*\.(?:` +
     SOURCE_EXTENSIONS.join('|') +
-    String.raw`))(?:(?::|#L?)(\d+)(?::\d+)?)?(?![\w/\\])`,
-  'g',
+    String.raw`))(?:(?::|#L?)(\d+)(?::\d+)?)?(?![${WORD}\/\\])`,
+  'gu',
 );
 
 /** Matches a path that ends in one of `SOURCE_EXTENSIONS`. */

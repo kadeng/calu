@@ -48,8 +48,10 @@ function items(box: HTMLElement): HTMLElement[] {
 }
 
 /**
- * Put the popup inside the window next to its anchor or point. Side effect: sets `left` and
- * `top` through the CSSOM.
+ * Put the popup inside the window next to its anchor or point. It never covers its anchor: a
+ * popup that is higher than the room there scrolls. Covered, the second click of a double click
+ * on the anchor would choose the item that came up under the pointer. Side effect: sets `left`,
+ * `top` and `maxHeight` through the CSSOM.
  *
  * @param box The popup element (already in the document).
  * @param place Where it belongs.
@@ -57,15 +59,22 @@ function items(box: HTMLElement): HTMLElement[] {
  */
 function position(box: HTMLElement, place: PopupPlace): void {
   const margin = 4;
+  box.style.maxHeight = '';
   const width = box.offsetWidth;
-  const height = box.offsetHeight;
+  let height = box.offsetHeight;
   let x: number;
   let y: number;
   if ('anchor' in place) {
     const rect = place.anchor.getBoundingClientRect();
     x = rect.left;
     const below = window.innerHeight - rect.bottom;
-    y = below >= height + margin || below >= rect.top ? rect.bottom + 2 : rect.top - height - 2;
+    const down = below >= height + 2 + margin || below >= rect.top;
+    const room = Math.max(0, (down ? below : rect.top) - 2 - margin);
+    if (height > room) {
+      box.style.maxHeight = `${room}px`;
+      height = room;
+    }
+    y = down ? rect.bottom + 2 : rect.top - height - 2;
   } else {
     x = place.x;
     y = place.y;

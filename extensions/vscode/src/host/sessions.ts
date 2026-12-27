@@ -357,16 +357,18 @@ export class Sessions {
    *
    * @param afterSeq Sequence number of the last event the chat view applied for that session.
    * @param automatic True if the editor reattaches by itself; false for a person's action.
+   * @param afterLoss True if it does so because the attached session went away: a session that
+   *   somebody ended while its server went on then stays ended.
    * @returns True if that session, or the session that resumed it, is attached. False if
    *   there was none, or if the attempt failed for any reason. Examples: the session is gone and
    *   could not be resumed (e.g. no server runs), an automatic reattach may not resume it, the
    *   bridge is locked or does not start, the database cannot be asked. `reattachFailure` then
    *   says why (null for a locked bridge).
    */
-  async reattach(afterSeq: number, automatic = false): Promise<boolean> {
+  async reattach(afterSeq: number, automatic = false, afterLoss = false): Promise<boolean> {
     const session = this.lastAttachedId;
     if (!session) return false;
-    return this.busy.run('attach', BUSY_TEXT.reattach, () => this.reattachSession(session, afterSeq, automatic));
+    return this.busy.run('attach', BUSY_TEXT.reattach, () => this.reattachSession(session, afterSeq, automatic, afterLoss));
   }
 
   /**
@@ -375,12 +377,13 @@ export class Sessions {
    * @param session Id of the session that was attached before.
    * @param afterSeq Sequence number of the last event the chat view applied for that session.
    * @param automatic As for `reattach`; sent as `ide.attach {automatic: true}`.
+   * @param afterLoss As for `reattach`; sent as `ide.attach {after_loss: true}`.
    * @returns True if that session, or the session that resumed it, is attached. False
    *   otherwise: `lastAttachedId` stays, `reattachFailure` records why (null for a locked
    *   bridge, `reattachProblem`), `noServer` becomes true for "no-server" and false
    *   for "refused" (a server answered), and `onChanged` is called.
    */
-  private async reattachSession(session: string, afterSeq: number, automatic: boolean): Promise<boolean> {
+  private async reattachSession(session: string, afterSeq: number, automatic: boolean, afterLoss: boolean): Promise<boolean> {
     const notice = setTimeout(
       () => this.dispatch({ method: 'ui.starting', params: { title: 'Resuming the session', slow: false } }),
       RESUME_NOTICE_MS,
@@ -390,6 +393,7 @@ export class Sessions {
       const where = {
         ...(this.endpoint?.sessionId === session ? { address: this.endpoint.address, token: this.endpoint.token } : {}),
         ...(automatic ? { automatic: true } : {}),
+        ...(afterLoss ? { after_loss: true } : {}),
       };
       let result = await this.bridge.request('ide.attach', { session, after_seq: afterSeq, ...where }, false);
       // Another session id: the bridge resumed the conversation in a new session, whose

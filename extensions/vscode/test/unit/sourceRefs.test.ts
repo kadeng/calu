@@ -35,6 +35,13 @@ describe('findSourceRefs', () => {
     ]);
   });
 
+  it('takes the letters of every script as part of a name', () => {
+    expect(refs('In billing/überweisung.py:3, конфиг/настройка.toml and café.md')).toEqual([
+      'billing/überweisung.py:3', 'конфиг/настройка.toml', 'café.md',
+    ]);
+    expect(refs('/tmp/größe.py x@überall.py')).toEqual([]);
+  });
+
   it('keeps the positions, so that the text around a reference stays as it is', () => {
     const text = 'open hello_world.py:1293 now';
     const [ref] = findSourceRefs(text);

@@ -14,8 +14,7 @@
   let channel = script.dataset.channel ? `#${script.dataset.channel}` : "";
   let shown = "";        // what the last drawing showed, to skip drawing the same again
   let failed = 0;        // reads that failed in a row
-  let key = "";          // the key of this browser's login (login.js), sent with every line
-  try { key = localStorage.getItem("calu-key") || ""; } catch (e) { /* storage blocked */ }
+  let sending = Promise.resolve();   // ends when every line sent so far was answered
 
   function node(tag, className, text) {
     const made = document.createElement(tag);
@@ -30,12 +29,26 @@
     box.classList.toggle("error", Boolean(error));
   }
 
-  function stale(on) {
+  // Says why the channel may be out of date, as triage.js does: "" for a read that succeeded,
+  // "signed-out" when calu web does not know this browser any more, else that it cannot be reached.
+  function stale(why) {
     const box = el("arc-stale");
-    if (!on) { box.replaceChildren(); return; }
-    if (box.firstChild) return;
-    box.appendChild(node("div", "card escalation",
-      "calu web or its database cannot be reached: the channel may be out of date. The page keeps trying."));
+    if (box.dataset.why === why) return;
+    box.dataset.why = why;
+    box.replaceChildren();
+    if (!why) return;
+    const card = node("div", "card escalation");
+    card.append(why === "signed-out"
+      ? window.caluShared.signedOutNote("then go on here.")
+      : "calu web or its database cannot be reached: the channel may be out of date. The page keeps trying.");
+    box.appendChild(card);
+  }
+
+  // The time of a message in this browser's time zone; with the day unless it is today's.
+  function when(at) {
+    const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    if (at.toDateString() === new Date().toDateString()) return time;
+    return `${at.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
   }
 
   function path(name) {
@@ -70,7 +83,9 @@
       else if (message.kind !== "say" && message.kind !== "me") kinds.push("event");
       const item = node("li", kinds.join(" "));
       const at = new Date(message.at);
-      item.appendChild(node("span", "time", at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })));
+      const time = node("span", "time", when(at));
+      time.title = at.toLocaleString();
+      item.appendChild(time);
       item.appendChild(document.createTextNode(" "));
       if (message.kind === "say" || message.kind === "msg") {
         // A direct message names its recipient: "<backend → frontend>".
@@ -108,7 +123,9 @@
     const now = JSON.stringify(view);
     if (now === shown) return;
     shown = now;
+    const wanted = channel;
     channel = view.channel || "";
+    if (wanted && channel && channel !== wanted) answer(`There is no channel ${wanted}; this is ${channel}.`, true);
     el("arc-topic").textContent = visible(view.channel ? `${view.channel}${view.topic ? `: ${view.topic}` : ""}` : "");
     if (view.channel && location.pathname !== path(view.channel)) {
       history.replaceState(null, "", path(view.channel));
@@ -126,13 +143,14 @@
     try {
       const query = channel ? `?channel=${encodeURIComponent(channel)}` : "";
       const response = await fetch(`${api}${query}`, { headers: { accept: "application/json" } });
+      if (response.status === 401) { stale("signed-out"); return; }
       if (!response.ok) throw new Error(`status ${response.status}`);
       draw(await response.json());
       failed = 0;
-      stale(false);
+      stale("");
     } catch (error) {
       failed += 1;
-      stale(failed >= 2);
+      if (failed >= 2) stale("unreachable");
     }
   }
 
@@ -145,7 +163,7 @@
     try {
       response = await fetch(lineApi, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-calu-key": key },
+        headers: { "content-type": "application/json", "x-calu-key": window.caluShared.loginKey() },
         body: JSON.stringify({ channel, line }),
       });
       result = await response.json();
@@ -153,24 +171,30 @@
       result = null;
     }
     if (!result) {
+      if (response && response.status === 401) stale("signed-out");
       answer(response && response.status === 401
         ? "not sent: this browser is not logged in to calu web any more."
         : "not sent: calu web cannot be reached.", true);
       return false;
     }
     if (!result.ok) { answer(result.message, true); return false; }
-    if (result.channel) channel = result.channel;
+    channel = result.channel || "";   // "" after leaving one: the server then chooses
     answer(result.answer, false);
     await read();
     return true;
   }
 
-  el("arc-form").addEventListener("submit", async (event) => {
+  // The field is free for the next line at once, and the lines go out one after another. A line
+  // that was not carried out comes back into the field, before what was typed meanwhile.
+  el("arc-form").addEventListener("submit", (event) => {
     event.preventDefault();
     const input = el("arc-line");
     const line = input.value;
     if (!line.trim()) return;
-    if (await send(line)) input.value = "";
+    input.value = "";
+    sending = sending.then(async () => {
+      if (!(await send(line))) input.value = input.value ? `${line} ${input.value}` : line;
+    });
   });
 
   el("arc-channels").addEventListener("click", (event) => {

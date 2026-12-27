@@ -305,3 +305,29 @@ async def test_a_dishonest_save_of_the_user_starts_no_turn(repo: Path):
         assert [mark.label() for mark in session.honesty.open_marks] == ["src/parser.py:fields"]
         await session.stop()
     assert calus_messages(rec) == []
+
+
+async def test_a_repeated_review_tag_starts_no_turn(repo: Path) -> None:
+    """The agent named the tag in a sentence. The answer "nothing changed since the last one"
+    started a turn in which it explained itself with the tag, up to three times in a row
+    (2026-12-27)."""
+    session, rec = await started(
+        repo,
+        [
+            [
+                {"text": "#do-honesty-review"},
+                {"sleep": 0.5},
+                {"text": "I sent #do-honesty-review."},
+            ],
+            [{"text": "I did not send `#do-honesty-review`."}],
+        ],
+        "units",
+        Counting(),
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1)
+        await settle(session)
+        assert calus_messages(rec) == []
+        await session.stop()

@@ -434,6 +434,34 @@ def _session_rows(rows: Sequence[Sequence[Any]]) -> list[SessionRow]:
     return listed
 
 
+async def outlived_by_server(db: Db, session_id: str) -> bool:
+    """Say whether the `calu serve` that ran a session still runs, so that the session ended alone.
+
+    A client that loses a session can't tell a stopped server from a session that somebody ended:
+    nothing answers at the session's address in both cases.
+
+    Args:
+        db: A connection that may read `sessions` and `servers`.
+        session_id: The id of the `sessions` row.
+
+    Returns:
+        True if a server that was there when the session started has the session's process and
+        is alive. False for a `calu run` session and for a server that has ended.
+
+    Raises:
+        psycopg.Error: On database errors.
+    """
+    # The start times tell a server from a later one that got the same pid, as in a container.
+    rows = await db.all(
+        "SELECT x.pid, x.machine FROM sessions x"
+        " JOIN servers s ON s.pid = x.pid AND s.machine IS NOT DISTINCT FROM x.machine"
+        " WHERE x.id = %s::uuid AND s.started_at <= x.started_at AND calu_server_live(s)",
+        (session_id,),
+    )
+    this = machine.here()
+    return any(not process_gone(pid, recorded, this) for pid, recorded in rows)
+
+
 async def dormant_session(
     db: Db,
     hostname: str,

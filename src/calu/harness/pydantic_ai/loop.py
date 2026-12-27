@@ -275,6 +275,8 @@ class CodingAgent:
         """The running turn."""
         self._steering: dict[str, _Message] = {}
         """What the running turn was given and has not taken in, by Pydantic AI's id."""
+        self._held_notes: list[_Message] = []
+        """Notes of calu's that an interrupted turn did not take in; the next turn gets them."""
         self._goal: Goal | None = None
         self._check: anyio.CancelScope | None = None
         """The running check whether the goal is met."""
@@ -575,6 +577,9 @@ class CodingAgent:
                 toolsets=await self._toolsets(),
             ) as run:
                 self._run = run
+                for note in self._held_notes:
+                    self._take(note, steer=True)
+                self._held_notes.clear()
                 start = len(run.all_messages()) - len(run.new_messages())
                 if self._interrupted:
                     run.cancel()
@@ -590,9 +595,14 @@ class CodingAgent:
         if run is not None:
             # The request that was cut off may have taken messages in.
             await self._report_delivered(run)
-        # What the turn did not take in any more opens the next one.
-        self._queue.extendleft(reversed(self._steering.values()))
+        # What the turn did not take in any more opens the next one. After an interrupt only the
+        # user's messages do: a note of calu's must not set the agent to work again.
+        left = list(self._steering.values())
         self._steering.clear()
+        if end.subtype == "interrupted":
+            self._held_notes += [one for one in left if one.source == NOT_FROM_USER]
+            left = [one for one in left if one.source != NOT_FROM_USER]
+        self._queue.extendleft(reversed(left))
         if run is not None:
             self._history = repair_messages(run.all_messages())
             added = repair_messages(turn_messages(run, start))

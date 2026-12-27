@@ -464,9 +464,11 @@ export interface BridgeRequestParams {
   /**
    * `automatic`: true for a reattach the editor makes by itself. For such a reattach the
    * bridge does not resume a stopped session while another session runs in its directory,
-   * if `serve.one_session_per_directory` is on there.
+   * if `serve.one_session_per_directory` is on there. `after_loss`: true if the reason is that
+   * the attached session went away. The bridge then doesn't resume a session that ended while its
+   * server went on, because somebody ended it. An older bridge ignores the member.
    */
-  'ide.attach': { session: string | null; after_seq?: number; address?: string; token?: string; automatic?: boolean };
+  'ide.attach': { session: string | null; after_seq?: number; address?: string; token?: string; automatic?: boolean; after_loss?: boolean };
   'ide.detach': Record<string, never>;
   'ide.agents': WithPassword;
   'ide.start': IdeStartParams;

@@ -159,12 +159,14 @@
 // without it. So every form that posts gets it as the hidden field `_key`: once when the page
 // has loaded (which also covers `form.submit()`), and again at submit for a form added later.
 // The scripts that post with fetch send it as the header `X-Calu-Key` themselves.
+//
+// A form is sent only while this browser is signed in. A restarted calu web knows no browser any
+// more; it would answer with an error page, and everything typed would be lost with this page.
 (() => {
-  let key = "";
-  try { key = localStorage.getItem("calu-key") || ""; } catch (e) { /* storage blocked */ }
-  if (!key) return;
+  const posts = (form) => (form.getAttribute("method") || "").toLowerCase() === "post";
   const give = (form) => {
-    if ((form.getAttribute("method") || "").toLowerCase() !== "post") return;
+    const key = window.caluShared.loginKey();
+    if (!key || !posts(form)) return;
     let field = form.querySelector('input[type="hidden"][name="_key"]');
     if (!field) {
       field = document.createElement("input");
@@ -175,7 +177,42 @@
     field.value = key;
   };
   document.querySelectorAll("form").forEach(give);
-  document.addEventListener("submit", (event) => give(event.target), true);
+
+  // Shows a bar at the bottom of the window that says how to sign in without losing the page.
+  const explain = () => {
+    document.getElementById("signed-out")?.remove();
+    const bar = document.createElement("div");
+    bar.id = "signed-out";
+    bar.className = "signed-out";
+    bar.setAttribute("role", "alert");
+    bar.append(window.caluShared.signedOutNote("then send this again. What you typed is still here."));
+    document.body.appendChild(bar);
+  };
+
+  let checked = null;   // the form whose sign-in was just confirmed: its next submit goes out
+  let asking = false;   // a second click while the question is under way sends nothing twice
+  document.addEventListener("submit", async (event) => {
+    const form = event.target;
+    if (!posts(form)) return;
+    if (checked === form) {
+      checked = null;
+      give(form);
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (asking) return;
+    asking = true;
+    let status = 0;
+    try {
+      status = (await fetch(document.body.dataset.sessionsApi, { headers: { accept: "application/json" } })).status;
+    } catch (error) { /* not reachable: the browser's own error page says so */ }
+    asking = false;
+    if (status === 401) { explain(); return; }
+    document.getElementById("signed-out")?.remove();
+    checked = form;
+    form.requestSubmit(event.submitter || undefined);
+  }, true);
 })();
 
 // The theme switch in the header cycles through the system's theme, then light, then dark, then

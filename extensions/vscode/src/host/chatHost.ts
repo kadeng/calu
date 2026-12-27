@@ -45,6 +45,11 @@ const HISTORY_STEPS = 3000;
 /** Least milliseconds between two `usage.get` requests that events of a running turn cause. */
 const USAGE_REFRESH_MS = 2000;
 
+/** Shown when a start attached another session than the remembered or linked one. */
+const OTHER_SESSION =
+  'The conversation that was opened here does not run any more. This is the session that runs in this folder now. '
+  + 'The sessions list has the earlier conversation.';
+
 /** Longest reason of a mark made by hand (the limit of `honesty.mark`). */
 const MAX_MARK_REASON = 500;
 
@@ -779,7 +784,11 @@ export class ChatHost implements Disposable {
       // Nobody asked for this reattach. While `serve.one_session_per_directory` is on, it does
       // not resume a session that another one in its directory took over (`Sessions.reattach`).
       // The workspace's session is attached then.
-      if (!(await this.sessions.reattach(afterSeq, true)) && this.bridge.status === 'running') await this.sessions.attach(null, true);
+      if (!(await this.sessions.reattach(afterSeq, true)) && this.bridge.status === 'running') {
+        const attached = await this.sessions.attach(null, true);
+        // Another conversation than the one that was asked for, e.g. by a link of the sessions list.
+        if (attached && before !== null && this.sessions.attachedId !== before) this.notice('warning', OTHER_SESSION);
+      }
       if (this.bridge.status !== 'running') return;
       say(BUSY_TEXT.list);
       await this.sessions.refresh();
@@ -1343,7 +1352,8 @@ export class ChatHost implements Disposable {
    * "Retry", beside the session's card "Resume the conversation" (`stoppedMessage`). If the
    * session's address does not answer but a server runs, that server was started again meanwhile:
    * the chat goes on with the conversation as `lookForServer` does after a longer outage. If that
-   * may not be (another session took the directory over) or fails, it shows that card alone and
+   * may not be (another session took the directory over, or it is the same server and somebody
+   * ended the session: `after_loss` of `ide.attach`) or fails, it shows that card alone and
    * no notification. For a session that had said before that it stopped
    * (`ViewState.link.stopped`), whatever the cause is, the stopped server is named only if
    * `ide.status` says for sure that none runs. Any other loss: offer to attach
@@ -1368,7 +1378,7 @@ export class ChatHost implements Disposable {
       // The user may have resumed the conversation while the status was asked.
       if (sessions.attachedId !== null) return;
       if (check === 'running') {
-        if ((await sessions.reattach(0, true)) || sessions.attachedId !== null) return;
+        if ((await sessions.reattach(0, true, true)) || sessions.attachedId !== null) return;
         // The session's own card offers to resume it: no second one beside it.
         sessions.reattachFailure = null;
       }

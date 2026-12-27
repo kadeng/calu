@@ -316,6 +316,8 @@ describe('ChatHost', () => {
     ]);
     expect(attaches[1]).not.toHaveProperty('automatic');
     expect(view.state.session.sessionId).toBe('other');
+    // The chat says that this is not the conversation it was opened for (a link can name one).
+    expect((view.state.items.main ?? []).flatMap((i) => (i.kind === 'notice' ? [i.text] : [])).join('\n')).toContain('does not run any more');
     // The person's own "Restart it" resumes the remembered session: no `automatic`.
     host.sessions.lastAttachedId = 'old';
     await host.handle({ type: 'reattach' });

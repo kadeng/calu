@@ -13,6 +13,13 @@
     {% if escalation.note %}: {{ escalation.note }}{% endif %}</p>
   {% endif %}
 </div>
+{% if refused %}
+<div class="card escalation" role="alert">
+  <p><strong>Your decision ({{ refused[0] }}) was not recorded:</strong> this step did not wait any
+    more. It is {{ escalation.state }} already.</p>
+  {% if refused[1] %}<p>Your note, which Claude did not get:</p><pre>{{ refused[1] }}</pre>{% endif %}
+</div>
+{% endif %}
 {% if escalation.state == 'open' %}
 <form class="inline" method="post" action="{{ url_for('resolve', escalation_id=escalation.id) }}">
   <input type="hidden" name="back" value="{{ url_for('escalation', escalation_id=escalation.id) }}">

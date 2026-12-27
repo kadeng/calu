@@ -764,10 +764,10 @@ async def _tell_late(session: Session) -> None:
 
     The notes for the main agent (`_honesty_notice`, `_take_command_remarks`, the note
     of an appeal, and the note of a review an agent asked for, unless it only says that
-    the state is clean) normally go out with Claude's next checked tool call. A
-    background check can end after Claude's turn has ended. Then nothing would carry
-    the note until the user writes again, and Claude may have reported success
-    meanwhile (requirement 71).
+    the state is clean or that nothing changed since the last one) normally go out with
+    Claude's next checked tool call. A background check can end after Claude's turn has
+    ended. Then nothing would carry the note until the user writes again, and Claude may
+    have reported success meanwhile (requirement 71).
 
     Two places call it: the end of a turn (`events._on_runner_event`) and the end of
     every background task (`events._tracked`). It does nothing unless a note waits, the
@@ -807,7 +807,10 @@ async def _tell_late(session: Session) -> None:
         return
     if session._run_state.instructions_open:
         return
-    marker = "" if session._marker_note == MARKER_CLEAN else session._marker_note
+    # Neither note asks for anything. A turn for the second would make the agent explain itself,
+    # and naming the tag in its answer asks for a review again.
+    quiet = (MARKER_CLEAN, claude_notes.MARKER_UNCHANGED)
+    marker = "" if session._marker_note in quiet else session._marker_note
     # A remark that waits for a running subagent starts no turn.
     _settle_remarks(session)
     if not (marker or session._appeal_note or session._notice_due or session._remarks.get(None)):

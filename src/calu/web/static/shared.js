@@ -1,5 +1,5 @@
 // What several pages of the web interface need: untrusted text made safe to read, and the form
-// that answers a question of the agent. Loaded before the page scripts (base.html), without
+// that answers a question of the agent, and what a page needs once the sign-in has ended. Loaded before the page scripts (base.html), without
 // `defer`, so that `window.caluShared` exists when they run. No framework and no build step.
 window.caluShared = (() => {
   // Unicode's bidirectional control characters are invisible and change the order in which
@@ -127,5 +127,23 @@ window.caluShared = (() => {
     return form;
   }
 
-  return { visible, composeAnswer, questionForm };
+  // Returns the key of this browser's login (login.js stored it), "" without one. Read it for
+  // every request: a sign-in in another tab, after a restart of calu web, brings a new one.
+  function loginKey() {
+    try { return localStorage.getItem("calu-key") || ""; } catch (e) { return ""; /* storage blocked */ }
+  }
+
+  // Returns the text "You are signed out …" with a link that opens the sign-in page in another
+  // tab, so that this page and what was typed in it stay. `after` says what to do then.
+  function signedOutNote(after) {
+    const note = document.createElement("span");
+    const link = document.createElement("a");
+    link.href = "/";
+    link.target = "_blank";
+    link.textContent = "Sign in in another tab";
+    note.append("You are signed out: calu web was restarted. ", link, `, ${after}`);
+    return note;
+  }
+
+  return { visible, composeAnswer, questionForm, loginKey, signedOutNote };
 })();

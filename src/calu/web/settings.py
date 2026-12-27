@@ -214,7 +214,7 @@ class Field:
     """Whether this scope stores the value itself, also an empty one (then the page offers
     "Reset")."""
     inherits: str = "default"
-    """Where `base` comes from: "default" or "global"."""
+    """Where `base` comes from: "default", "global", or the setting whose value it follows."""
     locked: str = ""
     """Why the field cannot be edited in this scope; "" if it can."""
     error: str = ""
@@ -657,7 +657,10 @@ async def _save_field(
             await admin.unset_setting(db, item.name, src.project)
             result.count += 1
     elif new != _comparable(item):
-        await admin.set_setting(db, item.name, item.empty if new is None else new, src.project)
+        # The editor of an object shows all of it, so an entry that was deleted there goes.
+        await admin.set_setting(
+            db, item.name, item.empty if new is None else new, src.project, item.kind == "json"
+        )
         result.count += 1
         if new is True and item.name in admin.ENABLE_OFFERS:
             result.offers.append(item.name)
@@ -1337,7 +1340,10 @@ def _tool_fields(src: Sources) -> list[Field]:
     """Build one route field per tool that was called lately (`Sources.tools`).
 
     The field stores the key of that tool in `tool_routes`. Left out are the tools of
-    `CHECKED_BY_FORM`.
+    `CHECKED_BY_FORM`. A name that several agents call is one field, because it is one key. Its
+    calls can have another route per agent while no route is stored for it, because each agent
+    has its own groups and defaults (`ToolPolicy.route_call`). The field then has no value, and
+    its help names the route of each agent.
 
     Args:
         src: The sources.
@@ -1346,41 +1352,61 @@ def _tool_fields(src: Sources) -> list[Field]:
         The fields, most used tool first.
     """
     found: dict[str, Field] = {}
+    uses: dict[str, list[herd.ToolUse]] = {}
+    for tool in src.tools:
+        if tool.harness in harness_registry.known() and "." not in tool.name:
+            uses.setdefault(tool.name, []).append(tool)
     stored = src.values.get("tool_routes") or {}
     inherited = src.inherited.get("tool_routes") or {}
     default = _lookup(src.values, "default_route") or _lookup(src.inherited, "default_route")
     policy = ToolPolicy(default=Route(default or Route.COMMAND))
-    for tool in src.tools:
-        if tool.harness not in harness_registry.known() or "." in tool.name or tool.name in found:
+    for name, tools in uses.items():
+        bases: dict[str, tuple[str, str]] = {}  # agent -> (route without one of its own, whence)
+        does = ""
+        for tool in tools:
+            harness = harness_registry.get(tool.harness)
+            call = harness.tools.call(name, {})
+            if call.kind in CHECKED_BY_FORM:
+                continue
+            # The route of another scope or of the tool's group holds until the tool has one.
+            if name in inherited:
+                base = (str(inherited[name]), "global")
+            elif call.group in stored or call.group in inherited:
+                whence = call.group if call.group in stored else f"global {call.group}"
+                base = (str(stored.get(call.group) or inherited[call.group]), whence)
+            else:
+                base = (str(policy.route_call(call)), "default")
+            bases[harness.product_name] = base
+            if harness.tools.describes(name):
+                # "What the tool does (calu's description, not Claude's): Lists the jobs ..."
+                does = does or harness.tools.describe(name)[0].partition("): ")[2]
+            does = does or tool.description
+        if not bases:
             continue
-        vocabulary = harness_registry.get(tool.harness).tools
-        call = vocabulary.call(tool.name, {})
-        if call.kind in CHECKED_BY_FORM:
-            continue
-        # The route of another scope or of the tool's group, which holds until the tool has one.
-        above = inherited.get(tool.name)
-        group = stored.get(call.group) or inherited.get(call.group)
-        base = str(above or group or policy.route_call(call))
-        is_global = bool(above) or (call.group in inherited and call.group not in stored)
-        value = str(stored.get(tool.name) or base)
-        does = tool.description
-        if vocabulary.describes(tool.name):
-            # "What the tool does (calu's description, not Claude's): Lists the jobs ..."
-            does = vocabulary.describe(tool.name)[0].partition("): ")[2]
-        times = "1 call" if tool.calls == 1 else f"{tool.calls} calls"
-        found[tool.name] = Field(
-            name=f"tool_routes.{tool.name}",
-            label=tool.name,
+        routes = {route for route, _whence in bases.values()}
+        base, whence = next(iter(bases.values())) if len(routes) == 1 else (None, "default")
+        value = stored.get(name) or base
+        help_text = (
+            textwrap.shorten(does, 300, placeholder=" …") or "calu has no description of it."
+        )
+        if len(routes) > 1:
+            each = ", ".join(f"{route} for {agent}" for agent, (route, _) in bases.items())
+            help_text = f"Without a route of its own: {each}. {help_text}"
+        calls = sum(tool.calls for tool in tools)
+        found[name] = Field(
+            name=f"tool_routes.{name}",
+            label=name,
             kind="choice",
-            value=value,
-            key=f"tool_routes.{tool.name}",
-            choices=tuple(dict.fromkeys((*TOOL_ROUTES, value))),
-            required=True,
-            help=textwrap.shorten(does, 300, placeholder=" …") or "calu has no description of it.",
+            value=value and str(value),
+            key=f"tool_routes.{name}",
+            choices=tuple(dict.fromkeys((*TOOL_ROUTES, *([str(value)] if value else [])))),
+            required=base is not None,
+            help=help_text,
             base=base,
-            is_set=tool.name in stored,
-            inherits="global" if is_global else "default",
-            meta=f"{times}, last {tool.last:%Y-%m-%d}",
+            is_set=name in stored,
+            inherits=whence,
+            meta=f"{', '.join(bases)} · {'1 call' if calls == 1 else f'{calls} calls'}, "
+            f"last {max(tool.last for tool in tools):%Y-%m-%d}",
         )
     return list(found.values())
 
@@ -1491,7 +1517,7 @@ def _text(kind: Kind, value: Any) -> str:
     if kind == "lines":
         return "\n".join(str(item) for item in value or ())
     if kind == "json":
-        return json.dumps(value, indent=2, sort_keys=True) if value else ""
+        return json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) if value else ""
     if isinstance(value, Enum):
         return str(value.value)
     if isinstance(value, float) and value.is_integer():

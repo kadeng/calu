@@ -103,7 +103,7 @@ running session shows the real thinking as it streams.</p>
     <form class="inline" method="post" action="{{ url_for('request_session', session_id=session.id) }}">
       <input type="hidden" name="kind" value="resume">
       <input type="hidden" name="fork_before_turn" value="{{ turn.index }}">
-      <button title="Starts a new session with calu serve and opens it. This conversation stays as it is.">Fork here: new session that keeps {{ kept }} and drops turn {{ turn.index }} and everything after it</button>
+      <button title="Starts a new session with calu serve that keeps {{ kept }} and drops turn {{ turn.index }} and everything after it, and opens it. This conversation stays as it is.">Fork here: keep {{ kept }}</button>
     </form>
     <details id="fork-{{ turn.index }}">
       <summary class="muted">The same from a terminal, and what a fork does to the files</summary>
