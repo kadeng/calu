@@ -125,6 +125,8 @@ scripts for one run. Results do not go into this folder.
 | `12-codalu-mode-switch.md` | the four values of `honesty.codalu.mode` in the VSCode settings dialog and the web settings form (2026-12-18) |
 | `13-after-the-sweep.md` | failed commands, searches, subagents of our own agent, and what the sweep changed in the clients (2026-12-23) |
 | `14-stabilization.md` | off the happy path: each client, faults, maintenance tasks on popular repositories, Neon (2026-12-23) |
+| `15-release-check.md` | installation, upgrade, containers, the new languages, the main flows (2026-12-26) |
+| `16-full-round.md` | every client with and without code honesty, speed and load, usability (2026-12-27) |
 
 ## Order of a run
 
