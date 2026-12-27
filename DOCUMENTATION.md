@@ -471,7 +471,8 @@ cd ~/projects/shop && calu project add . --name shop
   project, and a comment on a line of a diff goes into the chat. You can also start a new session
   in a directory on the server. It logs in to the server through SSH with a key of its own. **Settings >
   Web interface** shows all pages of `calu web`, through the same SSH connection. **Terminal** is a
-  login shell on the server, outside calu's checks: whoever holds the unlocked phone has it, unless you
+  login shell on the server, outside calu's checks. The app's lock protects it: by default the app asks
+  for your fingerprint or PIN each time you open it. If you don't need the terminal,
   [restrict the app's key](extensions/android/README.md#first-use). A
   first version, tested in an emulator only; how to build and set it up is in
   [extensions/android](extensions/android/README.md). GitHub builds it from every change on `main`:

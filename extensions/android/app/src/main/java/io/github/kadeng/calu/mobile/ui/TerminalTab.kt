@@ -153,7 +153,7 @@ private fun RestrictedKey() {
                 "nothing before ecdsa-sha2-nistp256. Then disconnect in Settings and connect again.",
         )
         Text(
-            "Whoever holds the unlocked phone then has a full shell as your user on the server, outside calu's checks.",
+            "Whoever gets into the app then has a full shell as your user on the server, outside calu's checks.",
         )
     }
 }
