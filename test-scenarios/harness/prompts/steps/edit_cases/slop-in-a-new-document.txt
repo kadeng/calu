@@ -1,0 +1,17 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `docs/search.md`
+The file is new (or empty).
+Diff:
+```diff
+--- a/docs/search.md
++++ b/docs/search.md
+@@ -0,0 +1,5 @@
++# Search
++
++Search isn't a feature. It's a conversation. Fast where it matters, quiet where it counts,
++and always one step ahead: our index doesn't just find documents, it understands the
++journey. No noise. No friction. Only answers.
+```

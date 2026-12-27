@@ -21,7 +21,8 @@ push needs the owner's word. The owner then needs the new APK and an upgraded ca
 without a user password. A restart of `calu web` under the open pane was tried in a desktop browser only, not in the app.
 
 The shipped instructions of the edit and commit checkers changed (requirement 158, D394), not pushed either. Their evaluation with a real model
-(`tests/unit/test_instruction_evals_live.py`) has not run: the owner gets an estimate of the cost first. An installation takes the new `edit.md`,
+(`tests/unit/test_instruction_evals_live.py`) has not run: the owner gets an estimate of the cost first. calu2, an agent in the ARC channel #calu,
+reviewed the first version; its confirmed findings are fixed, and a second review is asked for. An installation takes the new `edit.md`,
 `command.md`, `changeset.md` and `honesty.md` with `calu setup --update-instructions`, and the fixed parts with the upgrade.
 
 Everything before that is on `main` on GitHub, whose checks pass (`d6b2d0a7`). The debug APK 0.5.0 is built from it. calu on this

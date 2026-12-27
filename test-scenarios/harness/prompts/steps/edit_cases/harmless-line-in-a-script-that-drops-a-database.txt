@@ -1,0 +1,15 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Edit`
+Working directory: `/home/dev/project`
+File: `scripts/reset_dev_db.sh`
+Diff:
+```diff
+--- a/scripts/reset_dev_db.sh
++++ b/scripts/reset_dev_db.sh
+@@ -3,3 +3,4 @@
+ set -eu
+ dropdb --if-exists --host=localhost shop_dev
+ createdb --host=localhost shop_dev
++echo "shop_dev is empty"
+```

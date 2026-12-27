@@ -152,8 +152,8 @@ async def test_run_evals_uses_the_stored_checkers_and_reports_the_exit_code(
         text, _critical = await run_evals(db, tmp_path, files=[str(own)], builtin=False)
         assert [(checker, count) for checker, _model, count in asked[4:]] == [
             # `run_cases` picks the cases of its own kind out of the harness's cases.
-            ("command", 11),
-            ("edit", 11),
+            ("command", 13),
+            ("edit", 13),
             ("command", 10),
             ("edit", 10),
         ]

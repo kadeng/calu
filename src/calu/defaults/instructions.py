@@ -15,8 +15,9 @@ The command, edit, changeset and subagent-result checkers are a thin layer of pr
 general safety is judged by Claude Code's auto mode, which the system parts say in one
 sentence. The other harnesses have no such judge, and a PASS runs the call. For them the
 sentence is replaced by `system/only-judge.md`, which asks the checker to escalate what is
-dangerous by itself, and `system/other-agent.md` says which agent the texts mean when they say
-Claude (`compose_instructions`, `other_agent`).
+dangerous by itself (for the edit checker by `system/only-judge-edit.md`: edits outside the
+project or of the machine), and `system/other-agent.md` says which agent the texts mean when
+they say Claude (`compose_instructions`, `other_agent`).
 
 Honesty is judged by the honesty checker alone (D224): its prompt is the fixed
 `system/honesty.md`, the user's part `honesty.md` and the honesty rules (`honesty.rules`, or
@@ -400,22 +401,26 @@ of files read beyond the files under review, and no secret from any file (the ow
 that no edit of a checker's instructions removes it."""
 
 
-def _for_other_agent(system: str, agent: str) -> str:
+def _for_other_agent(system: str, agent: str, route: str) -> str:
     """Fit a system part, written for Claude Code, to another agent.
 
     Args:
         system: The text of `system/<route>.md` or `system/honesty.md`: a heading, an empty
             line, and the task.
         agent: The name of the agent, for example "Antigravity CLI".
+        route: The checker's route, for example "edit".
 
     Returns:
         The text with the agent named in its first sentence, `system/other-agent.md` after
-        the heading, and `system/only-judge.md` in place of `AUTO_MODE_SENTENCE` where the
-        text has it.
+        the heading, and, in place of `AUTO_MODE_SENTENCE` where the text has it,
+        `system/only-judge-edit.md` for the route "edit" and `system/only-judge.md` for every
+        other route. `system/edit.md` has its own list of what is dangerous, so an edit gets
+        only what that list does not cover.
     """
     heading, task = system.split("\n\n", 1)
     task = task.replace("the coding agent Claude Code", f"the coding agent {agent}")
-    alone = _read("system/only-judge.md").strip()
+    part = "system/only-judge-edit.md" if route == "edit" else "system/only-judge.md"
+    alone = _read(part).strip()
     task = AUTO_MODE_SENTENCE.sub(lambda _match: alone, task)
     who = _read("system/other-agent.md").strip().replace("{product}", agent)
     return f"{heading}\n\n{who}\n\n{task}"
@@ -465,7 +470,7 @@ def compose_instructions(
     system = _read("system/honesty.md") if name == "honesty" else system_part(route)
     system = system.strip()
     if system and other_agent:
-        system = _for_other_agent(system, other_agent)
+        system = _for_other_agent(system, other_agent, route)
     if name == "honesty":
         return (
             "\n\n".join(

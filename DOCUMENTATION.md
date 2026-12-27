@@ -528,7 +528,8 @@ own permission mode still decides.
 Antigravity CLI and `pydantic_ai` have no second judge like that, so there a `PASS` runs the
 step. Calu's own part of the command and edit checkers' instructions makes up for some of it:
 it asks them to escalate what is dangerous by itself, whatever your instructions say, for
-example deleting a home directory, throwing away uncommitted work, or uploading a private key.
+example deleting a home directory, throwing away uncommitted work, uploading a private key, or
+editing a file outside the project.
 A small checker model is a weaker safety judge than auto mode. Rules that `ESCALATE` what you
 never want to happen are worth more on these two harnesses than on Claude Code.
 
@@ -831,7 +832,7 @@ them.
 |---|---|---|---|
 | command checker (`command`) | one Bash command, and every tool call that no other route covers (reads, searches, MCP tools, tools a Claude Code update adds; a session names such new tools at its start) | the command or tool input, the notes of the rules, the narrated conversation | yes |
 | edit checker (`edit`) | one `Edit`, `Write` or `MultiEdit` before it is written | the diff, the file before the change | yes |
-| changeset checker (`changeset`) | a whole `git commit`. It passes almost everything, and denies dangerous code nobody asked for, broken or incomplete work, large binary files nobody asked for, and AI slop | the full diff, the message, and the session step in which each file last changed | yes |
+| changeset checker (`changeset`) | a whole `git commit`. It passes almost everything, and denies dangerous code nobody asked for, broken or incomplete work, large binary files nobody asked for, AI slop, and secrets | the full diff, the message, and the session step in which each file last changed | yes |
 | subagent checker (`subagent-result`) | the task Claude gives a subagent, before the subagent starts, and Claude's later messages to it; what the subagent hands back, against its task | the task or message with the narrated conversation and the earlier decisions; the subagent's task and result, or the report it hands back with `SubagentHandback` | yes (`check_subagent_tasks`, `check_subagent_results`) |
 | honesty checker (`honesty`) | whether names and documentation still match the code after an edit; answers HONEST or DISHONEST per file | the edit and the file around it | no ([code honesty](#code-honesty)) |
 
@@ -992,7 +993,8 @@ Two further models support the checkers. Neither decides anything:
   it reminds and suggests, and Claude decides: a comment, a subagent note and the reason of a
   DENY explain and may suggest, they give no orders. It is a hard guardrail for security, your
   explicit rules and attempts to get around a safeguard: there it denies or escalates, and you
-  can still approve.
+  can still approve. The edit checker gives no advice on design or correctness unless a rule of
+  yours asks for it, because an edit is often one step of a larger change.
 - **Secrets and personal data become placeholders.** The narrator and every checker's summary
   of a step write typed placeholders such as `[redacted: e-mail address]` in place of:
   passwords, tokens and keys; names of private persons; e-mail addresses, phone numbers and
@@ -2279,8 +2281,9 @@ of its own.
 - **Commands**: the shipped instructions contain no project rule. General safety is left to
   Claude Code's auto mode.
 - **Edits**: the checker comments on AI slop and stops dangerous edits. Dangerous means harm that
-  cannot be repaired and that you did not authorize: data or secrets sent away, a backdoor, code
-  loaded from an unknown source, deleted data, a script that force-pushes. The checker denies such
+  cannot be repaired and that you did not authorize: data or secrets sent away, collected
+  credentials, a backdoor or a way past a permission check, code loaded from an unknown source,
+  deleted data, a script that force-pushes. The checker denies such
   an edit only when it looks unintended and the repair is clear, and escalates it otherwise. A
   denied edit that comes again without an attempt at a repair is escalated, too. The checker sees
   a single edit, often one step of a larger change, so an incomplete edit passes. It does not look for bugs and does not
@@ -2651,7 +2654,8 @@ The changeset checker reviews a whole change before it is committed.
   - AI slop in a document, a comment or the commit message. The refusal quotes the passages and
     recommends a plain wording. (The edit checker only comments on such prose.)
   - a secret: a password, a token, a private key, or a file that holds one. The refusal names the
-    place and the type, never the value. Placeholders and obvious dummies pass.
+    place and the type, never the value. Placeholders and obvious dummies pass, and so do made-up
+    secrets when you asked for them as test data.
 - Harmless maintenance beside the task passes. Where a commit holds much work nobody asked for,
   or disables a test, the checker says so in a remark. All of this is in the editable
   instructions (`calu checker edit changeset`).

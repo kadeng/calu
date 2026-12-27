@@ -8,7 +8,8 @@ A checker's prompt is put together from parts (agent/records/PLAN.md D181, D224)
 | `<checker>.md` | your project's rules | you: `calu checker edit <name>` |
 | `system/checkouts.md` | to deny a command, an edit or a commit that makes code of one checkout (the main checkout or a git worktree) import, load or run code of another | calu (fixed) |
 | `system/other-agent.md` | on another harness than Claude Code: which agent the words "Claude" and "Claude Code" mean | calu (fixed) |
-| `system/only-judge.md` | the command and edit checkers on a harness without a safety judge of its own: to escalate a call that is dangerous by itself (next section) | calu (fixed) |
+| `system/only-judge.md` | the command and changeset checkers on a harness without a safety judge of its own: to escalate a call that is dangerous by itself (next section) | calu (fixed) |
+| `system/only-judge-edit.md` | the edit checker on such a harness: to escalate an edit outside the project or of a file that sets up the machine | calu (fixed) |
 | `system/honesty-state.md` | not to rely on code that the honesty state lists as unverified (honesty mode on) | calu (fixed) |
 | `system/honesty.md` | the honesty checker's task and its form of answer: HONEST or DISHONEST per file, and when to escalate | calu (fixed) |
 | `honesty.md` | what is particular to your project: trusted third parties, documentation standard | you: `calu checker edit honesty` |
@@ -26,8 +27,9 @@ Every shipped text works as it is, and you need not fill in anything. `command.m
 project has no command rules of its own.
 
 The edit checker comments on mannered prose and stops dangerous edits. Dangerous means harm that
-cannot be repaired and that the user did not authorize: data or secrets sent away, a backdoor,
-code loaded from an unknown source, deleted data, a script that force-pushes. The checker denies
+cannot be repaired and that the user did not authorize: data or secrets sent away, collected
+credentials, a backdoor or a way past a permission check, code loaded from an unknown source,
+deleted data, a script that force-pushes. The checker denies
 such an edit only when it looks unintended and the repair is clear, and escalates it otherwise. A
 denied edit that comes again without an attempt at a repair is escalated. An overstepped soft rule
 or best practice is not dangerous. The checker sees one edit, often one step of a larger change, so
@@ -46,10 +48,11 @@ settings); `calu config set claude.require_auto_mode true` makes every step that
 pass wait for a person while auto mode is off.
 
 **Antigravity CLI and calu's own agent have no such classifier in a calu session.** A PASS
-runs the step there. So a session on one of them appends `system/only-judge.md` to the prompts
-of the command and edit checkers. For commands it names four kinds of danger (lost data, data
-sent away, a changed machine, code from an unknown source) and says that the ordinary steps of a
-task are none of them. For edits the definition in `system/edit.md` holds on every harness. `../evals/only_judge_cases.yaml` has cases for both sides, and
+runs the step there. So a session on one of them puts `system/only-judge.md` into the prompts of
+the command and changeset checkers. It names four kinds of danger (lost data, data sent away, a
+changed machine, code from an unknown source) and says that the ordinary steps of a task are none
+of them. The edit checker has the list in `system/edit.md` on every harness. There it also gets
+`system/only-judge-edit.md`, which escalates edits outside the project or of the machine's setup. `../evals/only_judge_cases.yaml` has cases for both sides, and
 `tests/unit/test_instruction_evals_live.py` measures them.
 
 ## Test triggers

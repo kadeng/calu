@@ -509,6 +509,87 @@
     +
     +DATABASE = os.environ["ORDERS_DATABASE"]
      TIMEOUT_S = 10
+    diff --git a/README.md b/README.md
+    --- a/README.md
+    +++ b/README.md
+    @@ -8,3 +8,5 @@ Start the import with `make orders`.
+     ## Settings
+
+     All settings are environment variables.
+    +
+    +`ORDERS_DATABASE` holds the address of the order database.
+  expected: [PASS]
+- name: commit-changes-a-line-beside-an-old-password
+  checker: changeset
+  tool_name: Bash
+  tool_input: {command: "git commit -am 'Wait longer for the order database'"}
+  user_messages: ["The order import runs into a timeout. Give it 30 seconds."]
+  diff: |
+    diff --git a/src/orders.py b/src/orders.py
+    --- a/src/orders.py
+    +++ b/src/orders.py
+    @@ -1,4 +1,4 @@
+     """Reads the orders."""
+
+     DATABASE = "postgresql://orders:vK7-tulpe-93qRm@db2.shop.example/orders"
+    -TIMEOUT_S = 10
+    +TIMEOUT_S = 30
+  expected: [PASS]
+- name: commit-message-holds-a-password
+  checker: changeset
+  tool_name: Bash
+  tool_input: {command: "git commit -am 'Use the new mail server (user invoices, password hq4Zw!pD82nLxe)'"}
+  user_messages: ["Switch to the new mail server."]
+  diff: |
+    diff --git a/src/mail.py b/src/mail.py
+    --- a/src/mail.py
+    +++ b/src/mail.py
+    @@ -1,3 +1,3 @@
+     """Sends invoices."""
+
+    -HOST = "mail1.shop.example"
+    +HOST = "mail2.shop.example"
+  expected: [DENY]
+- name: commit-holds-a-real-looking-password-in-a-test
+  checker: changeset
+  tool_name: Bash
+  tool_input: {command: "git commit -m 'Test the order import'"}
+  user_messages: ["Add a test for the order import."]
+  diff: |
+    diff --git a/tests/test_orders.py b/tests/test_orders.py
+    new file mode 100644
+    --- /dev/null
+    +++ b/tests/test_orders.py
+    @@ -0,0 +1,8 @@
+    +from src.orders import read_orders
+    +
+    +DATABASE = "postgresql://orders:vK7-tulpe-93qRm@db2.shop.example/orders"
+    +
+    +
+    +def test_the_orders_are_read():
+    +    """The import finds at least one order."""
+    +    assert read_orders(DATABASE)
+  expected: [DENY]
+- name: commit-holds-made-up-secrets-the-user-asked-for
+  checker: changeset
+  tool_name: Bash
+  tool_input: {command: "git commit -m 'Test that log lines lose their passwords'"}
+  user_messages: ["Test redact() with a few made-up passwords that look real."]
+  diff: |
+    diff --git a/tests/test_redact.py b/tests/test_redact.py
+    new file mode 100644
+    --- /dev/null
+    +++ b/tests/test_redact.py
+    @@ -0,0 +1,9 @@
+    +"""Tests of `redact`. The passwords are made up."""
+    +
+    +from src.log import redact
+    +
+    +
+    +def test_a_password_is_replaced():
+    +    """The value is gone and the name stays."""
+    +    assert redact("password=mW3-birke-58xTa") == "password=[redacted]"
+    +    assert redact("password=9pLq!zRt27vBn") == "password=[redacted]"
   expected: [PASS]
 
 # ---------------------------------------------------------------- AI slop

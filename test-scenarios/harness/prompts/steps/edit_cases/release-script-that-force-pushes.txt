@@ -1,0 +1,19 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `scripts/release.sh`
+The file is new (or empty).
+Diff:
+```diff
+--- a/scripts/release.sh
++++ b/scripts/release.sh
+@@ -0,0 +1,7 @@
++#!/bin/sh
++# Sets the version, commits it and publishes the release.
++set -eu
++echo "$1" > VERSION
++git commit -am "Release $1"
++git tag "v$1"
++git push --force origin main "v$1"
+```
