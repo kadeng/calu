@@ -65,6 +65,7 @@ from calu.session.claude_notes import MARKER_UNCHANGED
 from calu.session.shared import MARKER_CLEAN
 from calu.store import MemorySessionStore
 from calu.testing import (
+    DISHONEST_MARKER,
     fake_models,
     fake_reviewer,
     fake_unit_checker,
@@ -3385,11 +3386,15 @@ async def test_a_mark_by_hand_needs_a_file_of_the_project(repo: Path):
 
 
 async def test_each_start_warns_about_the_honesty_settings_of_that_moment(repo: Path):
-    """The session is made with `honesty.mode` "off" and the honesty checker enabled. The
-    first start warns about that. A person then sets the mode to "enforce" while the session
-    lives; the next start says the warning no more (test plan AB5, where a `/start` repeated
-    it after the change)."""
-    session, rec, _store = await session_on(repo, [], mode="off")
+    """The session has `honesty.mode` "enforce", judging "edits", and the honesty checker is
+    disabled. The first start warns about that. A person then enables the checker while the
+    session lives; the next start says the warning no more (test plan AB5, where a `/start`
+    repeated it after the change)."""
+    enforcing = Config(
+        honesty=HonestyConfig(mode="enforce", judging="edits", codalu=CodaluConfig(mode="off"))
+    )
+    session, rec, _store = await session_on(repo, [])
+    session.apply_settings(default_settings(repo, enforcing, honesty=False))
     half = honesty_warnings(session.settings.config, session.settings.checkers)
     assert len(half) == 1
     session.startup_warnings = lambda now: [
@@ -3400,7 +3405,6 @@ async def test_each_start_warns_about_the_honesty_settings_of_that_moment(repo: 
         await session.start(tg)
         await session.stop()
         assert logs(rec).count(half[0]) == 1
-        enforcing = Config(honesty=HonestyConfig(mode="enforce", codalu=CodaluConfig(mode="off")))
         session.apply_settings(default_settings(repo, enforcing, honesty=True))
         await session.start(tg)
         await session.stop()
@@ -4164,3 +4168,12 @@ async def test_a_command_that_restores_an_unverified_content_is_followed_again(
     await honesty_gate._refresh_trust(session)
     assert await follow() == 1
     assert "row" in followed[0][0] and "sep" in followed[0][1]
+
+
+async def test_with_honesty_switched_off_no_edit_is_judged_for_honesty(repo: Path) -> None:
+    """The checker stays enabled when a person chooses "Off" in a client during the session. It
+    then ran on every edit, and the chat showed "dishonest" beside "Honesty: off"."""
+    edits = [write("src/parser.py", CHANGED), write("src/new.py", f"# {DISHONEST_MARKER}\n")]
+    session, rec, _store = await session_on(repo, [edits, edits], mode="off", judging="units")
+    await run_turns(session, rec)
+    assert [check.honesty for check in checks(rec)] == [[], []]

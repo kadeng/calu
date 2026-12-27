@@ -404,6 +404,7 @@ async def test_a_session_is_started_named_listed_renamed_and_attached_again(
                     "turns",
                     "age_s",
                     "running",
+                    "name",
                     "outside",
                     "agent",
                 }

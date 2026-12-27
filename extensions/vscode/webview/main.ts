@@ -264,6 +264,8 @@ let announced = new Set<string>();
 let focusCard: string | true | undefined;
 /** The session the composer text currently belongs to. */
 let composerOwner: DraftOwner = { key: '_', conversation: null };
+/** True if the user typed while a session request waited: that text is for the session to come. */
+let typedAhead = false;
 
 // ------------------------------------------------------------------ skeleton
 
@@ -1938,8 +1940,9 @@ function storeDraft(): void {
 /**
  * After the state changed: if another session is in view (`draftOwner`), keep the text written
  * for the previous one, show the draft of the new one and drop the images attached to the
- * previous one's message. If the new session continues the same conversation (`draftFollows`),
- * the text and the images stay in the composer and belong to the new session.
+ * previous one's message. If the new session continues the same conversation (`draftFollows`), or
+ * the user typed while it was starting, the text and the images stay in the composer and belong
+ * to the new session.
  *
  * @returns Nothing.
  */
@@ -1949,9 +1952,12 @@ function syncDraft(): void {
   // The conversation of a session can become known later than its id.
   if (to.key === from.key) {
     composerOwner = to;
+    if (!view.starting) typedAhead = false;
     return;
   }
-  if (draftFollows(from, to, ui.drafts)) {
+  const ahead = typedAhead;
+  typedAhead = false;
+  if (ahead || draftFollows(from, to, ui.drafts)) {
     delete ui.drafts[from.key];
     composerOwner = to;
     storeDraft();
@@ -1975,7 +1981,8 @@ function syncDraft(): void {
  *
  * @param delivery "queued" (Enter: for the next turn) or "inject" (Ctrl/Cmd+Enter: into the
  *   running turn).
- * @returns Nothing. Empty input is ignored; the composer is cleared after a send. A message or
+ * @returns Nothing. Empty input is ignored; the composer is cleared after a send. While a session
+ *   request waits, nothing is sent: the session in view is the one that is about to stop. A message or
  *   a side question to a stopped session (`stoppedMessage`) is not sent: the text stays, and
  *   the line below the composer says what to do.
  */
@@ -1983,6 +1990,10 @@ function sendInput(delivery: 'queued' | 'inject'): void {
   const text = input.value.trim();
   const stopped = stoppedMessage(view);
   if (!isAttached(view) && !stopped && !text.startsWith('/')) return;
+  if (view.starting && text) {
+    showNotice('The new session is still starting. Your text stays here; send it when the session is there.');
+    return;
+  }
   if (ui.side) {
     if (!text) return;
     if (stopped) {
@@ -2877,6 +2888,7 @@ function onChange(event: Event): void {
 function onInput(event: Event): void {
   const target = event.target;
   if (target === input) {
+    if (view.starting) typedAhead = true;
     storeDraft();
     growInput();
     updateCompletions();
@@ -2919,7 +2931,9 @@ function syncUiWithState(): void {
 
 /**
  * Switch to the tab named by a new focus request of the state (an escalation arrived there).
- * Each request (`view.focus.seq`) is handled once, so the user can switch tabs afterwards.
+ * Each request (`view.focus.seq`) is handled once, so the user can switch tabs afterwards. The tab
+ * stays if the user is writing in the composer: another tab has its composer locked, and the rest
+ * of the text would be lost. The tab that waits is marked, and the notification names the step.
  *
  * @returns Nothing. Side effect: may change `ui.tab`, `ui.focusSeq`, `focusCard`, and
  *   `ui.graph` with `stick` (an open honesty graph closes; the next render shows the chat).
@@ -2928,6 +2942,7 @@ function applyFocus(): void {
   const focus = view.focus;
   if (!focus || focus.seq <= ui.focusSeq) return;
   ui.focusSeq = focus.seq;
+  if (focus.tab !== ui.tab && document.activeElement === input && input.value.trim()) return;
   ui.tab = focus.tab;
   // The card that asks for the user is in the transcript: the honesty graph must not cover it.
   if (ui.graph) {

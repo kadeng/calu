@@ -38,7 +38,7 @@ import { DIFF_SCHEME, DiffStore } from './diffView';
 import type { HostUi } from './host/chatHost';
 import type { Sessions } from './host/sessions';
 import { watchSaves } from './humanDiffs';
-import { runItemAction } from './itemActions';
+import { requireFile, runItemAction } from './itemActions';
 import { PaneGroup, type Pane } from './paneGroup';
 import type { EditDiff, FileRead } from './protocol.generated';
 import { CallersView } from './callers';
@@ -135,20 +135,23 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
 
   // The "calu" item of the status bar is always visible, also while the view is hidden or folded
   // away behind the secondary side bar's "…". Clicking it opens the calu chat, which a new
-  // profile does not show at first. It shows the state of the pane in front.
+  // profile does not show at first. It shows the state of the pane in front, and the steps that wait
+  // in any pane.
   const statusItem = vscode.window.createStatusBarItem('calu.status', vscode.StatusBarAlignment.Right, 100);
   statusItem.name = 'calu';
   statusItem.command = 'calu.openChat';
   let statusShown = '';
 
   /**
-   * Show a view state in the status bar item, if it differs from what it shows.
+   * Show a view state in the status bar item, with the steps that wait in the other panes, if it
+   * differs from what it shows.
    *
    * @param state The state of the pane in front.
    * @returns Nothing.
    */
   function showStatus(state: ViewState): void {
-    const entry = statusBarEntry(state);
+    const others = allPanes().filter((pane) => pane.chat.state !== state);
+    const entry = statusBarEntry(state, others.map((pane) => ({ folder: pane.ref.name, waiting: pane.chat.waiting })));
     const key = `${entry.text}\n${entry.tooltip}\n${entry.warning}`;
     if (key === statusShown) return;
     statusShown = key;
@@ -379,9 +382,10 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
    * @param path Absolute path on the workspace machine.
    * @param line 1-based line to put the cursor on (clamped to the file); default: unchanged.
    * @returns A promise that resolves when the editor shows the file.
-   * @throws (rejects) Error if the file cannot be opened.
+   * @throws (rejects) Error if the file cannot be opened; for one that is gone, in plain words.
    */
   async function openFile(path: string, line?: number): Promise<void> {
+    await requireFile(vscode.Uri.file(path));
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(path));
     const at = line !== undefined ? new vscode.Position(Math.min(line, doc.lineCount) - 1, 0) : undefined;
     await vscode.window.showTextDocument(doc, { preview: false, ...(at ? { selection: new vscode.Range(at, at) } : {}) });
@@ -563,8 +567,8 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
     workspaceState: context.workspaceState,
     ui: paneUi,
     chatSettings: readChatSettings,
-    onStateChange: (pane) => {
-      if (group?.front === pane) showStatus(pane.chat.state);
+    onStateChange: () => {
+      if (group?.front) showStatus(group.front.chat.state);
     },
   });
   const panes = group;

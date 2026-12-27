@@ -611,7 +611,8 @@ class Bridge:
             params: Unused.
 
         Returns:
-            `findings` (`calu.doctor.local_findings` plus uv, tmux and screen, each as
+            `findings` (`calu.doctor.local_findings` without those of the other coding agents,
+            which no editor shows, plus uv, tmux and screen, each as
             `finding_json`), `database` (`{reachable, place, problem}`, and `needs` with the
             credential's name when only a password is missing), `server`
             (`{sessions_running, servers_running}`: the sessions of this host that say they
@@ -623,7 +624,7 @@ class Bridge:
             `locked` (a protected credential exists and no login is held: the editor asks
             for the one password, `ide.unlock`) and `unlocked` (the held logins' names).
         """
-        local = await anyio.to_thread.run_sync(doctor.local_findings, self.store)
+        local = await anyio.to_thread.run_sync(doctor.local_findings, self.store, False)
         programs = await anyio.to_thread.run_sync(program_findings)
 
         async def count(db: Db) -> tuple[int, int | None]:

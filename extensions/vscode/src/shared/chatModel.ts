@@ -1368,14 +1368,23 @@ export function linkBanner(state: ViewState): string | undefined {
  *       after the session said it stopped  $(shield) calu: session ended
  *     the server stopped        $(shield) calu: server stopped     (hint "server-stopped")
  *     nothing answers, server runs  $(shield) calu: session ended
+ *     decisions open in another folder  $(shield) calu: 3 waiting  (warning), whatever this one does
  *
- * @param state The view state.
+ * @param state The view state of the folder in view.
+ * @param elsewhere The window's other folders with the number of their open decisions.
  * @returns The text, the tooltip and whether it is a warning.
  */
-export function statusBarEntry(state: ViewState): StatusBarEntry {
+export function statusBarEntry(state: ViewState, elsewhere: readonly { folder: string; waiting: number }[] = []): StatusBarEntry {
   const open = ' Click to open the chat.';
   if (state.bridge.status === 'missing') {
     return { text: '$(shield) calu: not installed', tooltip: `calu was not found on this machine.${open}`, warning: false };
+  }
+  const others = elsewhere.filter((e) => e.waiting > 0);
+  if (others.length > 0) {
+    const here = transcriptEnded(state) ? 0 : openEscalationCount(state);
+    const total = others.reduce((sum, e) => sum + e.waiting, here);
+    const where = [...(here > 0 ? [`${here} here`] : []), ...others.map((e) => `${e.waiting} in ${e.folder}`)].join(', ');
+    return { text: `$(shield) calu: ${total} waiting`, tooltip: `${total === 1 ? 'A step waits' : `${total} steps wait`} for your decision: ${where}.${open}`, warning: true };
   }
   const waiting = openEscalationCount(state);
   const name = state.session.sessionId ? sessionTitle(state.sessions.list.find((s) => s.id === state.session.sessionId) ?? { id: state.session.sessionId, name: '', directory: state.session.workspace ?? '' }) : '';

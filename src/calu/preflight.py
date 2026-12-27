@@ -257,8 +257,8 @@ def honesty_warnings(config: Config, checkers: Collection[str] = ()) -> list[str
     The honesty checker (an extra checker of the edit route) and `honesty.mode` are set separately.
     With `honesty.judging` "edits" the honesty checker judges each edit (agent/records/PLAN.md
     D224). With the mode on and the checker disabled, no step is judged for honesty, no edit
-    verifies its file, and only the honesty review and a person's trust decide. With the
-    checker enabled and the mode off, its marks are dropped.
+    verifies its file, and only the honesty review and a person's trust decide. With the mode
+    off the checker does not run, enabled or not.
 
     With `honesty.judging` "units" the honesty review judges edits and the honesty checker is
     not asked about them (requirement 115), so a disabled checker is no half and gives no
@@ -270,8 +270,7 @@ def honesty_warnings(config: Config, checkers: Collection[str] = ()) -> list[str
             holds them.
 
     Returns:
-        One warning for each half that is missing, or an empty list when the two agree
-        (including both switched off, which is the default).
+        A warning if the mode is on and nothing judges the edits, else an empty list.
     """
     mode = config.honesty.mode
     enabled = "honesty" in set(checkers)
@@ -282,13 +281,6 @@ def honesty_warnings(config: Config, checkers: Collection[str] = ()) -> list[str
             "honesty review and `calu honesty trust` decide what counts as verified. Switch "
             "the checker on with `calu checker set honesty --enable`, or set honesty.mode to "
             "'off'."
-        ]
-    if mode == "off" and enabled:
-        return [
-            "the honesty checker is enabled but honesty.mode is 'off', so it runs on every "
-            "edit and its marks are thrown away -- a model call per edit for nothing. Set "
-            "honesty.mode to 'track' to keep the marks, or disable the checker with "
-            "`calu checker set honesty --disable`."
         ]
     return []
 

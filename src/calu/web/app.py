@@ -1879,11 +1879,13 @@ def _conversation_label(row: herd.ConversationRow) -> str:
         row: The conversation.
 
     Returns:
-        Its age, its coding agent, "running" or "started with claude" where that holds, and
-        the user's last message, shortened to 80 characters (the id is the option's value).
+        Its age, its coding agent, "running" or "started with claude" where that holds, its
+        name if it has one, and the user's last message, shortened to 80 characters (the id is
+        the option's value).
     """
     marks = [row.agent] if row.agent else []
     marks += ["running"] if row.running else ["started with claude"] if row.outside else []
+    marks += [row.name] if row.name else []
     text = " ".join(row.last_input.split()) or "(no message)"
     if len(text) > 80:
         text = text[:79] + "…"

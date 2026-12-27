@@ -71,3 +71,86 @@ describe.skipIf(!BROWSER)('the composer when a conversation is resumed', () => {
     expect(seen).toEqual([draft, draft, draft, draft, '', '', draft]);
   });
 });
+
+describe.skipIf(!BROWSER)('typing while a new session starts', () => {
+  it('goes to the new session, and Enter sends nothing to the old one', { timeout: PAGE_TIMEOUT }, async () => {
+    const event = (e: ViewEvent): unknown => ({ type: 'event', event: e });
+    const starting: ViewEvent = { method: 'ui.starting', params: { title: 'Starting a session', slow: false } };
+    const seen = (await inPage(
+      `await import('./webview/main');
+      const box = () => document.querySelector('textarea');
+      const type = (text) => { box().value = text; box().dispatchEvent(new InputEvent('input', { bubbles: true })); };
+      const enter = () => box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      send(input.start); await frame();
+      type('for the old one');
+      send(input.starting); await frame();
+      const out = [box().value];
+      type('for the new one'); enter(); await frame();
+      out.push(box().value);
+      send(input.attached); await frame();
+      out.push(box().value);
+      enter(); await frame();
+      send(input.back); await frame();
+      out.push(box().value);
+      return { out, sent: posted.filter((m) => m.type === 'send').map((m) => m.text) };`,
+      {
+        start: { type: 'reset', state: after(attach('s1', 'C1')) },
+        starting: event(starting),
+        attached: { type: 'reset', state: after(attach('s1', 'C1'), starting, attach('s2', null)) },
+        back: event(attach('s1', 'C1')),
+      },
+    )) as { out: string[]; sent: string[] };
+    expect(seen.out).toEqual(['for the old one', 'for the new one', 'for the new one', '']);
+    expect(seen.sent).toEqual(['for the new one']);
+  });
+});
+
+describe.skipIf(!BROWSER)('a step of a subagent that asks while the user writes', () => {
+  it('leaves the tab and the text, and comes into view when the composer is empty', { timeout: PAGE_TIMEOUT }, async () => {
+    const ask = (n: number): ViewEvent => ({ method: 'escalation.request', params: { escalation_id: `e${n}`, agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'make' }, reason: 'why', rendered: '' } });
+    const agent: ViewEvent = { method: 'agent.update', params: { agent_id: 'a1', description: 'Job', status: 'running' } };
+    const first = after(attach('s1', 'C1'), agent, ask(1));
+    const second = applyEvents(first, [ask(2)]);
+    expect(first.focus?.tab).toBe('a1');
+    const tabs = await inPage(
+      `await import('./webview/main');
+      const box = () => document.querySelector('textarea');
+      const tab = () => document.querySelector('[role="tab"][aria-selected="true"]')?.dataset.tab;
+      send(input.start); await frame();
+      box().focus(); box().value = 'half a sen'; box().dispatchEvent(new InputEvent('input', { bubbles: true }));
+      send(input.first); await frame();
+      const out = [tab(), box().value, box().disabled];
+      box().value = ''; box().dispatchEvent(new InputEvent('input', { bubbles: true }));
+      send(input.second); await frame();
+      return [...out, tab()];`,
+      { start: { type: 'reset', state: after(attach('s1', 'C1'), agent) }, first: { type: 'event', event: ask(1) }, second: { type: 'event', event: ask(2) } },
+    );
+    expect(second.focus?.seq).toBeGreaterThan(first.focus?.seq ?? 0);
+    expect(tabs).toEqual(['main', 'half a sen', false, 'a1']);
+  });
+});
+
+describe.skipIf(!BROWSER)('a menu that is higher than the room below its button', () => {
+  it('scrolls and leaves the button free, so that a double click chooses nothing', { timeout: PAGE_TIMEOUT }, async () => {
+    const seen = await inPage(
+      `const { openPopup } = await import('./webview/popup');
+      const style = document.createElement('style');
+      style.textContent = '.popup { position: fixed; overflow-y: auto; } .popup button { display: block; height: 40px; }';
+      document.head.append(style);
+      const out = [];
+      for (const top of [20, Math.round(innerHeight / 2), innerHeight - 40]) {
+        const button = document.createElement('button');
+        button.style.cssText = 'position: fixed; left: 10px; height: 20px; width: 80px; top: ' + top + 'px';
+        document.body.append(button);
+        const menu = document.createElement('div');
+        for (let i = 0; i < 60; i++) menu.append(document.createElement('button'));
+        openPopup('menu', menu, { anchor: button });
+        const box = document.querySelector('.popup').getBoundingClientRect();
+        const at = button.getBoundingClientRect();
+        out.push([box.bottom <= at.top || box.top >= at.bottom, box.top >= 0 && box.bottom <= innerHeight, box.height > 100]);
+      }
+      return out;`,
+    );
+    expect(seen).toEqual([[true, true, true], [true, true, true], [true, true, true]]);
+  });
+});

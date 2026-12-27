@@ -627,6 +627,8 @@ class ConversationRow:
     """The coding agent it runs on and stays on, by its name for people, e.g. "Claude Code", or
     by the stored name if this calu does not know the agent; "" from `conversations` and
     `with_transcripts`, which do not know it."""
+    name: str = ""
+    """The name a person gave the newest session of the conversation; "" for none."""
 
     def line(self, width: int = 100) -> str:
         """Return the conversation as one terminal line.
@@ -636,8 +638,8 @@ class ConversationRow:
 
         Returns:
             The age, the Claude session id, "running" if a process still has the
-            conversation, "outside calu" if calu has no record of it, and the last user
-            input on one line. Whitespace runs of the input
+            conversation, "outside calu" if calu has no record of it, the name if it has
+            one, and the last user input, on one line. Whitespace runs of the input
             are one space, and a character that is not printable (control characters, escape
             sequences) is shown as U+FFFD. The length is counted in characters, so a line
             with wide characters can be wider than `width` columns.
@@ -650,7 +652,7 @@ class ConversationRow:
             char if char.isprintable() else "\N{REPLACEMENT CHARACTER}"
             for char in " ".join(self.last_input.split())
         )
-        text = text or "(no user input stored)"
+        text = f"{self.name}: {text}" if self.name else text or "(no user input stored)"
         room = max(10, width - len(head))
         if len(text) > room:
             text = text[: room - 1] + "…"
@@ -691,7 +693,7 @@ async def conversations(
     """
     rows = await db.all(
         "WITH runs AS ("
-        "  SELECT s.id, s.claude_session_id, s.started_at, s.ended_at, s.last_seen"
+        "  SELECT s.id, s.claude_session_id, s.started_at, s.ended_at, s.last_seen, s.name"
         "    FROM sessions s JOIN hosts h ON h.id = s.host_id"
         "   WHERE s.directory = %s AND h.hostname = %s AND s.os_user = %s"
         "     AND s.claude_session_id IS NOT NULL),"
@@ -705,7 +707,8 @@ async def conversations(
         " started AS ("
         "  SELECT claude_session_id, max(started_at) AS last_start,"
         "         bool_or(ended_at IS NULL"
-        "                 AND last_seen > now() - make_interval(secs => %s)) AS running"
+        "                 AND last_seen > now() - make_interval(secs => %s)) AS running,"
+        "         (array_agg(name ORDER BY started_at DESC))[1] AS name"
         "    FROM runs GROUP BY claude_session_id)"
         " SELECT per.claude_session_id,"
         # The database measures the age, so a reader needs no clock of its own.
@@ -714,7 +717,7 @@ async def conversations(
         "                   WHERE s.claude_session_id = per.claude_session_id"
         "                     AND jsonb_array_length(s.user_inputs) > 0"
         "                   ORDER BY s.number DESC, s.run_started DESC LIMIT 1), ''),"
-        "        per.turns, started.running"
+        "        per.turns, started.running, started.name"
         "   FROM per JOIN started USING (claude_session_id)"
         "  ORDER BY greatest(per.last_turn, started.last_start) DESC, per.claude_session_id"
         "  LIMIT %s",
@@ -723,7 +726,7 @@ async def conversations(
     return [
         # The user's own words, where calu wrapped the message for a subagent.
         dataclasses.replace(found, last_input=own_words(found.last_input))
-        for found in (ConversationRow(*row) for row in rows)
+        for found in (ConversationRow(*row[:-1], name=row[-1]) for row in rows)
     ]
 
 

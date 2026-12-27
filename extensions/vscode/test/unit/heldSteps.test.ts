@@ -197,6 +197,11 @@ describe('status bar item', () => {
     expect(statusBarEntry(busy).text).toBe('$(shield) calu: working');
     const waiting = applyEvents(busy, [use('b1', null), escalate('b1', null)]);
     expect(statusBarEntry(waiting)).toMatchObject({ text: '$(shield) calu: 1 waiting', warning: true });
+    // A step that waits in another folder of the window counts, whatever the folder in view does.
+    const elsewhere = [{ folder: 'web', waiting: 2 }, { folder: 'docs', waiting: 0 }];
+    expect(statusBarEntry(busy, elsewhere)).toEqual({ text: '$(shield) calu: 2 waiting', tooltip: '2 steps wait for your decision: 2 in web. Click to open the chat.', warning: true });
+    expect(statusBarEntry(waiting, elsewhere)).toMatchObject({ text: '$(shield) calu: 3 waiting', tooltip: '3 steps wait for your decision: 1 here, 2 in web. Click to open the chat.' });
+    expect(statusBarEntry(busy, [{ folder: 'docs', waiting: 0 }]).text).toBe('$(shield) calu: working');
     const lost = applyEvents(busy, [{ method: 'ui.link', params: { state: 'lost', message: 'gone' } }]);
     expect(statusBarEntry(lost).text).toBe('$(shield) calu: connection lost');
   });

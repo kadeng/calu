@@ -269,6 +269,8 @@ class SessionStore(Protocol):
     async def set_claude_session(self, claude_session_id: str, model: str | None = None) -> None:
         """Record Claude Code's own session id (and model) once it is known.
 
+        A session without a name takes over the name of the last one that had the conversation.
+
         Args:
             claude_session_id: The id Claude Code reports.
             model: The Claude model of the session, or None to leave it unchanged.
@@ -1043,8 +1045,13 @@ class DatabaseSessionStore:
             psycopg.Error: On database errors.
         """
         await self._db.execute(
-            "UPDATE sessions SET claude_session_id = %s, model = coalesce(%s, model) WHERE id = %s",
-            (claude_session_id, model, self._require_session()),
+            # A resumed conversation runs in a new row, which takes over the name of the last one.
+            "UPDATE sessions s SET claude_session_id = %s, model = coalesce(%s, model),"
+            " name = CASE WHEN s.name <> '' THEN s.name ELSE"
+            "  coalesce((SELECT p.name FROM sessions p WHERE p.claude_session_id = %s"
+            "            AND p.id <> s.id ORDER BY p.started_at DESC LIMIT 1), '') END"
+            " WHERE s.id = %s",
+            (claude_session_id, model, claude_session_id, self._require_session()),
         )
 
     async def set_fork_origin(self, claude_session_id: str, before_turn: int | None) -> None:

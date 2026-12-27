@@ -132,7 +132,7 @@ export function goneSession(entry: SessionEntry, running: string | null): GoneSe
 function storedPick(c: StoredConversation): SessionPick {
   return {
     separator: false,
-    label: oneLine(c.last_input) || '(no user input)',
+    label: [c.name ? oneLine(c.name) : '', oneLine(c.last_input)].filter(Boolean).join(': ') || '(no user input)',
     description: `${c.agent ? `${c.agent} · ` : ''}${c.turns} turn${c.turns === 1 ? '' : 's'} · ${formatAge(c.age_s)}`,
     detail: `${c.claude_session_id}${c.outside ? ' · started without calu' : ''}`,
     choice: { kind: 'stored', claudeSessionId: c.claude_session_id },

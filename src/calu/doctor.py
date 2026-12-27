@@ -953,18 +953,19 @@ def harness_findings() -> list[Finding]:
     return found
 
 
-def local_findings(store: CredentialStore) -> list[Finding]:
+def local_findings(store: CredentialStore, harnesses: bool = True) -> list[Finding]:
     """Collect everything that needs no password.
 
     Args:
         store: The credential store.
+        harnesses: As for `machine_findings`.
 
     Returns:
         The tool, permission-mode, harness, credential, self-approval, place-file, key,
         key-value, directory and web-interface findings, in that order (`machine_findings`
         around `store_findings`).
     """
-    machine = machine_findings()
+    machine = machine_findings(harnesses)
     cut = next(
         (i for i, finding in enumerate(machine) if finding.name == "socket directory"),
         len(machine),
@@ -994,11 +995,15 @@ def store_findings(store: CredentialStore) -> list[Finding]:
     ]
 
 
-def machine_findings() -> list[Finding]:
+def machine_findings(harnesses: bool = True) -> list[Finding]:
     """Collect what is asked of the machine and of Claude Code's own settings.
 
     After `calu.asuser.enter` these are answered as the user Claude Code runs as: the
     programs are started as that user, and the settings files are that user's.
+
+    Args:
+        harnesses: Whether to ask what the coding agents besides Claude Code lack. calu's own
+            agent answers that with its model library, whose import takes seconds.
 
     Returns:
         A note if calu's program files can be changed without root (not after `enter`, where
@@ -1010,7 +1015,7 @@ def machine_findings() -> list[Finding]:
         *([Finding("installation", False, "belongs to your own user", own)] if own else []),
         *tool_findings(),
         *permission_mode_findings(),
-        *harness_findings(),
+        *(harness_findings() if harnesses else []),
         *directory_findings(),
         *extra_findings(),
     ]

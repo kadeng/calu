@@ -544,7 +544,7 @@ async def sessions_view(db: Db, workspace: Path, every_host: bool = False) -> di
         `session_json`, those of the workspace first, then the newest first. `stored`: at
         most `STORED_LIMIT` conversations of the workspace, of this host and OS user, those
         that only Claude Code's own transcripts know included, the freshest first, each
-        `{claude_session_id, last_input, turns, age_s, running, outside, agent}`.
+        `{claude_session_id, last_input, turns, age_s, running, outside, agent, name}`.
 
     Raises:
         psycopg.Error: On database errors.

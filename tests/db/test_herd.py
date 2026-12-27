@@ -1288,3 +1288,45 @@ async def test_a_checker_run_counts_once_when_its_step_has_two_escalations(db_ur
         assert slow.median_ms == 100, "the run with two escalations weighed twice"
     finally:
         await owner.close()
+
+
+async def test_a_resumed_conversation_keeps_its_name(db_url: str) -> None:
+    """Each run of a conversation has a row of its own. The name was given to find the
+    conversation again, and it was gone after a restart of the server (2026-12-27). The list
+    of stored conversations shows it."""
+    owner = await connect(db_url)
+    db = Db(owner)
+    try:
+        await setup(owner, db_url, "test:model")
+
+        async def run(conversation: str) -> str:
+            """Store a run of a conversation with one turn, and return its row's id."""
+            store = DatabaseSessionStore(db)
+            session_id = await store.start(
+                SessionIdentity(hostname="box", os_user="u", directory="/w", pid=7)
+            )
+            await store.set_claude_session(conversation)
+            await store.save_turn(TurnRecord(index=1, user_inputs=["fix the parser"]))
+            return session_id
+
+        async def name_of(session_id: str) -> str:
+            """Return the stored name of a session."""
+            return str(await db.scalar("SELECT name FROM sessions WHERE id = %s", (session_id,)))
+
+        first = await run("c1")
+        await herd.rename_session(db, first, "Näme")
+        second = await run("c1")
+        assert await name_of(second) == "Näme"
+        assert await name_of(await run("c2")) == ""
+        (row,) = [
+            one
+            for one in await herd.conversations(db, "/w", "box", "u")
+            if one.claude_session_id == "c1"
+        ]
+        assert row.name == "Näme" and "Näme: fix the parser" in row.line()
+
+        # The name somebody took away stays away.
+        await herd.rename_session(db, second, "")
+        assert await name_of(await run("c1")) == ""
+    finally:
+        await owner.close()

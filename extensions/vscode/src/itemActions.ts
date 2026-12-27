@@ -57,6 +57,23 @@ function atLine(line: number): vscode.TextDocumentShowOptions {
 }
 
 /**
+ * Check that a file is still there, before an editor is opened for it.
+ *
+ * @param uri The file.
+ * @returns A promise that resolves if it exists, or if that cannot be told.
+ * @throws (rejects) Error "<name> does not exist any more" if it is gone.
+ */
+export async function requireFile(uri: vscode.Uri): Promise<void> {
+  try {
+    await vscode.workspace.fs.stat(uri);
+  } catch (error) {
+    if (error instanceof vscode.FileSystemError && error.code === 'FileNotFound') {
+      throw new Error(`${uri.path.split('/').pop()} does not exist any more.`);
+    }
+  }
+}
+
+/**
  * Run a context-menu action of a tool item.
  *
  * Side effects: opens editors or a diff editor, or writes to the clipboard.
@@ -85,6 +102,7 @@ export async function runItemAction(
       return;
     case 'openFileAtEdit': {
       const uri = vscode.Uri.joinPath(folder.uri, ...task.path.split('/'));
+      await requireFile(uri);
       await vscode.window.showTextDocument(uri, atLine(task.line));
       return;
     }

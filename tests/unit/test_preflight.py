@@ -365,7 +365,8 @@ def test_enforced_honesty_without_any_commit_is_warned_about(tmp_path: Path):
 
 
 def test_honesty_switched_on_by_halves_is_warned_about():
-    """D90: each half without the other is silent, which is the worst misconfiguration."""
+    """D90: a mode without the checker is silent, which is the worst misconfiguration. The
+    checker without a mode does not run, so there is nothing to say."""
     off = Config()
     assert preflight.honesty_warnings(off, []) == [], "both off is the default, not a problem"
     assert preflight.honesty_warnings(off, ["command", "edit"]) == []
@@ -383,10 +384,7 @@ def test_honesty_switched_on_by_halves_is_warned_about():
     assert "the honesty checker is disabled" in said
     assert "calu checker set honesty --enable" in said
 
-    # The checker without a mode: a model call per edit whose answer is thrown away.
-    (wasted,) = preflight.honesty_warnings(off, ["command", "edit", "honesty"])
-    assert "thrown away" in wasted
-    assert "'track'" in wasted
+    assert preflight.honesty_warnings(off, ["command", "edit", "honesty"]) == []
 
     # The two agreeing is quiet, in both directions.
     assert preflight.honesty_warnings(enforcing, ["edit", "honesty"]) == []

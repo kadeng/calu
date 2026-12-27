@@ -834,7 +834,8 @@ class StepGate:
                 review that gathers the changes of some time (`honesty.judging` "units",
                 requirement 115). The honesty checker of a route then does not run: no
                 step waits for an honesty judgement, and a change is judged once with the
-                changes around it. Read at each step. Default: never.
+                changes around it. Also true while honesty is off. Read at each step.
+                Default: never.
         """
         self._honesty_by_review = honesty_by_review
         self._checker_root = checker_root

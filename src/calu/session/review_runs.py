@@ -313,6 +313,19 @@ def _judges_units(session: Session) -> bool:
     )
 
 
+def _no_honesty_per_edit(session: Session) -> bool:
+    """Say whether the honesty checker is left out of the checkers of an edit.
+
+    Args:
+        session: The session.
+
+    Returns:
+        True with `honesty.mode` "off", where nobody would read its marks, and while changed
+        files are judged from the queue (`_judges_units`).
+    """
+    return session.config.honesty.mode == "off" or _judges_units(session)
+
+
 async def _note_change(session: Session, roots: Collection[Path]) -> None:
     """Have the changed files of some checkouts reviewed in the background.
 

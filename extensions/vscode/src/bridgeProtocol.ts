@@ -199,6 +199,8 @@ export interface StoredConversation {
   outside: boolean;
   /** The coding agent it runs on and stays on, e.g. "Claude Code"; absent from an older calu. */
   agent?: string;
+  /** The name a person gave its newest session, "" for none; absent from an older calu. */
+  name?: string;
 }
 
 /** Result of `ide.sessions`. */
