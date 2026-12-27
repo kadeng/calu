@@ -651,9 +651,41 @@ async def test_triage_keeps_a_step_that_somebody_else_decided_until_the_person_g
     assert answered[0].endswith("/2/resolve")
 
 
+async def test_a_letter_of_an_answer_does_not_skip_a_question_that_was_answered_elsewhere(
+    page: Any, base: str
+) -> None:
+    """ "s" goes on to the next step, but not while it is typed into the answer's field."""
+    question = {"question": "Which greeting?", "options": [{"label": "Hello"}]}
+    waiting = [
+        {
+            "id": 1,
+            "where": "box:/w",
+            "reason": "a question",
+            "questions": [question],
+            "session_url": "/",
+            "created_at": "2026-12-27T12:00:00",
+            "complete": True,
+        }
+    ]
+    await page.route(
+        "**/api/escalations**", lambda route: route.fulfill(json={"escalations": waiting})
+    )
+    await page.goto(f"{base}/triage")
+    await page.locator("input.own-answer").type("Good day")
+    waiting.clear()
+    await page.wait_for_selector("text=decided elsewhere")
+    await page.locator("input.own-answer").type("s, sir")
+    assert await page.input_value("input.own-answer") == "Good days, sir"
+    await page.keyboard.press("Enter")
+    assert "decided elsewhere" in await page.inner_text("#current")
+    await page.locator("input.own-answer").evaluate("field => field.blur()")
+    await page.keyboard.press("s")
+    await page.wait_for_selector("text=Nothing is waiting")
+
+
 async def test_arc_keeps_what_is_typed_while_a_line_is_on_its_way(page: Any, base: str) -> None:
     """The field was emptied when the answer came, with the next line already in it. The lines
-    go out in their order, and one that was refused comes back."""
+    go out in their order. One that was refused comes back with those behind it."""
     channel = {"channel": "#dev", "topic": "", "enabled": True, "messages": [], "members": []}
     view = {**channel, "channels": [{"name": "#dev", "unread": 0}]}
     lines: list[str] = []
@@ -682,11 +714,14 @@ async def test_arc_keeps_what_is_typed_while_a_line_is_on_its_way(page: Any, bas
     await page.press("#arc-line", "Enter")
     await page.fill("#arc-line", "/nope")
     await page.press("#arc-line", "Enter")
-    await page.fill("#arc-line", "third, not sent yet")
+    await page.fill("#arc-line", "behind it")
+    await page.press("#arc-line", "Enter")
+    await page.fill("#arc-line", "not sent yet")
     with anyio.fail_after(10):
         while len(lines) < 3:
             await anyio.sleep(0.05)
     assert lines == ["first", "second", "/nope"]
     await page.wait_for_function(
-        "document.getElementById('arc-line').value === '/nope third, not sent yet'"
+        "document.getElementById('arc-line').value === '/nope behind it not sent yet'"
     )
+    assert lines == ["first", "second", "/nope"]

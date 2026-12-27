@@ -17,8 +17,6 @@
   const { visible, questionForm } = window.caluShared;
   // The key of this browser's login (login.js). A WebSocket cannot carry a header, so the key
   // travels as an offered subprotocol; the server answers with the other one, "calu".
-  let key = "";
-  try { key = localStorage.getItem("calu-key") || ""; } catch (e) { /* storage blocked */ }
   let socket = null;
   const el = (id) => document.getElementById(id);
   const stream = el("stream");
@@ -1160,6 +1158,7 @@
   function attach() {
     retryTimer = null;
     el("retry").hidden = true;
+    const key = window.caluShared.loginKey();
     socket = key ? new WebSocket(address, ["calu", `calu.key.${key}`]) : new WebSocket(address);
     socket.onmessage = onMessage;
     socket.onclose = () => {

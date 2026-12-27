@@ -291,7 +291,7 @@ select.pill option {
 .quiet-button.honesty.clean { color: var(--calu-accent-text); }
 .quiet-button.honesty.open { color: var(--calu-warn); }
 .quiet-button.honesty.review { color: var(--vscode-foreground); }
-.header-row.quick select.pill { flex: 1 1 11em; }
+.header-row.quick select.pill { flex: 1 1 11em; max-width: 16em; }
 
 .banner {
   margin-top: 4px;
@@ -1004,16 +1004,10 @@ a.tool-head.file-link { flex: 0 1 auto; margin-right: auto; color: var(--vscode-
   min-width: 0;
   padding: 2px 5px 5px 6px;
 }
-/* Model, effort and the context meter; in a narrow view the buttons wrap to a second row. */
-.footer-slot {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  flex: 1 1 auto;
-  font-size: 0.9em;
-}
-.footer-slot select.pill { flex: 0 1 auto; max-width: 9em; }
+/* Model, effort and the context meter. They have no box of their own, so that in a narrow view
+   each of them wraps with the buttons to the next row before a select is cut. */
+.footer-slot { display: contents; font-size: 0.9em; }
+.footer-slot select.pill { flex: 0 1 auto; min-width: 0; max-width: 13em; }
 .composer-buttons {
   display: flex;
   align-items: center;

@@ -303,7 +303,7 @@ def test_a_search_reads_only_what_the_rules_were_shown(searched: Path) -> None:
     assert find_lines(searched, "src", "*.py", "TOKEN") == (True, "src/a.py:2:TOKEN = 'mine'")
     assert find_lines(searched, "src/b.txt", "", "TOKEN") == (True, "src/b.txt:1:TOKEN in text")
     assert find_files(searched, ".", "*.py") == (True, "src/a.py")
-    shown = {path.relative_to(searched).as_posix() for path in searched_files(searched).files}
+    shown = {Path(path).relative_to(searched).as_posix() for path in searched_files(searched).files}
     assert set(find_files(searched, ".", "")[1].splitlines()) <= shown
 
     done, said = find_lines(searched, ".", "", "(")

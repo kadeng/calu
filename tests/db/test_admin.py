@@ -132,7 +132,12 @@ async def test_configuration_values_are_merged_validated_and_reloaded(db_url: st
 
         left = await admin.unset_setting(db, "claude.effort")
         assert left == {"claude": {"model": "sonnet"}, "context": {"narrate": False}}
-        assert await admin.unset_setting(db, "nothing.here") == left
+        assert await admin.unset_setting(db, "claude.effort") == left, "it was not set"
+        # A misspelled key looked like a removed value. One that an earlier calu stored can go.
+        with pytest.raises(admin.AdminError, match="the configuration has no nothing"):
+            await admin.unset_setting(db, "nothing.here")
+        await db.execute("""UPDATE config SET value = value || '{"nothing": {"here": 1}}'""")
+        assert "nothing" not in await admin.unset_setting(db, "nothing")
     finally:
         await conn.close()
 

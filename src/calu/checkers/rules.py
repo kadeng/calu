@@ -553,7 +553,9 @@ class Rules:
                             f"search or an unknown directory; the rules cannot tell which files "
                             f"it {used.kind}s."
                         )
-                    elif not self._check_path(candidate, used.kind, used.via, outcome):
+                    elif not self._check_path(
+                        candidate, used.kind, used.via, outcome, decoys=not used.left_out
+                    ):
                         all_allowed = False
         else:
             tool = call.name
@@ -686,7 +688,9 @@ class Rules:
             return True
         return False
 
-    def _check_path(self, path: Path, kind: str, via: str, outcome: RuleOutcome) -> bool:
+    def _check_path(
+        self, path: Path, kind: str, via: str, outcome: RuleOutcome, *, decoys: bool = True
+    ) -> bool:
         """Check one path against the read or write lists.
 
         Args:
@@ -695,6 +699,8 @@ class Rules:
             via: Where the path came from, for messages (e.g. "redirect >").
             outcome: Collects the `ask` reason of a deny match. A path on no allow list adds
                 nothing.
+            decoys: False skips the rule for decoy paths, for a word that seems to say what the
+                command leaves out (`ShellPath.left_out`). Every other rule applies.
 
         Returns:
             True if the path matches no deny rule, and matches the allow list or is read because
@@ -702,7 +708,7 @@ class Rules:
         """
         shown = self.display(path)
         matched = self.match_form(path)
-        rule = self._deny_rule(path, kind)
+        rule = self._deny_rule(path, kind, decoys=decoys)
         if rule is not None:
             outcome.ask.append(
                 f"{'Reading' if kind == 'read' else 'Writing'} `{shown}` ({via}) matches the deny "
@@ -868,9 +874,8 @@ class Rules:
                 named_ignored=spec.named_ignored,
             )
             globs = [g.lower() for g in spec.globs] if spec.ignore_case else spec.globs
-            denied = self._read_denied_among(
-                listed.files, decoys=self._aims_at_decoys(directory, globs)
-            )
+            aims = not used.left_out and self._aims_at_decoys(directory, globs)
+            denied = self._read_denied_among(listed.files, decoys=aims)
             if denied:
                 shown = ", ".join(f"`{name}`" for name in denied[:5])
                 more = f" and {len(denied) - 5} more" if len(denied) > 5 else ""
@@ -920,7 +925,7 @@ class Rules:
         named = (form for glob in globs if not glob.startswith("!") for form in expand_braces(glob))
         return bool(_DECOY.search(directory.as_posix())) or any(map(_DECOY_FILTER.search, named))
 
-    def _read_denied_among(self, paths: Iterable[Path], *, decoys: bool = True) -> list[str]:
+    def _read_denied_among(self, paths: Iterable[str], *, decoys: bool = True) -> list[str]:
         """Choose the files of a search or an upload that a read deny rule covers.
 
         Args:
@@ -934,30 +939,37 @@ class Rules:
             The covered ones, as `display` shows them.
         """
         private = calu_private_dirs()
+        rules = [*BUILT_IN_READ_DENY] if self.built_in.calu_files else []
+        may_match = _any_of([*rules, *self.lists("read-deny")[0]])
         forms: dict[str, tuple[bool, str]] = {}
         denied: list[str] = []
-        for path in paths:
-            text = str(path)
-            parent, name = os.path.split(text)
+        for text in paths:
+            parent, _, name = text.rpartition("/")
             # What takes the time is asked once per directory: whether it lies in one of calu's
             # own, with links followed, and its matching form. A link among the files can lead
             # elsewhere, so it is looked at by itself.
             if parent not in forms:
-                directory = Path(parent)
+                directory = Path(parent or "/")
                 own = self.built_in.calu_files and (
                     built_in_path_rule(directory, private) is not None
                 )
                 forms[parent] = (own, self.match_form(directory))
             inside, form = forms[parent]
-            named = decoys or not _DECOY_FILE.search(text)
+            decoy = "." + COVER in text
+            named = decoys or not (decoy and _DECOY_FILE.search(text))
+            shown = name if form == "." else f"{form.rstrip('/')}/{name}"
             if (
                 inside
-                or self._deny_pattern(
-                    name if form == "." else f"{form.rstrip('/')}/{name}", "read", named
+                or (
+                    (decoy or may_match is None or may_match.search(shown))
+                    and self._deny_pattern(shown, "read", named)
                 )
-                or (os.path.islink(text) and self._deny_rule(path, "read", private, decoys=named))
+                or (
+                    os.path.islink(text)
+                    and self._deny_rule(Path(text), "read", private, decoys=named)
+                )
             ):
-                denied.append(self.display(path))
+                denied.append(self.display(Path(text)))
         return denied
 
     def in_trace_directory(self, path: Path) -> bool:
@@ -1168,6 +1180,26 @@ class Rules:
         if not is_inside(path, self.workspace):
             return path.as_posix()
         return str(path)[len(str(self.workspace)) :].lstrip("/") or "."
+
+
+def _any_of(rules: Sequence[Rule]) -> re.Pattern[str] | None:
+    """Join the patterns of some rules into one, to rule out most texts with a single search.
+
+    Args:
+        rules: The rules.
+
+    Returns:
+        A pattern that is found in a text if and only if one of the rules' patterns is; None if
+        they cannot be joined: one has flags, or refers to a group by its number or name, which
+        would be another one in the joined pattern; or there is no rule.
+    """
+    patterns = [rule.pattern for rule in rules]
+    plain = re.compile(r"").flags
+    if not patterns or any(
+        p.flags != plain or re.search(r"\\[1-9]|\(\?P|\(\?\(", p.pattern) for p in patterns
+    ):
+        return None
+    return re.compile("|".join(f"(?:{p.pattern})" for p in patterns))
 
 
 def _first_match(rules: list[Rule] | tuple[Rule, ...], text: str) -> Rule | None:

@@ -43,6 +43,8 @@ class Outcome:
     """The result of a request that reads something."""
     unsupported: bool = False
     """True if the session does not know the request (an older calu)."""
+    cut_off: bool = False
+    """True if there was no connection, or it closed before the answer came."""
 
 
 class Actions:
@@ -73,7 +75,7 @@ class Actions:
         """
         connection = self.link.connection
         if connection is None:
-            return Outcome(False, NOT_ATTACHED)
+            return Outcome(False, NOT_ATTACHED, cut_off=True)
         try:
             data = await connection.request(method, params or {})
             return Outcome(True, data=data if method in VERBATIM else visible_in(data))
@@ -84,7 +86,7 @@ class Actions:
                 )
             return Outcome(False, visible(str(error.error.get("message") or error)))
         except ConnectionError as error:
-            return Outcome(False, f"not sent: {visible(str(error))}")
+            return Outcome(False, f"not sent: {visible(str(error))}", cut_off=True)
 
     async def send(self, text: str, target: str = MAIN, delivery: str = "queued") -> Outcome:
         """Send a chat message (`chat.send`).

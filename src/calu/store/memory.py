@@ -158,6 +158,9 @@ class MemorySessionStore:
         """
         self.fork_origin = (claude_session_id, before_turn)
 
+    async def keep_name(self) -> None:
+        """Do nothing: this store knows one session and no names."""
+
     async def set_claude_session(self, claude_session_id: str, model: str | None = None) -> None:
         """Record Claude Code's session id and model.
 

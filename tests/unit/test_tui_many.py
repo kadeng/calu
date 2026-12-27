@@ -671,6 +671,32 @@ async def test_a_message_typed_into_a_stopped_session_reaches_its_new_row(delay:
         assert run.app.held == ["a held draft"] and run.composer == ""
 
 
+async def test_a_message_the_session_refused_is_not_sent_by_a_later_restart() -> None:
+    """The start works and the session refuses the message: it goes back into the composer, before
+    what was typed meanwhile, and is the user's to send."""
+
+    class Refusing(FakeSession):
+        async def handle(self, method: str, params: dict[str, Any]) -> Any:
+            if method == "chat.send":
+                raise self._refuse("too long")
+            return await super().handle(method, params)
+
+    session = Refusing()
+    async with running("stopped", session=session) as run:
+        await run.type("go on with the tests")
+        await run.press("enter")
+        await run.pilot.pause(0.2)
+        assert run.composer == "go on with the tests"
+        run.app.composer.set_text("")
+        await session.emit("session.state", {"state": "stopped"})
+        session.calu_session_id = "calu-8e52"
+        await session.emit("session.state", {"state": "idle"})
+        await run.pilot.pause(0.2)
+        session.drop(CLOSE_TOKEN_REVOKED, ENDED_WITH_SESSION)
+        await run.pilot.pause(0.2)
+        assert run.app.carry == Carry()
+
+
 async def test_text_being_typed_goes_along_when_another_client_restarts_the_session() -> None:
     """The user did nothing here, so nothing of theirs may go."""
     session = FakeSession()

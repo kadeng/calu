@@ -2319,8 +2319,16 @@ async def test_a_decision_that_comes_too_late_is_said_and_its_note_is_shown(db_u
         async with await client_for(db) as client:
             late = await client.post(
                 f"/escalations/{escalation}/resolve",
-                data={"decision": "deny", "note": "never <b>push</b>", "back": "/escalations"},
+                data={
+                    "decision": "deny",
+                    "note": "never <b>push</b>",
+                    "back": "/escalations",
+                    # The rule belongs to the decision: it must not count without it.
+                    "create_rule": "1",
+                    "rule": "Claude may push.",
+                },
             )
+            assert await db.scalar("SELECT count(*) FROM temporary_rules") == 0
             assert late.status_code == 409
             assert "was not recorded" in late.text and "allowed already" in late.text
             assert "never &lt;b&gt;push&lt;/b&gt;" in late.text
@@ -2344,7 +2352,28 @@ async def test_an_entry_deleted_in_the_editor_of_the_tool_routes_is_gone(db_url:
             await client.post("/settings", data={"tool_routes": '{"WebSearch": "deny"}'})
             assert await admin.settings(db) == {"tool_routes": {"WebSearch": "deny"}}
             await client.post("/settings", data={"tool_routes": "{}"})
-            assert not (await admin.settings(db)).get("tool_routes")
+            assert await admin.settings(db) == {}, "nothing is stored, not an empty object"
+
+            # In a project the entries are added to the global ones: the editor shows both, and a
+            # global one cannot be deleted there.
+            await admin.add_project(db, "demo")
+            await admin.set_setting(db, "tool_routes", {"WebFetch": "allow"})
+            page = "/settings?project=demo"
+            kept = await client.post(page, data={"tool_routes": '{"WebSearch": "deny"}'})
+            assert "a project cannot remove it" in kept.text
+            assert "tool_routes" not in await admin.settings(db, "demo")
+            both = '{"WebFetch": "deny", "WebSearch": "deny"}'
+            await client.post(page, data={"tool_routes": both})
+            await admin.set_setting(db, "tool_routes", {"LSP": "deny"})
+            field = next(
+                field
+                for pane in web_settings.panes(await web_settings.load(db, "demo"))
+                for group in pane.groups
+                for field in group.fields
+                if field.name == "tool_routes"
+            )
+            assert field.value == {"LSP": "deny", "WebFetch": "deny", "WebSearch": "deny"}
+        await admin.unset_setting(db, "tool_routes")
         # The command line adds to an object. An empty one would do nothing and says so.
         await admin.set_setting(db, "tool_routes", {"WebFetch": "allow"})
         with pytest.raises(admin.AdminError, match="calu config unset tool_routes"):

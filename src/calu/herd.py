@@ -446,7 +446,8 @@ async def outlived_by_server(db: Db, session_id: str) -> bool:
 
     Returns:
         True if a server that was there when the session started has the session's process and
-        is alive. False for a `calu run` session and for a server that has ended.
+        is alive. False for a `calu run` session, for a server that has ended, and where the
+        process cannot be looked at from here.
 
     Raises:
         psycopg.Error: On database errors.
@@ -454,12 +455,18 @@ async def outlived_by_server(db: Db, session_id: str) -> bool:
     # The start times tell a server from a later one that got the same pid, as in a container.
     rows = await db.all(
         "SELECT x.pid, x.machine FROM sessions x"
-        " JOIN servers s ON s.pid = x.pid AND s.machine IS NOT DISTINCT FROM x.machine"
+        " JOIN servers s ON s.pid = x.pid AND s.machine = x.machine"
         " WHERE x.id = %s::uuid AND s.started_at <= x.started_at AND calu_server_live(s)",
         (session_id,),
     )
     this = machine.here()
-    return any(not process_gone(pid, recorded, this) for pid, recorded in rows)
+    for pid, recorded in rows:
+        # Only a process of this process table can be asked whether it lives. A container that was
+        # killed and started again has another one, and its server's row looks alive for a while.
+        where = machine.Machine.parse(recorded)
+        if where is not None and this.relation(where) == "same" and process_exists(pid):
+            return True
+    return False
 
 
 async def dormant_session(
@@ -549,7 +556,8 @@ async def rename_session(db: Db, session_id: str, name: str) -> str:
     """Give a session a name, or take its name away.
 
     Side effect: writes `sessions.name`. The name is for people who watch several sessions;
-    the session itself does not read it.
+    the session itself does not read it. "" also takes the name from the earlier runs of the
+    conversation, from which the next one would take it over (`SessionStore.keep_name`).
 
     Args:
         db: A connection of the user login or the owner.
@@ -578,6 +586,12 @@ async def rename_session(db: Db, session_id: str, name: str) -> str:
     )
     if row is None:
         raise LookupError(f"no session with id {session_id}")
+    if not cleaned:
+        await db.execute(
+            "UPDATE sessions p SET name = '' FROM sessions s"
+            " WHERE s.id = %s::uuid AND p.claude_session_id = s.claude_session_id",
+            (session_id,),
+        )
     return str(row[0])
 
 
@@ -628,7 +642,7 @@ class ConversationRow:
     by the stored name if this calu does not know the agent; "" from `conversations` and
     `with_transcripts`, which do not know it."""
     name: str = ""
-    """The name a person gave the newest session of the conversation; "" for none."""
+    """The name a person gave the conversation's newest session with one; "" for none."""
 
     def line(self, width: int = 100) -> str:
         """Return the conversation as one terminal line.
@@ -708,7 +722,8 @@ async def conversations(
         "  SELECT claude_session_id, max(started_at) AS last_start,"
         "         bool_or(ended_at IS NULL"
         "                 AND last_seen > now() - make_interval(secs => %s)) AS running,"
-        "         (array_agg(name ORDER BY started_at DESC))[1] AS name"
+        "         coalesce((array_agg(name ORDER BY started_at DESC)"
+        "                    FILTER (WHERE name <> ''))[1], '') AS name"
         "    FROM runs GROUP BY claude_session_id)"
         " SELECT per.claude_session_id,"
         # The database measures the age, so a reader needs no clock of its own.
@@ -1952,10 +1967,12 @@ async def step_stats(db: Db, since_days: int | None = None) -> StepStats:
     row = await db.one(
         "WITH s AS ("
         "  SELECT st.rules_outcome,"
-        "   EXISTS (SELECT 1 FROM checker_runs c WHERE c.step_id = st.id) AS checked,"
-        "   EXISTS (SELECT 1 FROM escalations e WHERE e.step_id = st.id) AS escalated,"
+        "   c.step_id IS NOT NULL AS checked, e.step_id IS NOT NULL AS escalated,"
         "   (extract(epoch FROM (st.decided_at - st.created_at)) * 1000)::int AS gate_ms"
         "  FROM steps st"
+        # Joined, not asked per step: with all steps of a database that took minutes.
+        "  LEFT JOIN (SELECT DISTINCT step_id FROM checker_runs) c ON c.step_id = st.id"
+        "  LEFT JOIN (SELECT DISTINCT step_id FROM escalations) e ON e.step_id = st.id"
         f"  WHERE {window.format(col='st.created_at')}"
         ")"
         "SELECT count(*)::int,"

@@ -102,8 +102,15 @@ def inline(text: str, limit: int | None = 200) -> str:
     """
     if limit is not None:
         text = text[: limit * 4 + 16]  # bound the work; white space can only shrink it further
-    kept = "".join(ch for ch in text if ch.isspace() or unicodedata.category(ch)[0] != "C")
-    joined = _BOLD.sub("*", " ".join(kept.split()))
+    # White space first, then the words: nearly every word is printable, which one call tells. The
+    # whole context of the checkers passes here at each step.
+    words = (
+        word
+        if word.isprintable()
+        else "".join(c for c in word if unicodedata.category(c)[0] != "C")
+        for word in text.split()
+    )
+    joined = _BOLD.sub("*", " ".join(word for word in words if word))
     if limit is not None and len(joined) > limit:
         joined = joined[: max(limit - 4, 0)] + " ..."
     return joined

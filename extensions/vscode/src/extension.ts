@@ -419,8 +419,9 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
   /**
    * Open a link from rendered Markdown. http(s) links open in the browser. Relative links open
    * as files of the pane's root folder (a trailing ":<line>", "#L<line>" or "#<line>" puts the
-   * cursor there, `linkTarget`; a line below 1 leaves the cursor where it is). Other schemes and
-   * paths outside the folder are ignored.
+   * cursor there, `linkTarget`; a line below 1 leaves the cursor where it is). Other schemes are
+   * ignored. A link that cannot be opened, such as one to a deleted file or to a path outside the
+   * folder, is logged and shows a warning.
    *
    * @param pane The pane whose chat shows the link.
    * @param href The link target (untrusted).
@@ -440,6 +441,7 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
       await openFile(vscode.Uri.joinPath(folder.uri, ...rel.split('/')).fsPath, line);
     } catch (error) {
       output.appendLine(`[calu] link not opened (${href}): ${errorText(error)}`);
+      void vscode.window.showWarningMessage(`calu: ${errorText(error)}`);
     }
   }
 

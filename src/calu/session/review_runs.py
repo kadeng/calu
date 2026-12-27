@@ -493,10 +493,11 @@ async def _review_and_note(session: Session, roots: frozenset[Path]) -> None:
     result = await _run_review(session, asked=False, checkouts=chosen)
     if result.problem:
         return
-    snapshot = await session.honesty_snapshot()
+    # The review's end has closed the stale marks and told the clients the state.
     new = [
         mark
-        for mark in snapshot.marks
+        for state in honesty_states._scope_states(session, None)
+        for mark in state.open_marks
         if (mark.path, mark.symbol, mark.reason) not in session._marks_told
     ]
     if not new:

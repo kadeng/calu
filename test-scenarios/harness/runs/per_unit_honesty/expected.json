@@ -170,12 +170,6 @@
     {
       "event": "log",
       "level": "info",
-      "message": "honesty: review: 0 file(s) asked which contracts changed; named: none",
-      "seq": 0
-    },
-    {
-      "event": "log",
-      "level": "info",
       "message": "honesty: review finished: 1 file(s) verified, 0 finding(s), 0 file(s) not judged, 0 changed meanwhile (254 input tokens, 0 of them from the cache, and 9 output tokens)",
       "seq": 0
     },
@@ -333,12 +327,6 @@
       "event": "log",
       "level": "info",
       "message": "honesty: review: request 1 of 1 answered",
-      "seq": 0
-    },
-    {
-      "event": "log",
-      "level": "info",
-      "message": "honesty: review: 0 file(s) asked which contracts changed; named: none",
       "seq": 0
     },
     {

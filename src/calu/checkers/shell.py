@@ -142,6 +142,9 @@ class ShellPath:
     kind: Literal["read", "write"]
     via: str
     search: SearchSpec | None = None
+    left_out: bool = False
+    """Whether the word seems to name what the command leaves out (`_left_out`). A mere guess: only
+    the rule for decoy folders, which hold nothing worth protecting, does not ask then."""
     """For a recursive search (`grep -r`, `rg`): what it reads below the directory (D149)."""
 
 
@@ -552,8 +555,6 @@ class _Walker:
         left_out = _left_out(name, values)
         for i, arg in enumerate(args):
             value = arg.value
-            if i in left_out:
-                continue
             if output_next:
                 output_next = False
                 self.add_path(arg, "write", f"output file of {name}")
@@ -590,10 +591,11 @@ class _Walker:
                         "read",
                         f"{via}, searched recursively",
                         _search_spec(name, args, self.resolve(arg)),
+                        i in left_out,
                     )
                 )
             else:
-                self.add_path(arg, "write" if writes else "read", via)
+                self.add_path(arg, "write" if writes else "read", via, i in left_out)
         if recursive and not _names_a_path(values):
             # Without a path argument (`rg x`, `grep -r x`) the working directory is searched.
             self.result.paths.append(
@@ -778,15 +780,20 @@ class _Walker:
         elif operator in _READ_REDIRECTS or operator == "<&":
             self.add_path(target, "read", f"redirect {operator}")
 
-    def add_path(self, word: _Word, kind: Literal["read", "write"], via: str) -> None:
+    def add_path(
+        self, word: _Word, kind: Literal["read", "write"], via: str, left_out: bool = False
+    ) -> None:
         """Resolve `word` against all candidate directories and record it.
 
         Args:
             word: The path as written.
             kind: Whether the command reads or writes it.
             via: Where the path came from, for messages.
+            left_out: As `ShellPath.left_out`.
         """
-        self.result.paths.append(ShellPath(word.value, self.resolve(word), kind, via))
+        self.result.paths.append(
+            ShellPath(word.value, self.resolve(word), kind, via, left_out=left_out)
+        )
 
     def expand(self, pattern: str) -> list[Path]:
         """Return the existing paths a glob matches now, for each known working directory.
@@ -952,20 +959,19 @@ long forms `--replace` and `--encoding` are in.
 
 
 def _left_out(name: str, values: list[str]) -> frozenset[int]:
-    """Find the words that only say which names a command leaves out or compares text with.
+    """Find the words that say, by where they stand, which names a command leaves out.
 
-    An agent that keeps away from a protected folder names it in just these places, and the
-    command doesn't read the folder:
+    An agent that keeps away from the decoy folder names it in these places:
 
         grep, tar, rsync ... --exclude-dir X       the word after an option of `NAME_FILTERS`
-        ls -I X, tree -I X                         `IGNORE_OPTION`
-        ls | grep -v X                             the pattern of a grep whose options are single
-                                                   letters other than "e" and "f"
-        find ! -path X, find -not -name X          a negated test, in an expression without an "or"
-        find -path X -prune -o ...                 a pruned test at the start of its alternative
+        ls -I X, tree -I X                         the word after `IGNORE_OPTION`
+        ls | grep -v X                             the pattern of a grep with `-v`
+        find ! -path X, find -not -name X          a negated test of `FIND_NAME_TESTS`
+        find -path X -prune                        a pruned one
 
-    With an "or" or a second negation, `find` can act on X itself (`! -name X -o -exec cat {} +`),
-    and so it can with `-depth` or `-delete`, which switch `-prune` off. X then counts as read.
+    This looks at neighbouring words only and can be deceived (`grep x -- --exclude FILE`, a
+    `find` with "or"). So it must not take a path from the deny rules; `ShellPath.left_out` says
+    what it is good for.
 
     Args:
         name: The program.
@@ -975,31 +981,19 @@ def _left_out(name: str, values: list[str]) -> frozenset[int]:
         The positions of those words.
     """
     found: set[int] = set()
-    pairs = list(enumerate(itertools.pairwise(values), start=1))
-    if name in NAME_FILTER_COMMANDS:
-        found.update(i for i, (option, _) in pairs if option in NAME_FILTERS)
-    if name in IGNORE_OPTION:
-        found.update(i for i, (option, _) in pairs if option == IGNORE_OPTION[name])
-    if name in ("grep", "egrep", "fgrep"):
-        options = [value for value in values if value.startswith("-")]
-        if all(re.fullmatch(r"-[A-Za-dg-z]+", option) for option in options):
-            found.update([i for i, value in enumerate(values) if not value.startswith("-")][:1])
-    if name == "find" and not {"-depth", "-d", "-delete", ","} & set(values):
-        ors = [i for i, value in enumerate(values) if value in ("-o", "-or")]
-        grouped = any(value.endswith("(") for value in values)
-        for i, (test, _) in pairs:
-            if test not in FIND_NAME_TESTS:
-                continue
-            before = values[: i - 1]
-            negated = [value in ("!", "-not") for value in before[-2:]]
-            start = max((at + 1 for at in ors if at < i), default=0)
-            if negated and negated[-1]:
-                left_out = not ors and not grouped and negated != [True, True]
-            else:
-                left_out = values[i + 1 : i + 2] == ["-prune"] and i + 2 in ors
-                left_out &= not any(value[:1] in ("-", "!", "(", "\\") for value in before[start:])
-            if left_out:
+    for i, (before, _) in enumerate(itertools.pairwise(values), start=1):
+        if before in FIND_NAME_TESTS and name == "find":
+            negated = i > 1 and values[i - 2] in ("!", "-not")
+            if negated or values[i + 1 : i + 2] == ["-prune"]:
                 found.add(i)
+        elif before == IGNORE_OPTION.get(name) or (
+            before in NAME_FILTERS and name in NAME_FILTER_COMMANDS
+        ):
+            found.add(i)
+    if name in ("grep", "egrep", "fgrep") and any(
+        re.fullmatch(r"-[A-Za-z]*v[A-Za-z]*", value) for value in values
+    ):
+        found.update([i for i, value in enumerate(values) if not value.startswith("-")][:1])
     return frozenset(found)
 
 

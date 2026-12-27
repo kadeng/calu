@@ -269,11 +269,17 @@ class SessionStore(Protocol):
     async def set_claude_session(self, claude_session_id: str, model: str | None = None) -> None:
         """Record Claude Code's own session id (and model) once it is known.
 
-        A session without a name takes over the name of the last one that had the conversation.
-
         Args:
             claude_session_id: The id Claude Code reports.
             model: The Claude model of the session, or None to leave it unchanged.
+        """
+        ...
+
+    async def keep_name(self) -> None:
+        """Take over the name of the conversation, if this session continues one and has none.
+
+        Each run of a conversation has a row of its own. The name is that of its newest run with
+        one; to take a name away takes it from all of them (`herd.rename_session`).
         """
         ...
 
@@ -1045,13 +1051,22 @@ class DatabaseSessionStore:
             psycopg.Error: On database errors.
         """
         await self._db.execute(
-            # A resumed conversation runs in a new row, which takes over the name of the last one.
-            "UPDATE sessions s SET claude_session_id = %s, model = coalesce(%s, model),"
-            " name = CASE WHEN s.name <> '' THEN s.name ELSE"
-            "  coalesce((SELECT p.name FROM sessions p WHERE p.claude_session_id = %s"
-            "            AND p.id <> s.id ORDER BY p.started_at DESC LIMIT 1), '') END"
-            " WHERE s.id = %s",
-            (claude_session_id, model, claude_session_id, self._require_session()),
+            "UPDATE sessions SET claude_session_id = %s, model = coalesce(%s, model) WHERE id = %s",
+            (claude_session_id, model, self._require_session()),
+        )
+
+    async def keep_name(self) -> None:
+        """Give this session the name of its conversation (see `SessionStore.keep_name`).
+
+        Raises:
+            psycopg.Error: On database errors.
+        """
+        await self._db.execute(
+            "UPDATE sessions s SET name = p.name FROM sessions p"
+            " WHERE s.id = %s AND s.name = '' AND p.id = ("
+            "  SELECT id FROM sessions WHERE claude_session_id = s.claude_session_id AND name <> ''"
+            "   ORDER BY started_at DESC LIMIT 1)",
+            (self._require_session(),),
         )
 
     async def set_fork_origin(self, claude_session_id: str, before_turn: int | None) -> None:

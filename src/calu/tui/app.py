@@ -533,8 +533,9 @@ class CaluApp(App[None]):
         ):
             self.switch_to = now
             text = self.composer.text
-            # A message that could not be sent any more is back in the composer.
-            self.carry = Carry("" if text == self._unsent else text, list(self.held), self._unsent)
+            if self._unsent and text.startswith(self._unsent):
+                text = text[len(self._unsent) :].removeprefix("\n")  # `_put_back` was faster
+            self.carry = Carry(text, list(self.held), self._unsent)
             self.exit()
 
     async def _read_name(self) -> None:
@@ -2555,7 +2556,7 @@ class CaluApp(App[None]):
 
         The start resumes the session's conversation with `next_model` and `next_effort`,
         which are cleared once it worked. If it fails, a message says why, and the text goes
-        back into the composer if that is empty. With calu's database the start ends this
+        back into the composer. With calu's database the start ends this
         client's connection; the client that follows then sends the message (`Carry.send`).
 
         Args:
@@ -2565,17 +2566,26 @@ class CaluApp(App[None]):
         self._unsent = text
         outcome = await self.actions.restart(resume, self.next_model, self.next_effort)
         if not outcome.ok:
-            self._unsent = ""
-            if not self.composer.text:
-                self.composer.set_text(text)
+            if not outcome.cut_off:  # else the next client may still send it
+                self._unsent = ""
+            self._put_back(text)
             self.flash(f"the session did not start: {outcome.message}", error=True)
             return
         self.next_model = self.next_effort = None
-        if await self._send(text, MAIN, "queued"):
-            self._unsent = ""
+        if not (await self._send(text, MAIN, "queued")).cut_off:
+            self._unsent = ""  # taken, or refused and back in the composer
         self.render_all()
 
-    async def _send(self, text: str, target: str, delivery: str, held: bool = False) -> bool:
+    def _put_back(self, text: str) -> None:
+        """Put a message that was not sent back into the composer, before what is typed there.
+
+        Args:
+            text: The message.
+        """
+        typed = self.composer.text
+        self.composer.set_text(f"{text}\n{typed}" if typed else text)
+
+    async def _send(self, text: str, target: str, delivery: str, held: bool = False) -> Outcome:
         """Send a chat message; on a refusal keep the text and say why.
 
         Args:
@@ -2583,25 +2593,24 @@ class CaluApp(App[None]):
             target: `MAIN` or the id of a running background subagent.
             delivery: "queued" or "inject".
             held: True for a held draft: a refused one goes back to the front of the held
-                drafts. Otherwise the text goes back into the composer if that is empty.
+                drafts. Otherwise the text goes back into the composer (`_put_back`).
 
         Returns:
-            Whether the session took the message.
+            The outcome of the request.
         """
         outcome = await self.actions.send(text, target, delivery)
         if outcome.ok:
             self.flash("")
             self.transcript.follow()
-            return True
+            return outcome
         if held:
             self.held.insert(0, text)
             self.flash(f"{outcome.message} · the draft is held again (f2 lists it)", error=True)
             self.render_all()
-            return False
-        if not self.composer.text:
-            self.composer.set_text(text)
+            return outcome
+        self._put_back(text)
         self.flash(outcome.message, error=True)
-        return False
+        return outcome
 
     async def _answer(self, escalation_id: str, text: str | None = None) -> None:
         """Send the answer to a question of the agent.

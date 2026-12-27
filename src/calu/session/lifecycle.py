@@ -336,6 +336,8 @@ async def start(
     # `calu run --resume <id>` (test plan M15).
     plain_resume = resume_id if fork is None else None
     await events._record_claude_session(session, runner.session_id or chosen or plain_resume)
+    if plain_resume:
+        await session.recorder.attempt_later("keeping the session's name", session.store.keep_name)
     await session.recorder.written()  # a session that has started has its id in the database
     # ARC: this run tells the agent about its channels again. A fork joins the channels
     # of the conversation it forks from; a resume has its memberships already.
