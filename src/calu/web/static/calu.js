@@ -285,17 +285,21 @@ document.addEventListener("click", async (event) => {
 // Pages that show a state which changes without them (the fleet, the escalations) reload
 // themselves: `<main data-reload-after="5000">`. A reload would wipe what a person is typing
 // (a filter, a note for Claude), so it is skipped while a field has the focus, while a text
-// field holds something that was not sent, and while the jump palette is open.
+// field holds something that was not sent, while the jump palette is open, and while the browser
+// is on its way to another page: a reload would end the way there.
 (() => {
   const main = document.querySelector("main[data-reload-after]");
   if (!main) return;
   const every = Number(main.dataset.reloadAfter) || 5000;
+  let left = -Infinity;   // when the browser last set out for another page; not every one arrives
+  addEventListener("beforeunload", () => { left = performance.now(); });
   setInterval(() => {
     const at = document.activeElement;
     const typing = at && ["INPUT", "TEXTAREA", "SELECT"].includes(at.tagName);
     const unsent = [...document.querySelectorAll("input[type=text], textarea")]
       .some((field) => field.value !== field.defaultValue);
     if (typing || unsent || document.querySelector("#palette, #signed-out")) return;
+    if (performance.now() - left < 30000) return;
     location.reload();
   }, every);
 })();

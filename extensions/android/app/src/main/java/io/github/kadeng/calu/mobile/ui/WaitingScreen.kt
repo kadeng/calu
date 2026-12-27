@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -138,35 +139,10 @@ fun StepScreen(
     onDecide: (Decision, String) -> Unit,
 ) {
     val escalation = step.escalation
-    val id = escalation.id.toString()
     val enabled = canDecide && !step.gone
     BackHandler(onBack = onBack)
     Scaffold(
         modifier = Modifier.testTag(Tags.STEP_VIEW),
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag(Tags.BACK)) {
-                        Icon(painterResource(R.drawable.ic_back), contentDescription = "Back")
-                    }
-                },
-                title = {
-                    Column {
-                        Text(
-                            if (escalation.questions.isEmpty()) "Step" else "Question",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            "${escalation.where} · ${age(escalation.createdAt, now)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.StartEllipsis,
-                        )
-                    }
-                },
-            )
-        },
         snackbarHost = { SnackbarHost(messages) },
     ) { inner ->
         // Consumed, so that the keyboard's inset is not added to that of the bar it covers.
@@ -184,39 +160,70 @@ fun StepScreen(
                         .testTag(Tags.STEP_GONE),
                 )
             }
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (escalation.questions.isEmpty()) {
-                    Text("Why calu asks", style = MaterialTheme.typography.titleSmall)
-                    SelectionContainer { Text(escalation.reason, style = MaterialTheme.typography.bodyMedium) }
-                    Text("The step", style = MaterialTheme.typography.titleSmall)
-                    SelectionContainer {
-                        Markdown(escalation.rendered.ifBlank { escalation.about }, Modifier.testTag(Tags.STEP))
-                    }
-                } else {
-                    Text("Claude asks", style = MaterialTheme.typography.titleSmall)
-                }
-                if (escalation.unanswerable) {
-                    Text(
-                        "The session of this step is gone, so a decision reaches nobody. " +
-                            "Dismiss it to take it off the list.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    OutlinedButton(
-                        onClick = { onDecide(Decision.CANCEL, "") },
-                        enabled = enabled,
-                        modifier = Modifier.fillMaxWidth().testTag(Tags.DISMISS),
-                    ) { Text("Dismiss") }
-                } else if (escalation.questions.isEmpty()) {
-                    NoteAndDecision(id, enabled, drafts) { allow, note ->
-                        onDecide(if (allow) Decision.ALLOW else Decision.DENY, note)
-                    }
-                } else {
-                    Questions(id, escalation.questions, enabled, drafts) { onDecide(Decision.ANSWER, it) }
-                }
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                // It scrolls too: above a keyboard in landscape there is room for the note and the buttons only.
+                TopAppBar(
+                    windowInsets = WindowInsets(),
+                    navigationIcon = {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag(Tags.BACK)) {
+                            Icon(painterResource(R.drawable.ic_back), contentDescription = "Back")
+                        }
+                    },
+                    title = {
+                        Column {
+                            Text(
+                                if (escalation.questions.isEmpty()) "Step" else "Question",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                "${escalation.where} · ${age(escalation.createdAt, now)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.StartEllipsis,
+                            )
+                        }
+                    },
+                )
+                Content(step, enabled, drafts, onDecide)
             }
+        }
+    }
+}
+
+/** What [StepScreen] shows below its title: the step or Claude's questions, and what the user does about them. */
+@Composable
+private fun Content(step: OpenStep, enabled: Boolean, drafts: Drafts, onDecide: (Decision, String) -> Unit) {
+    val escalation = step.escalation
+    val id = escalation.id.toString()
+    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (escalation.questions.isEmpty()) {
+            Text("Why calu asks", style = MaterialTheme.typography.titleSmall)
+            SelectionContainer { Text(escalation.reason, style = MaterialTheme.typography.bodyMedium) }
+            Text("The step", style = MaterialTheme.typography.titleSmall)
+            SelectionContainer {
+                Markdown(escalation.rendered.ifBlank { escalation.about }, Modifier.testTag(Tags.STEP))
+            }
+        } else {
+            Text("Claude asks", style = MaterialTheme.typography.titleSmall)
+        }
+        if (escalation.unanswerable) {
+            Text(
+                "The session of this step is gone, so a decision reaches nobody. " +
+                    "Dismiss it to take it off the list.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedButton(
+                onClick = { onDecide(Decision.CANCEL, "") },
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth().testTag(Tags.DISMISS),
+            ) { Text("Dismiss") }
+        } else if (escalation.questions.isEmpty()) {
+            NoteAndDecision(id, enabled, drafts) { allow, note ->
+                onDecide(if (allow) Decision.ALLOW else Decision.DENY, note)
+            }
+        } else {
+            Questions(id, escalation.questions, enabled, drafts) { onDecide(Decision.ANSWER, it) }
         }
     }
 }

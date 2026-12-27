@@ -24,9 +24,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -43,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.viewinterop.AndroidView
@@ -53,6 +57,14 @@ import io.github.kadeng.calu.mobile.web.WebIdentity
 /** Where the sign-in page of `calu web` sends its form (`calu.web.app.LOGIN_PATH`). */
 private const val LOGIN_PATH = "/_login"
 
+/** A screen of fewer dp in height, such as a phone in landscape, has no room for the bar above an open keyboard. */
+private const val LOW_SCREEN_DP = 480
+
+private const val EMPTY_PAGE = "about:blank"
+
+/** The icon every web view asks a server for. */
+private const val ICON_PATH = "/favicon.ico"
+
 /** The least time between two sign-ins the app makes by itself, in milliseconds. */
 private const val SIGN_IN_AGAIN_MS = 10_000L
 
@@ -60,16 +72,20 @@ private const val SIGN_IN_AGAIN_MS = 10_000L
  * The server's web interface in a web view, under a bar with "Back to the app" and "Reload".
  *
  * Android's back goes back in the pages, and from the first page to where the user came from. The
- * page that follows a sign-in is a first page: a web view cannot show the answer to a form again. If `calu web` forgets the sign-in, because it was started again, the screen signs in again with
- * the password of [access] and goes on to the page that was asked for. It does that at most once in
- * [SIGN_IN_AGAIN_MS], so that a login that does not hold ends at the sign-in page. Each opening clears the cookies and the storage of the app's web views and signs in anew
- * ([openFirstPage]); leaving the screen clears them, too.
+ * page that follows a sign-in is a first page: a web view cannot show the answer to a form again. A
+ * page with unsaved text asks before it is left, also when the whole screen is.
+ *
+ * Each opening clears the cookies and the storage of the app's web views and signs in anew
+ * ([openPage]); leaving the screen clears them, too. A `calu web` that was started again knows no
+ * sign-in any more. As soon as it says so, the screen signs in with the password of [access] in a second
+ * web view, which is not shown. All web views of the app share the cookies and the storage, so the page
+ * on screen goes on with what was typed in it. Without a password the sign-in is the user's.
  *
  * @param access The proxy's address and certificate, the first page and the password.
  * @param notices The lines above the page: about a lost connection, and about steps that wait.
  * @param onClose Called when the user leaves the web interface.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun WebScreen(access: WebAccess, onClose: () -> Unit, notices: @Composable () -> Unit = {}) {
     val address = access.address
@@ -81,24 +97,44 @@ fun WebScreen(access: WebAccess, onClose: () -> Unit, notices: @Composable () ->
         answer?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data))
         answer = null
     }
+    // An empty page is opened to leave: the page on screen can ask first, and stays if the user says so.
+    var leaving by remember { mutableStateOf(false) }
     val leave = {
-        signOut {}
-        onClose()
+        leaving = true
+        view?.loadUrl(EMPTY_PAGE)
+        Unit
     }
+    var signIn by remember { mutableStateOf<WebView?>(null) }
     var signedInAt by remember { mutableLongStateOf(-SIGN_IN_AGAIN_MS) }
 
-    /** Sign in again and go on to [path]; without a password, or just after the last time, the sign-in page stays. */
-    fun signInAgain(path: String) {
+    /**
+     * Sign in again, and load the shown page again if [reload] is true. Nothing happens without a
+     * password, while the last sign-in goes on or after it was refused, and within
+     * [SIGN_IN_AGAIN_MS] after the last one, so that a login that does not hold is not asked for in a loop.
+     */
+    fun signInAgain(context: Context, reload: Boolean) {
         val now = SystemClock.elapsedRealtime()
-        if (access.password == null || now - signedInAt < SIGN_IN_AGAIN_MS) return
+        // Before the first page the first sign-in is still on its way.
+        if (page == null || access.password == null || signIn != null || now - signedInAt < SIGN_IN_AGAIN_MS) return
         signedInAt = now
-        view?.let { it.post { it.openFirstPage(access, path) } }
+        val hidden = webView(
+            context, address, access.identity,
+            onPage = {
+                // Not from within its own callback.
+                signIn?.let { it.post { it.destroy() } }
+                signIn = null
+                if (reload) view?.reload()
+            },
+        )
+        signIn = hidden
+        hidden.openPage(access, "/")
     }
     BackHandler { view?.takeIf { it.canGoBack() }?.goBack() ?: leave() }
     Scaffold(
         modifier = Modifier.testTag(Tags.WEB),
+        // In landscape the keyboard leaves so little room that the page gets all of it.
         topBar = {
-            TopAppBar(
+            if (!WindowInsets.isImeVisible || LocalConfiguration.current.screenHeightDp >= LOW_SCREEN_DP) TopAppBar(
                 navigationIcon = {
                     IconButton(onClick = leave, modifier = Modifier.testTag(Tags.BACK)) {
                         Icon(painterResource(R.drawable.ic_back), contentDescription = "Back to the app")
@@ -113,7 +149,18 @@ fun WebScreen(access: WebAccess, onClose: () -> Unit, notices: @Composable () ->
             notices()
             AndroidView(
                 factory = { context ->
-                    webView(context, address, access.identity, onPage = { page = it }, onSignedOut = ::signInAgain) { callback, intent ->
+                    webView(
+                        context, address, access.identity,
+                        onPage = {
+                            if (it != EMPTY_PAGE) {
+                                page = it
+                            } else if (leaving) {
+                                signOut {}
+                                onClose()
+                            }
+                        },
+                        onSignedOut = { signInAgain(context, reload = it) },
+                    ) { callback, intent ->
                         answer?.onReceiveValue(null)
                         answer = callback
                         try {
@@ -131,13 +178,15 @@ fun WebScreen(access: WebAccess, onClose: () -> Unit, notices: @Composable () ->
                         } else {
                             it.clearCache(true)
                             // Not before the old sign-in is gone. The screen may have been left meanwhile.
-                            signOut { if (view === it) it.openFirstPage(access, access.path) }
+                            signOut { if (view === it) it.openPage(access, access.path) }
                         }
                     }
                 },
                 onRelease = {
                     view = null
                     it.destroy()
+                    signIn?.destroy()
+                    signIn = null
                 },
                 modifier = Modifier.fillMaxSize().testTag(Tags.WEB_VIEW),
             )
@@ -152,9 +201,10 @@ fun WebScreen(access: WebAccess, onClose: () -> Unit, notices: @Composable () ->
  * the user and leads on in the same way.
  *
  * A form is needed because `calu web` refuses a POST that none of its own pages sent, and the one of
- * [WebView.postUrl] says `Origin: null`. The app's page has the origin of [WebAccess.address].
+ * [WebView.postUrl] says `Origin: null`. The app's page has the origin of
+ * [WebAccess.address] and counts as a part of the sign-in.
  */
-private fun WebView.openFirstPage(access: WebAccess, path: String) {
+private fun WebView.openPage(access: WebAccess, path: String) {
     val password = access.password ?: return loadUrl(access.address + path)
     val page = """
         <!doctype html><meta name="viewport" content="width=device-width"><title>calu web</title>
@@ -164,7 +214,7 @@ private fun WebView.openFirstPage(access: WebAccess, path: String) {
         <input type="hidden" name="onward" value="${TextUtils.htmlEncode(path)}">
         </form><script>document.forms[0].submit()</script>
     """.trimIndent()
-    loadDataWithBaseURL(access.address + "/", page, "text/html", "utf-8", null)
+    loadDataWithBaseURL(access.address + LOGIN_PATH, page, "text/html", "utf-8", null)
 }
 
 /**
@@ -182,8 +232,10 @@ private fun signOut(done: () -> Unit) {
  * content of the phone, and shows only pages of [address]; a link to another site opens in
  * the phone's browser.
  *
- * @param onPage Called with the address of each page that is shown, except the answer to a sign-in.
- * @param onSignedOut Called with the path and query of a page that `calu web` answered with its sign-in page.
+ * @param onPage Called with the address of each page of [address] that is shown, except the answer to a
+ *   sign-in, and with [EMPTY_PAGE].
+ * @param onSignedOut Called when `calu web` answers a page or a request of a page with "not signed in":
+ *   true if its sign-in page stands in place of the page.
  * @param onChoose Called when a page asks for files, with the callback for the chosen ones and
  *   the intent that lets the user choose. It returns whether the question was asked.
  */
@@ -193,8 +245,8 @@ private fun webView(
     address: String,
     identity: WebIdentity,
     onPage: (String) -> Unit,
-    onSignedOut: (String) -> Unit,
-    onChoose: (ValueCallback<Array<Uri>>, Intent) -> Boolean,
+    onSignedOut: (Boolean) -> Unit = {},
+    onChoose: (ValueCallback<Array<Uri>>, Intent) -> Boolean = { _, _ -> false },
 ) = WebView(context).apply {
     // Without a size of its own the view "wraps its content", and a page's `vh` lengths are then 0.
     layoutParams = ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
@@ -239,10 +291,10 @@ private fun webView(
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-            // Status 401: the sign-in page in place of the page. The answer to a refused password is that of a POST.
-            if (response.statusCode == 401 && request.isForMainFrame && request.method == "GET") {
-                val url = request.url
-                onSignedOut(url.encodedPath.orEmpty() + url.encodedQuery?.let { "?$it" }.orEmpty())
+            // The answer to a refused password is that of a POST, and the user sees it. The icon is asked for
+            // by the web view and not by the page; its answer can come after the sign-in it was too early for.
+            if (response.statusCode == 401 && request.method == "GET" && request.url.path != ICON_PATH) {
+                onSignedOut(request.isForMainFrame)
             }
         }
 
@@ -252,7 +304,7 @@ private fun webView(
             val before = signingIn
             signingIn = url == address + LOGIN_PATH
             if (before && !signingIn) view.clearHistory()
-            if (url.startsWith("$address/") && url != address + LOGIN_PATH) onPage(url)
+            if (url == EMPTY_PAGE || (url.startsWith("$address/") && !signingIn)) onPage(url)
         }
     }
 }

@@ -725,3 +725,35 @@ async def test_arc_keeps_what_is_typed_while_a_line_is_on_its_way(page: Any, bas
         "document.getElementById('arc-line').value === '/nope behind it not sent yet'"
     )
     assert lines == ["first", "second", "/nope"]
+
+
+async def test_a_page_that_reloads_itself_does_not_end_the_way_to_a_slow_page(
+    page: Any, base: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The list of escalations reloads every five seconds. Over a slow connection a link of it
+    takes longer than what is left of them, and the reload took the person back to the list."""
+
+    async def none(_db: Any, _session: str | None = None) -> list[Any]:
+        """Stand for `herd.escalations`: nothing waits."""
+        return []
+
+    monkeypatch.setattr(herd, "escalations", none)
+    arrive = anyio.Event()
+    lists: list[str] = []
+
+    async def slow(route: Any) -> None:
+        """Answer the page behind the link only when the test says so."""
+        await arrive.wait()
+        await route.fulfill(content_type="text/html", body="<title>arrived</title>")
+
+    page.on(
+        "request",
+        lambda request: lists.append(request.url) if request.is_navigation_request() else 0,
+    )
+    await page.route("**/arc", slow)
+    await page.goto(f"{base}/escalations")
+    await page.click("nav a[href$='/arc']", no_wait_after=True)
+    await anyio.sleep(6)
+    arrive.set()
+    await page.wait_for_function("document.title === 'arrived'")
+    assert [url.removeprefix(base) for url in lists] == ["/escalations", "/arc"]

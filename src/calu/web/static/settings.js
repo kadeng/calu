@@ -19,8 +19,11 @@
   // ---- editors grow with their text, up to the CSS max-height
   const fit = (area) => {
     if (!area.offsetParent) return; // hidden: sized when its pane is shown
+    const at = scrollY;
     area.style.height = "auto";
     area.style.height = `${area.scrollHeight + 2}px`;
+    // The page was shorter for a moment, and the browser may have scrolled up for that.
+    if (scrollY !== at) scrollTo(0, at);
   };
   const fitAll = () => root.querySelectorAll(".st-editor textarea").forEach(fit);
 
@@ -238,7 +241,11 @@
       clearSearch();
     }
   });
-  addEventListener("resize", fitAll);
+  // Also when a phone is turned or opens its keyboard: the editor in use stays in view.
+  addEventListener("resize", () => {
+    fitAll();
+    document.activeElement?.closest(".st-editor")?.scrollIntoView({ block: "nearest" });
+  });
 
   show(root.dataset.open || fromHash() || remembered(), { scroll: false });
   refresh();

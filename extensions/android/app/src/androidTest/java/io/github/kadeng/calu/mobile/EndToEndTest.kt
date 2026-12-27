@@ -41,6 +41,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -66,6 +67,9 @@ private const val REVIEW_COMMENT = "Is the comma meant?"
 
 /** The name the web interface test gives a session. */
 private const val WEB_NAME = "named on the phone's web page"
+
+/** The command checker's instructions the test writes; `scripts/e2e.sh` reads them back from the server. */
+const val INSTRUCTIONS = "# Vom Telefon – geändert\n\nDENY für „rm“ außerhalb von /tmp.\nThe third line."
 
 /** The directory on the server in which the test starts a session; `scripts/e2e.sh` runs one there before. */
 const val START_DIRECTORY = "/home/dev/phone-project"
@@ -107,6 +111,8 @@ const val START_ANSWER = "Hello from the scripted session."
  *   session that ran there.
  * - [theWebInterfaceSignsInAttachesASessionAndNamesIt] names the first session of the web interface's list
  *   [WEB_NAME].
+ * - [theCheckersInstructionsAreChangedInTheWebInterface] stores [INSTRUCTIONS] as the instructions of
+ *   the command checker.
  * - The tests of the screens first end the app's connection and delete the app's saved
  *   settings: the server, the trusted host keys, the mute, the remembered password. The
  *   settings they enter stay afterwards.
@@ -436,6 +442,35 @@ class EndToEndTest {
         compose.onNodeWithTag(Tags.CHAT_INPUT).assertIsDisplayed()
         compose.onNodeWithTag(Tags.BACK).performClick()
         compose.waitUntil(30_000) { compose.onAllNodesWithTag(Tags.TAB_SETTINGS).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /**
+     * The instructions of a checker, changed on the settings page of the real `calu web`.
+     *
+     * The button in the app's settings opens the pane of the command checker, also over a sign-in. The
+     * test puts [INSTRUCTIONS] in place of the text, as typing does, and saves. The page says that it was
+     * saved and has the new text after a reload.
+     */
+    @Test
+    fun theCheckersInstructionsAreChangedInTheWebInterface() = connected { app ->
+        val text = "document.querySelector('[name=\"prompt:command\"]')"
+        compose.onNodeWithTag(Tags.TAB_SETTINGS).performClick()
+        compose.onNodeWithTag(Tags.OPEN_INSTRUCTIONS).performScrollTo().performClick()
+        compose.waitUntil(30_000) { app.controller.state.value.web != null }
+        if (password == null) signIn()
+        compose.waitForPage("document.querySelector('.st-pane.is-active')?.id === 'checker-command' && document.readyState === 'complete'")
+
+        inPage("$text.select(); document.execCommand('insertText', false, ${JsonPrimitive(INSTRUCTIONS)})")
+        compose.waitForPage("$text.value === ${JsonPrimitive(INSTRUCTIONS)} && !document.getElementById('st-save').hidden")
+        inPage("document.getElementById('st-submit').click()")
+        compose.waitForPage("(document.querySelector('.st-flash')?.innerText || '').startsWith('1 change saved')")
+        compose.onNodeWithText("Reload").performClick()
+        compose.waitForPage("document.readyState === 'complete' && performance.getEntriesByType('navigation')[0].type === 'reload'")
+        compose.waitForPage("$text.value === ${JsonPrimitive(INSTRUCTIONS)}")
+        assertEquals("\"checker-command\"", inPage("document.querySelector('.st-pane.is-active').id"))
+
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        compose.waitUntil(30_000) { app.controller.state.value.web == null }
     }
 
     /** Type `caluWebPassword` into the sign-in page of the web interface. */

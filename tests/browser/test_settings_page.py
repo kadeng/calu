@@ -13,7 +13,7 @@ import pytest
 from calu import admin
 from calu.defaults import instructions
 from calu.web import settings as web_settings
-from calu.web.app import create_app
+from calu.web.app import WEB_HOST_NAME, create_app
 from tests.browser.conftest import serve
 
 pytestmark = [pytest.mark.browser, pytest.mark.anyio]
@@ -229,3 +229,113 @@ async def test_a_value_the_browser_refuses_is_shown_when_it_is_on_a_hidden_pane(
         await save(page)
         assert "1 change saved" in await page.inner_text(".st-flash")
     assert stored[None]["arc"]["keep_days"] == 21
+
+
+CARET = """() => {
+  const area = document.activeElement;
+  const mirror = document.createElement("div");
+  const style = getComputedStyle(area);
+  for (const name of ["font", "lineHeight", "padding", "width", "boxSizing", "tabSize"]) {
+    mirror.style[name] = style[name];
+  }
+  Object.assign(mirror.style, { position: "absolute", visibility: "hidden", whiteSpace: "pre-wrap",
+                                overflowWrap: "break-word" });
+  mirror.textContent = area.value.slice(0, area.selectionStart);
+  const mark = document.createElement("span");
+  mark.textContent = "|";
+  mirror.append(mark);
+  document.body.append(mirror);
+  const top = area.getBoundingClientRect().top + mark.offsetTop - area.scrollTop;
+  const line = parseFloat(style.lineHeight);
+  mirror.remove();
+  return { top, bottom: top + line };
+}"""
+"""Where the line with the cursor is in the window. A text field does not say so itself: the text
+before the cursor is laid out once more in an element of the same form."""
+
+LONG_TEXT = "".join(
+    f"{n}. Deny what touches directory {n}, in every one of them.\n" for n in range(80)
+)
+
+
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [(412, 440), (840, 122), (1280, 800)],
+    ids=["phone with its keyboard open", "the same in landscape", "desktop"],
+)
+async def test_the_line_with_the_cursor_and_the_save_bar_are_in_view_while_a_long_text_is_edited(
+    stored: dict[str | None, dict[str, Any]], page: Any, width: int, height: int
+) -> None:
+    """On a phone the page's header and the save bar covered most of what the keyboard left, and
+    the bar the line that was written."""
+    stored[None] = {"honesty": {"rules": LONG_TEXT}}
+    async with serve(create_app(None)) as base:  # type: ignore[arg-type]
+        # The keyboard opens after the tap into the text and makes the window lower.
+        await page.set_viewport_size({"width": width, "height": max(height, 330)})
+        await page.goto(f"{base}/settings#honesty")
+        await page.click("[name='honesty.rules']")
+        await page.set_viewport_size({"width": width, "height": height})
+        for place in ("Control+End", "Control+Home"):
+            await page.keyboard.press(place)
+            for typed in ("first", "Enter", "second"):
+                await (
+                    page.keyboard.press(typed) if typed == "Enter" else page.keyboard.type(typed)
+                )
+                bar = await page.locator("#st-save").bounding_box()
+                caret = await page.evaluate(CARET)
+                header = await page.locator("header").bounding_box()
+                assert bar["y"] >= 0 and bar["y"] + bar["height"] <= height
+                assert max(0, header["y"] + header["height"]) <= caret["top"], (place, typed)
+                assert caret["bottom"] <= bar["y"], (place, typed)
+        assert await page.locator("#st-submit").is_visible()
+
+
+@pytest.mark.parametrize(("width", "height"), [(412, 752), (840, 240), (1280, 800)])
+async def test_the_message_about_a_save_is_in_view_and_says_why_a_value_was_refused(
+    stored: dict[str | None, dict[str, Any]], page: Any, width: int, height: int
+) -> None:
+    """The browser scrolls to the pane the address names, and scrolled past the message."""
+    stored[None] = {"honesty": {"rules": LONG_TEXT}, "escalation_timeout_s": 60}
+
+    async def message() -> str:
+        """Check that the message is not cut off, and return it."""
+        box = await page.locator(".st-flash").bounding_box()
+        header = await page.locator("header").bounding_box()
+        assert max(0, header["y"] + header["height"]) <= box["y"]
+        assert box["y"] + box["height"] <= height
+        return await page.inner_text(".st-flash")
+
+    async with serve(create_app(None)) as base:  # type: ignore[arg-type]
+        await page.set_viewport_size({"width": width, "height": height})
+        await page.goto(f"{base}/settings#honesty")
+        await page.locator("[name='honesty.rules']").press("x")
+        await save(page)
+        assert "1 change saved" in await message()
+        await page.goto(f"{base}/settings#escalation")
+        await page.fill("[name=tool_routes]", "{not JSON")
+        await save(page)
+        refused = await message()
+        reason = (await page.inner_text(".st-error")).removeprefix("Not saved: ")
+        assert "1 value refused" in refused and reason in refused
+
+
+async def test_the_sign_in_leads_on_to_the_pane_the_address_named(
+    stored: dict[str | None, dict[str, Any]], page: Any
+) -> None:
+    """The browser sends the server no fragment, so the sign-in page keeps it, also over a
+    refused password."""
+
+    async def right(typed: str) -> bool:
+        """Say whether the typed password is the right one."""
+        return typed == "right"
+
+    app = create_app(None, check_password=right, host_name=WEB_HOST_NAME)  # type: ignore[arg-type]
+    async with serve(app) as bound:
+        base = bound.replace("127.0.0.1", WEB_HOST_NAME)
+        await page.goto(f"{base}/settings?project=demo#escalation")
+        for typed in ("wrong", "right"):
+            async with page.expect_navigation():
+                await page.fill("#password", typed)
+                await page.press("#password", "Enter")
+        await page.wait_for_url(f"{base}/settings?project=demo#escalation")
+        assert await page.get_attribute(".st-pane.is-active", "id") == "escalation"

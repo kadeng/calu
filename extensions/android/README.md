@@ -254,7 +254,7 @@ flow](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-ad
   default a calu server ends the session that runs in a directory when a new one starts
   there; the dialog says so when you choose such a directory. The session opens as a chat.
 - **Settings**: mute the notifications (1 hour, 8 hours, or until you unmute), disconnect,
-  forget the remembered password, the key, and **Open** for the web interface.
+  forget the remembered password, the key, and **Open** and **Checker instructions** for the web interface.
 
 Text you typed and did not send, a chat message or the note or answer of a step, is there again
 when you open the chat or the step again. It is kept in the app's memory only, until it is sent, the
@@ -266,7 +266,8 @@ step is decided, or you disconnect.
 rules, the checkers' instructions, the full history, ARC, the live view and the chat pane. It is
 there for what the app's own screens don't have. `calu serve` runs it by default; if yours uses
 another port (`--web-port`), enter it on the connection screen. **Live view**, at the top of a chat,
-opens the live view of that session directly.
+opens the live view of that session directly. **Checker instructions**, beside **Open**, leads to the
+instructions of the command checker; the row above them has the other checkers.
 
 The app signs in with the calu user password you gave it for the connection, so you don't type it
 twice, and it signs in again by itself after `calu web` was restarted. It holds that password in memory
@@ -276,8 +277,8 @@ unlocked app can do that, too. If your calu has no user password, `calu web` has
 the app doesn't know; then its sign-in page asks each time.
 
 Leaving the web interface signs out. Android's back goes back in the pages, and from the first one to
-where you came from; the arrow leaves at once. The page and what you typed in it stay when you turn the
-phone or it changes to dark mode. While steps wait, a line above the page says so, and **Show** opens
+where you came from; the arrow leaves at once. A page with unsaved text asks before you leave it. The page
+and what you typed in it stay when you turn the phone or it changes to dark mode. While steps wait, a line above the page says so, and **Show** opens
 the oldest one over the page. A link to another site opens in the phone's browser.
 
     web view ── TLS on 127.0.0.1 ──> the app's proxy ── SSH channel ──> calu web on the server
@@ -427,7 +428,7 @@ Three layers of tests:
 |---|---|---|
 | JVM | `app/src/test` | the JSON-RPC client, the bridge requests, the SSH key and signature formats (against a key made by OpenSSH), the controller with its host key, password, retry and notification rules, the texts; the chat with a scripted session (`ChatSessionTest`) and with what a real bridge answered (`RecordedSessionTest`), the line diff, the Markdown blocks; the review with a scripted server; the web interface's proxy with a TLS client of the JVM, with and without the right certificate |
 | Emulator | `app/src/androidTest` | the real screens and controller against a scripted server (`ScreensTest`, the chat included), the activity, the foreground service and Android's notifications (`NotificationsTest`), the Keystore key and the encrypted password (`KeystoreTest`), a real web view with its WebSocket behind the proxy (`WebInterfaceTest`) |
-| End to end | `scripts/e2e.sh` | the app in the emulator against the SSH test box of `uitest/sshbox`: real sshd, `calu ide`, PostgreSQL and three scripted sessions. One step is denied through the bridge and one allowed through the list of waiting steps. In the chat with the second session three steps are allowed, each on its own card, and a message is sent, which the session answers. The changes in that session's directory are opened, and a comment on a changed line goes into the chat. A new session is started from the session list in the directory of the third, which the server then ends; the test writes to the new one and reads the recorded turns of the ended one. The decisions and the two sessions are read back from the database. In the web interface of a real `calu web` it attaches a session in the live view and renames it, and opens the live view from that session's chat. `--password` runs it against the store that asks for the calu user password |
+| End to end | `scripts/e2e.sh` | the app in the emulator against the SSH test box of `uitest/sshbox`: real sshd, `calu ide`, PostgreSQL and three scripted sessions. One step is denied through the bridge and one allowed through the list of waiting steps. In the chat with the second session three steps are allowed, each on its own card, and a message is sent, which the session answers. The changes in that session's directory are opened, and a comment on a changed line goes into the chat. A new session is started from the session list in the directory of the third, which the server then ends; the test writes to the new one and reads the recorded turns of the ended one. The decisions and the two sessions are read back from the database. In the web interface of a real `calu web` it attaches a session in the live view and renames it, and opens the live view from that session's chat. On the settings page it changes the instructions of the command checker, which are read back with `calu checker show`. `--password` runs it against the store that asks for the calu user password |
 
     CALU_SSHBOX_NAME=calu-sshbox-android CALU_SSHBOX_PORT=56531 uitest/sshbox/run.sh
     extensions/android/scripts/e2e.sh

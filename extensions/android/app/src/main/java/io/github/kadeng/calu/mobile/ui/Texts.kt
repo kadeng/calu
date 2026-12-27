@@ -30,6 +30,7 @@ object Tags {
     const val TAB_SESSIONS = "tab-sessions"
     const val TAB_SETTINGS = "tab-settings"
     const val OPEN_WEB = "open-web"
+    const val OPEN_INSTRUCTIONS = "open-instructions"
     const val WEB = "web"
     const val WEB_VIEW = "web-view"
     const val OPEN_LIVE = "open-live"

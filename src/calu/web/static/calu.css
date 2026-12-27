@@ -533,6 +533,12 @@ details.explain p { max-width: 80ch; }
 
 /* ----------------------------------------------------------- small screens */
 
+/* Where little fits on the screen the header scrolls away with the page: a phone, above all with
+   its keyboard open. */
+@media (max-width: 720px), (max-height: 520px) {
+  header { position: static; }
+}
+
 @media (max-width: 720px) {
   header { padding: .5rem .9rem; }
   header .hint, header .version { display: none; }
@@ -638,7 +644,9 @@ main.st-shell { max-width: 84rem; padding-top: 0; padding-bottom: 0; }
 
 .st-main { min-width: 0; max-width: 54rem; padding: 1.6rem 0 5rem; }
 .st-pane { scroll-margin-top: 4rem; margin-bottom: 3rem; }
-.st-js .st-pane { display: none; margin-bottom: 1.5rem; }
+/* The browser scrolls to the pane the address names. The margin keeps in view what is above it: the
+   message about the last save and, on a phone, the way to the other panes. */
+.st-js .st-pane { display: none; margin-bottom: 1.5rem; scroll-margin-top: 60vh; }
 .st-js .st-pane.is-active, .st-js .st.is-searching .st-pane.has-match { display: block; }
 .st-pane-head { margin-bottom: 1.5rem; }
 .st-crumb { margin: 0 0 .2rem; font-size: .78rem; font-weight: 600; color: var(--accent); }
@@ -883,6 +891,15 @@ main.st-shell { max-width: 84rem; padding-top: 0; padding-bottom: 0; }
   .st-save { bottom: .6rem; flex-wrap: wrap; }
   .st-save kbd { display: none; }
 }
+/* On a phone the keyboard leaves a few lines of the page. The save bar takes one of them: the row's
+   mark and the dot at the pane already say where the change is. */
+@media (max-width: 480px), (max-height: 520px) {
+  .st-save { bottom: .3rem; margin: 1rem 0 .3rem; padding: .3rem .4rem .3rem .8rem; flex-wrap: nowrap; }
+  .st-save-where { display: none; }
+}
+/* What the browser scrolls into view, such as the line with the cursor, is not put behind the save
+   bar. Also while the bar is hidden: it appears with the first letter that is typed. */
+html:has(.st-save) { scroll-padding-bottom: 5.5rem; }
 .st-flash a { margin-right: .6rem; }
 .st-fact { max-width: 34rem; text-align: right; font-size: .9rem; color: var(--fg-soft); font-variant-numeric: tabular-nums; }
 .st-fact.is-warn { color: var(--bad); font-weight: 600; }

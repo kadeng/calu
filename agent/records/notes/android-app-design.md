@@ -84,8 +84,11 @@ so no authentication is tried against a server the user did not accept.
 `calu ide` needs the calu user password when the server's logins have one (D265). The app
 asks for it per connection. "Remember on this phone" stores it encrypted with an AES-256-GCM
 key of the Keystore (`KeystoreSecretBox`). A remembered password the server refuses is
-deleted and asked again. Without a remembered password, a reconnect in the background stops
-at the question; the ongoing notification says so.
+deleted and asked again. Without one, the typed password stays in
+the app's memory while the app restores a lost connection by itself (since 0.5.0; before, every change
+of network ended the notifications with a silent question for it). It is forgotten on a disconnect,
+after a failure that needs the user, and when the server shows another host key: the key is what says
+that it is still the same server. If the connection cannot do without the user, one notification says so.
 
 ## 6. The app's parts
 

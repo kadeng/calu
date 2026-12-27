@@ -148,7 +148,7 @@
       <div class="st-flash st-flash--bad" role="alert">
         <strong>{{ errors | length }} value{{ '' if errors | length == 1 else 's' }} refused</strong>{% if saved_now %}, {{ saved_now }} saved{% endif %}.
         Nothing you typed is lost:
-        {% for pane in panes %}{% for f in pane.fields if f.error %}<a href="#{{ pane.id }}" data-goto="{{ pane.id }}">{{ pane.title }} › {{ f.label }}</a> {% endfor %}{% endfor %}
+        {% for pane in panes %}{% for f in pane.fields if f.error %}<br><a href="#{{ pane.id }}" data-goto="{{ pane.id }}">{{ pane.title }} › {{ f.label }}</a>: {{ f.error }}{% endfor %}{% endfor %}
       </div>
     {% endif %}
 

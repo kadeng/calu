@@ -24,6 +24,9 @@ import io.github.kadeng.calu.mobile.data.MUTED_FOREVER
 
 private const val HOUR_MS = 3_600_000L
 
+/** The page of the web interface with the command checker's instructions; its bar leads to the other checkers. */
+private const val CHECKER_INSTRUCTIONS = "/settings#checker-command"
+
 /**
  * The settings: the mute of the notifications, the connection with "Disconnect", the
  * remembered password, the way to the server's web interface and the app's key.
@@ -117,11 +120,18 @@ fun SettingsScreen(
                         "the rules, the checkers' instructions, the full history.",
                     style = MaterialTheme.typography.bodySmall,
                 )
-                OutlinedButton(
-                    onClick = { controller.openWeb() },
-                    enabled = state.link is Link.Online,
-                    modifier = Modifier.testTag(Tags.OPEN_WEB),
-                ) { Text("Open") }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { controller.openWeb() },
+                        enabled = state.link is Link.Online,
+                        modifier = Modifier.testTag(Tags.OPEN_WEB),
+                    ) { Text("Open") }
+                    OutlinedButton(
+                        onClick = { controller.openWeb(CHECKER_INSTRUCTIONS) },
+                        enabled = state.link is Link.Online,
+                        modifier = Modifier.testTag(Tags.OPEN_INSTRUCTIONS),
+                    ) { Text("Checker instructions") }
+                }
             }
         }
         KeyCard(state, controller::regenerateKey)

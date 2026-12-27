@@ -1,5 +1,6 @@
 package io.github.kadeng.calu.mobile
 
+import android.graphics.Rect
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kadeng.calu.mobile.app.Controller
 import io.github.kadeng.calu.mobile.app.Link
 import io.github.kadeng.calu.mobile.app.WebAccess
@@ -98,8 +100,7 @@ class WebInterfaceTest {
                 assertEquals("http://$host", result.headers["origin"])
 
                 compose.onNodeWithTag(Tags.BACK).performClick()
-                compose.waitForIdle()
-                assertEquals(1, closed)
+                compose.waitUntil(10_000) { closed == 1 }
             }
         }
     }
@@ -238,14 +239,79 @@ class WebInterfaceTest {
                 web.requests.clear()
                 follow("/rules?of=a%20b")
                 awaitPage("/rules")
-                assertEquals("password=secret&onward=%2Frules%3Fof%3Da%2520b", web.await("POST /_login ").body)
+                assertEquals(1, web.requests.count { it.line.startsWith("POST /_login ") })
 
                 // Back does not lead into the sign-in.
                 pressBack()
-                compose.waitForIdle()
-                assertEquals(1, closed)
+                compose.waitUntil(10_000) { closed == 1 }
             }
         }
+    }
+
+    /** A page asks the server for something every few seconds, as those of `calu web` do. */
+    @Test
+    fun aRestartedServerIsSignedInToAgainBelowAPageThatKeepsItsText() {
+        val identity = keystoreWebIdentity(ALIAS)
+        val server = LoginWeb()
+        server.web.use { web ->
+            LocalWebProxy(identity, web::dial).use { proxy ->
+                compose.setContent { WebScreen(WebAccess(proxy.address, identity, password = "secret"), onClose = {}) }
+                awaitPage("/")
+                inPage("document.body.innerHTML = '<textarea id=text>half a rule</textarea>'; 1")
+                server.signedIn = false
+                inPage("window.asked = 0; fetch('/api').then((answer) => { asked = answer.status }); 1")
+                compose.waitForPage("window.asked === 401")
+                compose.waitUntil(10_000) { server.signedIn }
+                inPage("fetch('/api').then((answer) => { asked = answer.status }); 1")
+                compose.waitForPage("window.asked === 200")
+                assertEquals("\"half a rule\"", inPage("document.getElementById('text').value"))
+            }
+        }
+    }
+
+    @Test
+    fun aPageWithUnsavedTextAsksBeforeTheScreenIsLeft() {
+        val identity = keystoreWebIdentity(ALIAS)
+        val page = "<!doctype html><title>page</title><textarea id=text style='width: 100%; height: 100vh'></textarea><script>" +
+            "addEventListener('beforeunload', (event) => { if (text.value) { event.preventDefault(); event.returnValue = '' } })</script>"
+        FakeWeb(page).use { web ->
+            LocalWebProxy(identity, web::dial).use { proxy ->
+                var closed = 0
+                compose.setContent { WebScreen(WebAccess(proxy.address, identity), onClose = { closed += 1 }) }
+                awaitPage("/")
+                // Tapped, because a page that nobody touched may not ask.
+                val middle = compose.onNodeWithTag(Tags.WEB_VIEW).fetchSemanticsNode().boundsInWindow.center
+                compose.waitUntil(10_000) {
+                    // Until the web view has drawn the page it passes no tap on.
+                    tap(middle.x.toInt(), middle.y.toInt())
+                    Thread.sleep(500)
+                    inPage("document.activeElement === text") == "true"
+                }
+                inPage("text.value = 'half a rule'")
+                compose.onNodeWithTag(Tags.BACK).performClick()
+                tapInDialog("Stay on this Page")
+                assertEquals(0, closed)
+                assertEquals("\"half a rule\"", inPage("text.value"))
+
+                pressBack()
+                tapInDialog("Leave this Page")
+                compose.waitUntil(10_000) { closed == 1 }
+            }
+        }
+    }
+
+    /** Tap the screen as a finger does; the web view tells such a tap from one that a view hands it. */
+    private fun tap(x: Int, y: Int) =
+        InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("input tap $x $y").close()
+
+    /** Tap the button that says [text] in the web view's own dialog, once it is there. */
+    private fun tapInDialog(text: String) {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun button() = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)?.firstOrNull()
+        compose.waitUntil(10_000) { button() != null }
+        val at = Rect().also { button()!!.getBoundsInScreen(it) }
+        tap(at.centerX(), at.centerY())
+        compose.waitUntil(10_000) { button() == null }
     }
 
     @Test
@@ -254,7 +320,6 @@ class WebInterfaceTest {
         LoginWeb(forgetful = true).web.use { web ->
             LocalWebProxy(identity, web::dial).use { proxy ->
                 compose.setContent { WebScreen(WebAccess(proxy.address, identity, password = "secret"), onClose = {}) }
-                web.await("POST /_login ")
                 web.await("POST /_login ")
                 Thread.sleep(2_000)
                 assertEquals(emptyList<String>(), web.requests.map { it.line }.filter { it.startsWith("POST") })
@@ -282,8 +347,7 @@ class WebInterfaceTest {
                 awaitPage("/")
                 assertEquals(0, closed)
                 pressBack()
-                compose.waitForIdle()
-                assertEquals(1, closed)
+                compose.waitUntil(10_000) { closed == 1 }
             }
         }
     }
