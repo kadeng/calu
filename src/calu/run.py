@@ -1856,6 +1856,10 @@ async def _listen(
                 try:
                     await store.set_address(server.address)
                     await store.add_client_token(token_hash(token), server.address)
+                except psycopg.errors.UniqueViolation:
+                    # The first turn ended before this line: the protocol server has recorded the
+                    # token already (`_record_printed`).
+                    pass
                 except Exception:
                     log.exception("recording the address and the client token failed")
             if options.secure:

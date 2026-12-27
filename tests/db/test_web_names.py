@@ -184,6 +184,11 @@ async def test_an_answer_never_redirects_to_another_site(db_url: str) -> None:
         session_id, escalation = await populate(db)
         app = create_app(db)
         transport = httpx.ASGITransport(app=app)
+
+        async def reopen() -> None:
+            """Let the escalation wait again, so that the next answer is recorded too."""
+            await db.execute("UPDATE escalations SET state = 'open' WHERE id = %s", (escalation,))
+
         async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
             away = await client.post(
                 f"/escalations/{escalation}/resolve",
@@ -191,12 +196,14 @@ async def test_an_answer_never_redirects_to_another_site(db_url: str) -> None:
             )
             assert away.status_code == 303
             assert away.headers["location"] == "/escalations"
+            await reopen()
             page = f"http://127.0.0.1/sessions/{session_id}?detail=full"
             own = await client.post(
                 f"/escalations/{escalation}/resolve", data={"decision": "deny", "back": page}
             )
             assert own.headers["location"] == page
             for back in ("//example.org/x", "/escalations"):
+                await reopen()
                 answer = await client.post(
                     f"/escalations/{escalation}/resolve", data={"decision": "deny", "back": back}
                 )
