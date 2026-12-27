@@ -720,7 +720,8 @@ class Server:
         if len(running) >= self.options.max_sessions:
             raise Refused(
                 f"this server already runs {len(running)} sessions, its limit (`calu serve "
-                "--max-sessions`); shut one down first"
+                '--max-sessions`); end one first, e.g. with "Stop the session" in its live '
+                "view (`calu web`)"
             )
         try:
             workspace = projects_dir.served_path(self.projects, request.directory, self.hostname)
