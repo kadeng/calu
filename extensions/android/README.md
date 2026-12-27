@@ -3,8 +3,9 @@
 A phone app for calu's sessions. It lists the tool calls of every session that need a person's
 decision and lets you allow or deny them, and it notifies you when a new step waits. It also
 opens a session as a chat: you read what Claude does, see the diff of every edit, decide the
-steps that wait there, write to Claude and stop a turn. For everything else it shows the server's
-web interface. It reaches calu through SSH with a key of its own.
+steps that wait there, write to Claude and stop a turn. A terminal gives you a shell on the server.
+For everything else the app shows the server's web interface. It reaches calu through SSH with a key
+of its own.
 
 State: version 0.4.0, built and tested in an emulator with the screen of a Samsung Galaxy A36
 (1080x2340, Android 16). It has not run on a real phone yet; "What is not tested" at the end
@@ -13,8 +14,9 @@ says what that leaves open. It runs on Android 12 and later.
 ## How calu is reached
 
     app ── SSH, the app's own key ──> sshd on the server
-                                        └─ calu ide          (started by the app, one per connection)
-                                             └─ PostgreSQL   (calu's login, on the server)
+                                        ├─ calu ide          (started by the app, one per connection)
+                                        │    └─ PostgreSQL   (calu's login, on the server)
+                                        └─ a login shell     (once you open the Terminal tab)
 
 The app starts `calu ide` on the server and speaks its protocol (JSON-RPC, one JSON object per
 line) on the streams of that SSH channel. Two groups of requests are used:
@@ -56,10 +58,19 @@ app deletes the key.
 "New key" deletes the key and creates another one. Nothing changes on any server: remove the
 old line from `authorized_keys` there and add the new one.
 
+What you type into the terminal and what it shows is in the app's memory only. It is not stored and not
+logged. The app also tells Android 13 and later to make no picture of the Terminal tab for the list of
+recent apps.
+
 The key needs no screen unlock per use, so that the app can reconnect in the background. The
 app has no lock of its own: anyone who can use the unlocked phone can decide steps and write
 to Claude in every session of the server. What Claude does with such a message is checked as
 always.
+
+**With an unrestricted key, whoever holds the unlocked phone also has a full shell on the server as your
+user.** They can read and change everything that user can, and calu's checkers and rules see nothing of
+it. "First use" below shows how to restrict the key to calu, which leaves the app without the
+terminal.
 
 ## Building and installing
 
@@ -208,8 +219,9 @@ flow](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-ad
 
 1. Install the app (see "Building and installing"). It shows its public key. Tap **Copy**.
 2. On the server, as the user who runs calu, append the line to `~/.ssh/authorized_keys`.
-   To let this key start nothing but the bridge, restrict it (tested; write the path that
-   `command -v calu` prints):
+   As it is, the line gives the phone a full shell as this user, which the Terminal tab uses.
+   If you don't need the terminal, let the key start nothing but the bridge (tested; write the
+   path that `command -v calu` prints):
 
        restrict,command="/home/you/.local/bin/calu ide" ecdsa-sha2-nistp256 AAAA... calu-android
 
@@ -248,6 +260,7 @@ flow](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-ad
   to serve it. By
   default a calu server ends the session that runs in a directory when a new one starts
   there; the dialog says so when you choose such a directory. The session opens as a chat.
+- **Terminal**: a shell on the server, see "The terminal".
 - **Settings**: mute the notifications (1 hour, 8 hours, or until you unmute), disconnect,
   forget the remembered password, the key, and **Open** for the web interface.
 
@@ -281,6 +294,53 @@ to get your password. `calu web` itself is unchanged and knows of none of this.
 The server needs a calu from 2026-12-26 or later: the links in the pages of an older one lead
 out of the web view. Not supported is a `calu web` that serves HTTPS itself (`--web-tls-cert`); the app
 says so.
+
+## The terminal
+
+The **Terminal** tab is the login shell of your user on the server. It runs on the SSH connection the
+app already has: no second sign-in, no port. What you do there is your own work, as in any
+other SSH client: calu doesn't check it.
+
+The shell starts when you open the tab for the first time. It goes on while you look at another tab, a
+chat or the web interface, and when you turn the phone. It ends with `exit`, with **Disconnect** and
+when the connection is lost. Then the tab says so, and **New shell** starts another one; the app
+starts none by itself. After `exit` or a lost connection you can still read the last screen. For a
+shell that outlives the connection, run `tmux` or `screen` in it.
+
+On an unlocked phone, the app's own lock (biometrics or the phone's PIN) is what protects the terminal. The
+shell and its screen go on while the app is locked. After you come back to the app, neither keyboard types
+into the terminal until you tap it.
+
+A tap on the terminal opens the phone's keyboard, and a hardware keyboard types without that. Above
+the keyboard is a row of the keys that phones lack; it scrolls sideways:
+
+| Key | What it does |
+|---|---|
+| **Ctrl**, **Alt** | Held for the next key, on whichever keyboard you type it. A second tap releases it |
+| **Esc**, **Tab**, the arrows, **Home**, **End**, **PgUp**, **PgDn** | As on a keyboard. Tab, the arrows and the two page keys repeat while you hold them |
+| **\|** **/** **-** **~** | The characters |
+| **Paste** | Types the clipboard's text |
+| **A−**, **A+** | The size of the text, which the app remembers. It decides how many columns and rows fit |
+
+- **Copy:** tap a word twice, or touch the text for a moment and draw. Move the two handles if needed, then
+  **Copy**. A hardware keyboard copies with Ctrl+Shift+C and pastes with Ctrl+Shift+V.
+- **Paste:** a shell runs each line of a pasted text at once, unless it asked the terminal to mark pasted
+  text, as today's shells do. If the program did not ask for that, the app asks you before it pastes
+  text with a line break. Control characters in the text are left out.
+- **Scroll** with a swipe. A full-screen program such as `less` has no scrollback; use PgUp and PgDn.
+- **Back** goes to the first tab. It sends nothing to the shell.
+
+A program on the server cannot read or change the phone's clipboard, and the terminal shows no images.
+A tap on a link opens nothing. A swipe with two fingers enlarges the picture only while you touch it.
+
+If umlauts and other characters come out wrong, the server sets no UTF-8 locale for a login through SSH
+(`locale` shows it). Set one there, for example `export LANG=C.UTF-8` in `~/.profile`.
+
+If the key is restricted to calu ("First use", step 2), the tab says that and what to change. The rest of
+the app works as before.
+
+After a change between light and dark mode, the lines that have scrolled out of the screen keep their old
+colours.
 
 ## The chat
 
@@ -404,9 +464,9 @@ Three layers of tests:
 
 | Layer | Where | What |
 |---|---|---|
-| JVM | `app/src/test` | the JSON-RPC client, the bridge requests, the SSH key and signature formats (against a key made by OpenSSH), the controller with its host key, password, retry and notification rules, the texts; the chat with a scripted session (`ChatSessionTest`) and with what a real bridge answered (`RecordedSessionTest`), the line diff, the Markdown blocks; the review with a scripted server; the web interface's proxy with a TLS client of the JVM, with and without the right certificate |
-| Emulator | `app/src/androidTest` | the real screens and controller against a scripted server (`ScreensTest`, the chat included), the activity, the foreground service and Android's notifications (`NotificationsTest`), the Keystore key and the encrypted password (`KeystoreTest`), a real web view with its WebSocket behind the proxy (`WebInterfaceTest`) |
-| End to end | `scripts/e2e.sh` | the app in the emulator against the SSH test box of `uitest/sshbox`: real sshd, `calu ide`, PostgreSQL and three scripted sessions. One step is denied through the bridge and one allowed through the list of waiting steps. In the chat with the second session three steps are allowed, each on its own card, and a message is sent, which the session answers. The changes in that session's directory are opened, and a comment on a changed line goes into the chat. A new session is started from the session list in the directory of the third, which the server then ends; the test writes to the new one and reads the recorded turns of the ended one. The decisions and the two sessions are read back from the database. In the web interface of a real `calu web` it attaches a session in the live view and renames it, and opens the live view from that session's chat. `--password` runs it against the store that asks for the calu user password |
+| JVM | `app/src/test` | the JSON-RPC client, the bridge requests, the SSH key and signature formats (against a key made by OpenSSH), the controller with its host key, password, retry and notification rules, the texts; the chat with a scripted session (`ChatSessionTest`) and with what a real bridge answered (`RecordedSessionTest`), the line diff, the Markdown blocks; the review with a scripted server; the web interface's proxy with a TLS client of the JVM, with and without the right certificate; the terminal's shell with a scripted server: its start and end, the held keys, a paste, a restricted key (`TerminalSessionTest`, `PasteTest`) |
+| Emulator | `app/src/androidTest` | the real screens and controller against a scripted server (`ScreensTest`, the chat included), the activity, the foreground service and Android's notifications (`NotificationsTest`), the Keystore key and the encrypted password (`KeystoreTest`), a real web view with its WebSocket behind the proxy (`WebInterfaceTest`), the Terminal tab with the real terminal library and a scripted shell (`TerminalTest`) |
+| End to end | `scripts/e2e.sh` | the app in the emulator against the SSH test box of `uitest/sshbox`: real sshd, `calu ide`, PostgreSQL and three scripted sessions. One step is denied through the bridge and one allowed through the list of waiting steps. In the chat with the second session three steps are allowed, each on its own card, and a message is sent, which the session answers. The changes in that session's directory are opened, and a comment on a changed line goes into the chat. A new session is started from the session list in the directory of the third, which the server then ends; the test writes to the new one and reads the recorded turns of the ended one. The decisions and the two sessions are read back from the database. In the web interface of a real `calu web` it attaches a session in the live view and renames it, and opens the live view from that session's chat. In the Terminal tab it runs programs in a real login shell, `less` among them, turns the phone and back, interrupts a program and ends the shell; two runs before that have the key restricted. `--password` runs it against the store that asks for the calu user password |
 
     CALU_SSHBOX_NAME=calu-sshbox-android CALU_SSHBOX_PORT=56531 uitest/sshbox/run.sh
     extensions/android/scripts/e2e.sh
@@ -437,11 +497,15 @@ in the file change with a new recording, and the test names two of them.
 | `ssh/SshKeys.kt` | the SSH forms of a P-256 key and signature, the fingerprint |
 | `ssh/KeyVault.kt` | the app's key in the Android Keystore |
 | `ssh/SshBridge.kt` | the SSH connection, the host key check, `calu ide` on an exec channel |
+| `ssh/SshShell.kt` | a login shell on one more channel of that connection |
+| `terminal/TerminalSession.kt`, `terminal/Shell.kt` | the shell of the Terminal tab from its start to its end, and what it asks of a connection |
+| `terminal/Keys.kt`, `terminal/Paste.kt` | the held Ctrl and Alt keys; what is typed for a pasted text, and whether the program marks it |
+| `terminal/Termlib.kt` | the picture of the terminal; the only file that uses the terminal library |
 | `web/LocalWebProxy.kt`, `web/WebIdentity.kt` | the web interface's proxy on the phone, and the certificate both of its ends show |
 | `data/Settings.kt` | what the app remembers; the encryption of the remembered password |
 | `app/Controller.kt`, `app/Connector.kt` | the app's state and everything that changes it |
 | `notify/` | the notifications and the foreground service |
-| `ui/` | the screens (Jetpack Compose); the chat is `ChatScreen.kt`, `ChatRows.kt`, `DiffView.kt` and `EscalationCard.kt`, and `Markdown.kt` draws Claude's text; the review is `ReviewScreen.kt`, the web interface `WebScreen.kt` |
+| `ui/` | the screens (Jetpack Compose); the chat is `ChatScreen.kt`, `ChatRows.kt`, `DiffView.kt` and `EscalationCard.kt`, and `Markdown.kt` draws Claude's text; the review is `ReviewScreen.kt`, the web interface `WebScreen.kt`, the terminal with its row of keys `TerminalTab.kt` |
 
 The view model of a session (the transcript, the tool calls with their decisions, the
 escalations, built from the session's events) is not the app's own code. The Gradle module
@@ -450,8 +514,9 @@ escalations, built from the session's events) is not the app's own code. The Gra
 `logic`), so the phone and the IDE show a session from the same reducer. Its tests are the
 PyCharm plugin's. `sessionview/build.gradle.kts` lists the files.
 
-Libraries, all pinned: ConnectBot's SSH library (`org.connectbot:sshlib`, Apache-2.0),
-kotlinx-serialization, kotlinx-coroutines, Jetpack Compose with Material 3.
+Libraries, all pinned: ConnectBot's SSH library (`org.connectbot:sshlib`, Apache-2.0)
+and its terminal (`org.connectbot:termlib`, Apache-2.0, with libvterm, MIT), kotlinx-serialization,
+kotlinx-coroutines, Jetpack Compose with Material 3.
 
 ## What is not tested
 
@@ -473,5 +538,7 @@ kotlinx-serialization, kotlinx-coroutines, Jetpack Compose with Material 3.
 - A bridge on the server that loses its own connection to the session and finds it again.
   The chat's part of it is tested with scripted events (`ChatSessionTest`), not with a real
   interruption between `calu ide` and a session.
+- The terminal with Samsung's keyboard and with TalkBack. It was used with Google's keyboard, which offers
+  no words there, because the terminal asks for none.
 - How smoothly a long transcript scrolls on a phone. The emulator draws without a graphics
   processor, and the app was a debug build.

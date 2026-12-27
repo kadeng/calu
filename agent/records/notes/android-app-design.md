@@ -120,7 +120,7 @@ reason is this machine: the user is not in the group `kvm` and has no sudo, and 
 `/dev/kvm` into a container with the device's group added. The container runs as the calling
 user, so Gradle's files in the checkout belong to that user.
 
-All versions are pinned, and none was younger than three days when chosen. calu's own
+All versions are pinned, and none but termlib (section 11) was younger than three days when chosen. calu's own
 dependencies follow the same rule (`exclude-newer = "3 days"` in `pyproject.toml`).
 
 | Part | Version |
@@ -128,8 +128,9 @@ dependencies follow the same rule (`exclude-newer = "3 days"` in `pyproject.toml
 | Android Gradle Plugin | 9.5.3 |
 | Kotlin | 2.4.21 |
 | Gradle | 9.9.3; distribution and wrapper jar checked against Gradle's published SHA-256 |
-| Compose BOM | 2026.11.01 |
+| Compose BOM | 2026.12.00 |
 | `org.connectbot:sshlib` | 2.2.52; 2.2.53 was two days old |
+| `org.connectbot:termlib` | 0.5.1; one day old, see section 11 |
 | kotlinx-serialization-json | 1.12.0 |
 | kotlinx-coroutines | 1.10.2 |
 | Google's command-line tools | pinned by SHA-256 |
@@ -349,3 +350,70 @@ directory the user's calu server serves, and with the default setting that ends 
 running there. Such a key could already attach every session of the host and decide every
 waiting step of the database, so the bridge was no boundary between a user's projects
 before either. A boundary of that kind would be a setting of the bridge, and none exists.
+
+## 11. The terminal (2026-12-27)
+
+The owner: "Please add an SSH Terminal tab to the Android app." The user's description is
+`extensions/android/README.md`, "The terminal".
+
+**The version of termlib.** 0.5.1 was one day old when it was chosen, by the owner's decision of 2026-12-27
+and against the rule of three days. Older versions lack the fixes for reads and writes outside of libvterm's
+memory (termlib commit 395d9dc1, 26 December 2026), which output of the server can reach. The author marks
+0.4.0 to 0.5.1 as "Untested build"; ConnectBot itself uses 0.5.1.
+
+What it brought with it is older than three days: the Compose BOM 2026.12.00, `androidx.core` 1.20.0 and the
+Kotlin standard library 2.5.0. The app's Kotlin compiler (2.4.21), `compileSdk` (37.1, the least the
+library accepts) and the Android Gradle Plugin did not change.
+
+`terminal/Termlib.kt` is the only file that uses the library.
+
+### 11.1 The parts
+
+    TerminalTab ── press, type, paste ──► TerminalSession ── opens, writes, resizes ──► Shell (SshShell)
+         │                                 │   ▲                                          │
+         └─ draws ─► TerminalDisplay ◄─ output ┼───────────── read ◄──────────────────────┘
+                     (TermlibDisplay)          │
+                          └─ what a key sends, the size
+
+`TerminalSession` belongs to the controller, so the shell outlives the screen and a new activity. It
+is plain Kotlin and has JVM tests with a scripted `Shell` and `TerminalDisplay`. `TerminalDisplay` holds the
+screen and the scrollback; drawing it is a function of its own (`Content`), so that no other file sees the
+library.
+
+### 11.2 Choices that are not obvious
+
+- **The shell is opened when the display is drawn for the first time**, because only then its size is known.
+  A login shell that starts in another size draws its first prompt for the wrong width.
+- **The tab takes the final place of the soft keyboard** (`imeAnimationTarget`) and not each step on its way.
+  Each step would be a new size, and the program would draw its screen again for each.
+- **A restricted key** is recognised in two ways. With `restrict` the server refuses the terminal and the
+  channel stays open. With `command` alone the server opens a terminal with `calu ide` in it. The bridge
+  says nothing until it gets a line, so the app sees it after the first line typed: the output then
+  begins with the echo of the line, messages of calu and an answer in JSON-RPC, and nothing came before the
+  first key. A login shell writes its prompt first; a shell that prints a JSON-RPC log is not mistaken.
+- **A paste** goes through the library, in the order of the typed keys. The library says nowhere
+  whether the program asked for bracketed paste, so `PasteMode` reads that from the output for the question
+  before several lines.
+- **The display is closed one second after the app gave it up**: the screen uses it until its next frame, and
+  a closed one throws.
+- **Disconnect** gives up the last screen, unlike a lost connection: the next server may be another one.
+- **When the app is left, the terminal gives up the focus and its soft keyboard** and takes neither back before a
+  tap. Whoever comes back may be somebody else, or the app's lock is on the screen. A lock that is drawn in the
+  same window has to leave the tab out of the composition: a view below it can still get the focus.
+- The library asks the soft keyboard for no suggestions and no learning. It names `appcompat` and `material`
+  as dependencies and uses neither, so the build leaves them out.
+
+### 11.3 What the server's side can ask of the phone
+
+Nothing. The library passes on a write to the clipboard (OSC 52), a bell and a progress report; the app takes
+none of them. The library itself answers no question for the clipboard or the title. Images are off, and a tap
+on a link does nothing.
+
+### 11.4 Known limits
+
+- The lines in the scrollback keep the colours of the theme they were written in.
+- The two selection handles are white, on a light background hard to see.
+- A swipe scrolls the scrollback only. A full-screen program gets no mouse or arrow keys from it.
+- The app cannot send a locale: the SSH library has no request for environment variables. The server's own
+  setting for logins counts.
+- The row's keys do not scroll a screen back to its end; a key of the keyboard does.
