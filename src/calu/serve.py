@@ -794,19 +794,16 @@ class Server:
             request: A request.
 
         Returns:
-            The ids of the other requests in `sessions` that were resumed without a fork and
-            hold the same conversation, running or stopped; [] unless `request` is such a
-            resume.
+            The ids of the other requests in `sessions` that hold the same conversation,
+            running or stopped, however they began; [] unless `request` is a resume without a
+            fork.
         """
         if request.kind != "resume" or request.fork_before_turn is not None:
             return []
         return [
             key
             for key, other in self.sessions.items()
-            if key != request.id
-            and other.kind == "resume"
-            and other.fork_before_turn is None
-            and self._conversation(key, other) == request.claude_session_id
+            if key != request.id and self._conversation(key, other) == request.claude_session_id
         ]
 
     def _conversation(self, key: int, request: SessionRequest) -> str | None:
@@ -818,14 +815,17 @@ class Server:
 
         Returns:
             The id of its present conversation. While a session without an id is not up, that
-            of the request. None if it is up with a new conversation that has no id yet.
+            of the request if it resumes one; a fork gets another one. None for a conversation
+            that has no id yet.
         """
+        resumes = request.kind == "resume" and request.fork_before_turn is None
+        wanted = request.claude_session_id if resumes else None
         occupant = self.occupants.get(key)
         if occupant is None:
-            return request.claude_session_id
+            return wanted
         session = occupant.session
         up = occupant.start >= 0 and session.state not in ("starting", "stopped", "failed")
-        return session.session_id or (None if up else request.claude_session_id)
+        return session.session_id or (None if up else wanted)
 
     def _end_stopped_holders(self, request: SessionRequest) -> None:
         """End for good the stopped sessions that hold the conversation a request resumes.

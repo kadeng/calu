@@ -119,14 +119,15 @@
 
   // Draws a snapshot of the server (`GET /api/arc`), unless it equals the last one drawn. The
   // snapshot's channel becomes the channel in view, also in the address bar. The answer line says
-  // so when ARC is switched off.
-  function draw(view) {
+  // so when ARC is switched off, or when the channel in view is gone; not the latter if a line of
+  // this page did that (`answered`), because the answer line then holds the server's answer.
+  function draw(view, answered = false) {
     const now = JSON.stringify(view);
     if (now === shown) return;
     shown = now;
     const wanted = channel;
     channel = view.channel || "";
-    if (wanted && channel && channel !== wanted) answer(`There is no channel ${wanted}; this is ${channel}.`, true);
+    if (!answered && wanted && channel && channel !== wanted) answer(`There is no channel ${wanted}; this is ${channel}.`, true);
     el("arc-topic").textContent = visible(view.channel ? `${view.channel}${view.topic ? `: ${view.topic}` : ""}` : "");
     if (view.channel && location.pathname !== path(view.channel)) {
       history.replaceState(null, "", path(view.channel));
@@ -139,8 +140,8 @@
 
   // Fetches the channel in view and draws it. The server then counts its messages as read for the
   // person. A failure is not thrown: from the second in a row on, the page says that it may be out
-  // of date.
-  async function read() {
+  // of date. `answered` as for `draw`.
+  async function read(answered = false) {
     try {
       const asked = channel;
       const query = asked ? `?channel=${encodeURIComponent(asked)}` : "";
@@ -149,7 +150,7 @@
       if (!response.ok) throw new Error(`status ${response.status}`);
       const view = await response.json();
       // A line such as /join changed the channel meanwhile: this answer is about the one before.
-      if (asked === channel) draw(view);
+      if (asked === channel) draw(view, answered);
       failed = 0;
       stale("");
     } catch (error) {
@@ -184,7 +185,7 @@
     if (!result.ok) { answer(result.message, true); return false; }
     channel = result.channel || "";   // "" after leaving one: the server then chooses
     answer(result.answer, false);
-    await read();
+    await read(true);
     return true;
   }
 
@@ -224,5 +225,5 @@
   });
 
   read();
-  setInterval(read, POLL_MS);
+  setInterval(() => read(), POLL_MS);
 })();

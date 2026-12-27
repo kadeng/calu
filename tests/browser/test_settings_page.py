@@ -5,6 +5,7 @@ and `calu.admin`. Only the storage is a dict here (`stored`), so these tests nee
 and nothing else. The tests with the database are in `test_web_ui.py`.
 """
 
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -82,17 +83,19 @@ def old_rules_shipped(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 async def no_header_counts(page: Any) -> None:
-    """Refuse the requests with which the page's header counts sessions: they need the database.
+    """Answer the requests with which the page's header counts sessions: they need the database.
+
+    A form asks the same address before it is sent, to see that calu web answers.
 
     Args:
         page: The Playwright page.
     """
 
-    async def refuse(route: Any) -> None:
-        """Answer one of these requests with an error, which the header ignores."""
-        await route.fulfill(status=503, body="")
+    async def none(route: Any) -> None:
+        """Answer one of these requests: no session, nothing waits."""
+        await route.fulfill(json={"waiting": 0, "sessions": []})
 
-    await page.route("**/api/**", refuse)
+    await page.route("**/api/**", none)
 
 
 async def save(page: Any) -> None:
@@ -229,3 +232,84 @@ async def test_a_value_the_browser_refuses_is_shown_when_it_is_on_a_hidden_pane(
         await save(page)
         assert "1 change saved" in await page.inner_text(".st-flash")
     assert stored[None]["arc"]["keep_days"] == 21
+
+
+async def test_enter_in_a_field_saves_and_presses_no_other_button(
+    stored: dict[str | None, dict[str, Any]], page: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Enter presses the first submit button of the form. That was "Add recommended" of a pane
+    that is not shown: 37 rules came with a changed number."""
+    added: list[str] = []
+
+    async def add_set(_db: object, name: str, *_: object) -> tuple[list[str], list[str]]:
+        """Stand for `admin.add_rule_set`, and note the call."""
+        added.append(name)
+        return [name], []
+
+    monkeypatch.setattr(admin, "add_rule_set", add_set)
+    async with serve(create_app(object())) as base:  # type: ignore[arg-type]
+        await page.goto(f"{base}/settings#escalation")
+        await page.fill("[name=store_failures_before_stop]", "4")
+        async with page.expect_navigation():
+            await page.press("[name=store_failures_before_stop]", "Enter")
+        assert "1 change saved" in await page.inner_text(".st-flash")
+    assert stored[None] == {"store_failures_before_stop": 4}
+    assert added == []
+
+
+async def test_enter_in_the_duration_of_a_temporary_rule_presses_add(
+    stored: dict[str | None, dict[str, Any]], page: Any
+) -> None:
+    """The first submit button was "Remove" of the first rule, and the typed rule was lost."""
+    async with serve(create_app(object())) as base:  # type: ignore[arg-type]
+        await page.goto(f"{base}/settings")
+        pressed = await page.evaluate(
+            """() => {
+              const form = document.getElementById("st-temp-rules");
+              const first = [...form.elements].find((el) => el.type === "submit");
+              const field = [...form.elements].find((el) => el.name === "duration");
+              return [first?.name, first?.value, Boolean(field)];
+            }"""
+        )
+    assert pressed == ["add", "1", True]
+
+
+async def test_an_entry_a_project_only_inherits_follows_the_global_one(
+    stored: dict[str | None, dict[str, Any]], page: Any
+) -> None:
+    """The editor of a project shows the global entries too. Saving it stored all of them for the
+    project, where a global "deny" that came later did not count."""
+    stored[None] = {"tool_routes": {"mcp__a__ship": "allow", "mcp__a__own": "deny"}}
+    stored["demo"] = {"tool_routes": {"mcp__a__own": "deny"}}  # chosen there, though equal
+    async with serve(create_app(object())) as base:  # type: ignore[arg-type]
+        await page.goto(f"{base}/settings?project=demo#escalation")
+        routes = json.loads(await page.input_value("[name=tool_routes]"))
+        assert routes == {"mcp__a__ship": "allow", "mcp__a__own": "deny"}
+        await page.fill("[name=tool_routes]", json.dumps(routes | {"mcp__b__list": "escalate"}))
+        async with page.expect_navigation():
+            await page.get_by_role("button", name="Save changes").click()
+    assert stored["demo"] == {"tool_routes": {"mcp__a__own": "deny", "mcp__b__list": "escalate"}}
+
+
+async def test_a_form_is_kept_while_calu_web_cannot_be_reached_and_sent_once(
+    stored: dict[str | None, dict[str, Any]], page: Any
+) -> None:
+    """The browser's error page took the place of the form, with everything typed. Later, clicks
+    while the form is on its way send nothing more."""
+    async with serve(create_app(object())) as base:  # type: ignore[arg-type]
+        await page.goto(f"{base}/settings#escalation")
+        await page.fill("[name=store_failures_before_stop]", "4")
+        await page.route("**/api/sessions", lambda route: route.abort())
+        save = page.get_by_role("button", name="Save changes")
+        await save.click()
+        assert "cannot be reached" in await page.inner_text("#signed-out")
+        assert await page.input_value("[name=store_failures_before_stop]") == "4"
+        assert stored[None] == {}
+
+        await page.unroute("**/api/sessions")  # the one above; the page's own answer counts again
+        posts: list[str] = []
+        page.on("request", lambda sent: posts.append(sent.url) if sent.method == "POST" else None)
+        async with page.expect_navigation():
+            await save.evaluate("(button) => { for (let i = 0; i < 5; i++) button.click(); }")
+    assert len(posts) == 1
+    assert stored[None] == {"store_failures_before_stop": 4}

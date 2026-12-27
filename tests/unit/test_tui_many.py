@@ -17,6 +17,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
+import anyio
 import pytest
 
 pytest.importorskip("textual")
@@ -24,6 +25,7 @@ pytest.importorskip("textual")
 from rich.text import Text
 
 from calu import herd
+from calu.protocol.client import RequestFailed
 from calu.protocol.messages import CLOSE_TOKEN_REVOKED, ENDED_WITH_SESSION
 from calu.tui import render, scenarios
 from calu.tui.app import Carry, TuiOptions
@@ -637,13 +639,20 @@ async def test_a_resumed_conversation_is_followed_when_its_history_did_not_arriv
 
 
 @pytest.mark.parametrize("delay", [0.05, 0.3])
-async def test_a_message_typed_into_a_stopped_session_reaches_its_new_row(delay: float) -> None:
+@pytest.mark.parametrize("refused", [False, True])
+async def test_a_message_typed_into_a_stopped_session_reaches_its_new_row(
+    delay: float, refused: bool
+) -> None:
     """The start ends the token of the old row, and the client starts again for the new one. The
-    message the user had sent with Enter was gone then, and so were held drafts (2026-12-27)."""
+    message the user had sent with Enter was gone then, and so were held drafts (2026-12-27).
+    The old row either closes the connection first or still refuses the message."""
 
     class NewRow(FakeSession):
         async def handle(self, method: str, params: dict[str, Any]) -> Any:
             if method == "chat.send" and self.calu_session_id == "calu-8e52":
+                if refused:
+                    error = {"code": -32001, "message": "the client token was revoked"}
+                    raise RequestFailed(error)
                 raise ConnectionError("the connection closed before the response arrived")
             if method == "session.start":
                 self.calu_session_id = "calu-8e52"
@@ -658,7 +667,9 @@ async def test_a_message_typed_into_a_stopped_session_reaches_its_new_row(delay:
         run.app.held.append("a held draft")
         await run.type("go on with the tests")
         await run.press("enter")
-        await run.pilot.pause(0.5)
+        with anyio.fail_after(10):
+            while run.app.switch_to is None:
+                await run.pilot.pause(0.05)
         assert run.app.switch_to == "calu-8e52"
         carry = run.app.carry
         assert carry == Carry(text="", held=["a held draft"], send="go on with the tests")
@@ -666,7 +677,10 @@ async def test_a_message_typed_into_a_stopped_session_reaches_its_new_row(delay:
     # What `calu attach` starts next: it sends the message once, and keeps the draft.
     following = FakeSession()
     async with running(session=following, options=TuiOptions(bell=False, carry=carry)) as run:
-        await run.pilot.pause(0.2)
+        with anyio.fail_after(10):
+            while not following.sent("chat.send"):
+                await run.pilot.pause(0.05)
+        await run.pilot.pause(0.2)  # long enough for a second one
         assert [sent["text"] for sent in following.sent("chat.send")] == ["go on with the tests"]
         assert run.app.held == ["a held draft"] and run.composer == ""
 
