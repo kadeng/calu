@@ -4,6 +4,7 @@ import io.github.kadeng.calu.mobile.chat.ChatSession
 import io.github.kadeng.calu.mobile.chat.ChatState
 import io.github.kadeng.calu.mobile.chat.NewSession
 import io.github.kadeng.calu.mobile.chat.placeholderFor
+import io.github.kadeng.calu.mobile.chat.sessionId
 import io.github.kadeng.calu.mobile.data.SettingsStore
 import io.github.kadeng.calu.mobile.data.isMuted
 import io.github.kadeng.calu.mobile.herd.Changed
@@ -100,6 +101,18 @@ sealed interface Link {
  */
 data class HistoryState(val session: SessionInfo, val turns: List<Turn>?, val total: Int, val limit: Int)
 
+/** The four parts of the app once it is connected. */
+enum class Tab { WAITING, SESSIONS, TERMINAL, SETTINGS }
+
+/**
+ * The step whose view is open.
+ *
+ * @property escalation The step as the server listed it last.
+ * @property gone True if it no longer waits although it was not decided here: somebody else
+ *   decided it, or its session ended.
+ */
+data class OpenStep(val escalation: Escalation, val gone: Boolean = false)
+
 /**
  * The way of the app's web view to the server's web interface.
  *
@@ -117,14 +130,17 @@ class WebAccess(val address: String, val identity: WebIdentity, val path: String
  * @property loaded True from the first time the connection was online until the user
  *   disconnects or a failure needs the user: the lists are worth showing, even while the
  *   connection is being restored.
+ * @property tab The part of the app that is shown while nothing covers it; the list of waiting
+ *   steps on each new connection the user makes.
  * @property waiting The steps that wait for a decision, oldest first.
+ * @property step The open view of one step, or null. It is shown over everything else.
  * @property showEnded Whether [sessions] includes the sessions that ended last.
  * @property history The open history view, or null.
  * @property chat The open chat with a session, or null. It stays open while the connection
  *   is being restored, with the transcript it had.
  * @property review The review of the changes in the open chat's project, or null. It is shown
  *   over the chat and closes with it.
- * @property web The open web interface, or null. It is shown over everything else and stays
+ * @property web The open web interface, or null. It is shown over the chat and the tabs and stays
  *   open while the connection is being restored.
  * @property canReview True if the server of the last online connection can show commits and diffs.
  * @property canStart True if the server of the last online connection can start a session
@@ -141,7 +157,9 @@ class WebAccess(val address: String, val identity: WebIdentity, val path: String
 data class AppState(
     val link: Link = Link.Offline,
     val loaded: Boolean = false,
+    val tab: Tab = Tab.WAITING,
     val waiting: List<Escalation> = emptyList(),
+    val step: OpenStep? = null,
     val sessions: List<SessionInfo> = emptyList(),
     val showEnded: Boolean = false,
     val history: HistoryState? = null,
@@ -210,8 +228,16 @@ class Controller(
     /** The shell of the Terminal tab. It ends with the connection. */
     val terminal = TerminalSession(scope, io, newDisplay) { opened?.takeIf { current.value.link is Link.Online }?.shell }
 
-    /** The password that unlocked the database on the open connection; null if none was needed. */
+    /**
+     * The password that unlocked the database on the last connection; null if none was needed.
+     * It is kept in memory while the app restores a lost connection by itself, and forgotten
+     * when the user disconnects, after a failure that needs the user, and when the server
+     * shows another host key.
+     */
     private var password: String? = null
+
+    /** What the user typed and has not sent. */
+    val drafts = Drafts()
 
     /** The proxy of the open web interface; null for none. */
     private var web: LocalWebProxy? = null
@@ -237,6 +263,12 @@ class Controller(
      */
     private val told = mutableSetOf<Int>()
 
+    /** The step a tap on a notification asked for, until the list with it was read; null for none. */
+    private var asked: Int? = null
+
+    /** The steps whose decision is on its way to the server. */
+    private val deciding = mutableSetOf<Int>()
+
     init {
         scope.launch { showKey { vault.identity() } }
     }
@@ -245,12 +277,45 @@ class Controller(
     val wantsConnection: Boolean get() = wanted
 
     /**
-     * Tell the controller whether the app's screens are visible. While they are, a new step
-     * appears in the list and gets no notification, except a step of another session while a
-     * chat is open (see [changed]).
+     * Tell the controller whether the app's screens are visible. A new step gets no
+     * notification if the screen shows it (see [onScreen]). A visible screen also asks what
+     * the connection needs of the user, so the notification about that is removed.
      */
     fun setVisible(shown: Boolean) {
         visible = shown
+        if (shown) notifier.connectionNeedsUser(null)
+    }
+
+    /**
+     * Android has a network again: if the app waits to restore a lost connection, it does so
+     * now. In every other state nothing happens.
+     */
+    fun networkAvailable() {
+        if ((current.value.link as? Link.Failed)?.retrying == true) connect()
+    }
+
+    /** Show a part of the app. The Waiting and Sessions tabs get fresh lists from the server while it is online. */
+    fun showTab(tab: Tab) {
+        current.update { it.copy(tab = tab) }
+        val lists = tab == Tab.WAITING || tab == Tab.SESSIONS
+        if (lists && current.value.link is Link.Online) refresh()
+    }
+
+    /**
+     * Open the view of a step that waits. A step that is not in the list is looked for in the
+     * next list the server gives; if it does not wait there either, a message says so.
+     */
+    fun openStep(id: Int) {
+        asked = id
+        val step = current.value.waiting.firstOrNull { it.id == id } ?: return
+        asked = null
+        current.update { it.copy(step = OpenStep(step)) }
+    }
+
+    /** Close the view of the step. What was typed in it stays in [drafts] while the step waits. */
+    fun closeStep() {
+        current.update { it.copy(step = null) }
+        keepDrafts()
     }
 
     /** Connect to the server of the settings. A connection that exists is replaced. */
@@ -264,18 +329,18 @@ class Controller(
     fun disconnect() {
         wanted = false
         connection?.cancel()
-        forgetChat()
-        closeWeb()
-        terminal.leave()
-        drop()
+        forgetAll()
         told.clear()
+        asked = null
         notifier.keepOnly(emptySet())
         current.update {
             it.copy(
                 link = Link.Offline,
                 loaded = false,
+                tab = Tab.WAITING,
                 waiting = emptyList(),
                 sessions = emptyList(),
+                step = null,
                 history = null,
                 chat = null,
             )
@@ -294,24 +359,16 @@ class Controller(
      * Answer [Link.Password]. Without an open connection, it connects again instead.
      *
      * @param password The calu user password.
-     * @param remember True stores it on the phone, encrypted, for later connections. The
-     *   stored password is forgotten again when the server refuses it on the reload that
-     *   follows (see [serve]).
+     * @param remember True stores it on the phone, encrypted, for later connections, once
+     *   the server has accepted it.
      */
     fun submitPassword(password: String, remember: Boolean) {
         val open = opened ?: return start()
         connection?.cancel()
         connection = scope.launch {
             current.update { it.copy(link = Link.Connecting) }
-            guarded(open) {
-                if (open.herd.unlock(password)) {
-                    this@Controller.password = password
-                    if (remember) remember(password)
-                    serve(open)
-                } else {
-                    current.update { it.copy(link = Link.Password(wrong = true)) }
-                }
-            }
+            this@Controller.password = password
+            guarded(open) { serve(open, remember) }
         }
     }
 
@@ -319,16 +376,27 @@ class Controller(
     fun refresh() = act { herd -> reload(herd) }
 
     /**
-     * Decide a step, then read the lists again. If the step was decided already, the state
-     * gets a message saying so. Without an online connection nothing is sent, and the state
-     * gets "Not connected." instead.
+     * Decide a step, then read the lists again. The view of the step closes when the server
+     * has taken the decision. If the step was decided already, the state gets a message saying
+     * so. Without an online connection nothing is sent, and the state gets "Not connected."
+     * instead.
      *
      * @param id The step.
      * @param decision The decision to send.
-     * @param note Text for Claude and for the record; may be "".
+     * @param note Text for Claude and for the record; may be "". For [Decision.ANSWER] the answer.
      */
     fun resolve(id: Int, decision: Decision, note: String) = act { herd ->
-        if (!herd.resolve(id, decision, note)) say("This step was decided already.")
+        deciding += id
+        val taken = try {
+            herd.resolve(id, decision, note)
+        } finally {
+            deciding -= id
+        }
+        if (!taken) {
+            say("This step was decided already.")
+        } else if (current.value.step?.escalation?.id == id) {
+            closeStep()
+        }
         reload(herd)
     }
 
@@ -409,6 +477,7 @@ class Controller(
             publish = { shown -> if (chat === opening) current.update { it.copy(chat = shown) } },
             report = ::say,
             start = start,
+            keepUnsent = { id, text -> drafts.messages.merge(id, text) { typed, unsent -> "$unsent\n$typed" } },
         )
         chat = opening
         current.update { it.copy(chat = opening.state) }
@@ -557,13 +626,12 @@ class Controller(
         connection = scope.launch { open() }
     }
 
-    /** Close the open connection, if there is one, and forget its password. An open chat stays, without a connection. */
+    /** Close the open connection, if there is one. An open chat stays, without a connection. */
     private fun drop() {
         if (opened != null) chat?.offline()
         terminal.connectionEnded()
         opened?.herd?.close()
         opened = null
-        password = null
         // A detach that was on its way went with the connection.
         detaching = null
     }
@@ -589,11 +657,11 @@ class Controller(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (unknown: UnknownHostKey) {
-            current.update { it.copy(link = Link.HostKey(unknown.fingerprint, previous = null)) }
-            return
+            return askUser(Link.HostKey(unknown.fingerprint, previous = null))
         } catch (changed: ChangedHostKey) {
-            current.update { it.copy(link = Link.HostKey(changed.actual, previous = changed.expected)) }
-            return
+            // It may be another server, which gets no password the user did not give it.
+            password = null
+            return askUser(Link.HostKey(changed.actual, previous = changed.expected))
         } catch (refused: KeyRefused) {
             return stop(refused.message ?: "The server refused the app's key.")
         } catch (old: TooOld) {
@@ -623,24 +691,28 @@ class Controller(
      * ask for a sign of life. A report of the watch notifies the user about the new waiting
      * steps, unless the screens show them or notifications are muted (see [changed]).
      *
-     * It returns normally only when the user has to enter the password ([Link.Password]). A
-     * remembered password that the server refuses is forgotten.
+     * The password is the one the user entered or the one that is still known from the last
+     * connection ([password]), and otherwise the remembered one. It returns normally only
+     * when the user has to enter it ([Link.Password]). A password that the server refuses
+     * is forgotten.
      *
+     * @param remember True stores the password on the phone once the server has accepted it.
      * @throws IOException when the connection ended or the server stopped answering.
      */
-    private suspend fun serve(open: Connected) {
+    private suspend fun serve(open: Connected, remember: Boolean = false) {
         val herd = open.herd
         try {
             reload(herd)
+            // This server asks for none, so the web interface does not offer it another one's.
+            password = null
         } catch (_: NeedsPassword) {
-            val remembered = settings.password
-            if (remembered == null || !herd.unlock(remembered)) {
-                // A remembered password the server refuses is of no use any more.
-                if (remembered != null) remember(null)
-                current.update { it.copy(link = Link.Password(wrong = remembered != null)) }
-                return
+            val known = password ?: settings.password
+            if (known == null || !herd.unlock(known)) {
+                forgetPassword()
+                return askUser(Link.Password(wrong = known != null))
             }
-            password = remembered
+            password = known
+            if (remember) remember(known)
             reload(herd)
         }
         attempts = 0
@@ -680,27 +752,65 @@ class Controller(
      * remove the notifications of steps that no longer wait, and read the lists again.
      *
      * A step that arrives while notifications are muted gets none, also not after the mute.
-     * A step gets no notification either if it arrives while the app's
-     * screens show it: the tabs show every step (the list and its badge), an open chat only
-     * the steps of its own session. So a step of another session is notified while a chat
-     * is open.
+     * A step gets no notification either if the screen shows it when it arrives ([onScreen]).
      */
     private suspend fun changed(herd: Herd, report: Changed) {
         val open = report.waiting.map { it.id }.toSet()
         val fresh = report.waiting.filter { told.add(it.id) }
         told.retainAll(open)
-        val inChat = chat?.state?.let { it.view.session.sessionId ?: it.session.id }
-        val unseen = fresh.filter { !visible || (inChat != null && it.sessionId != inChat) }
-        if (!isMuted(settings.muteUntil, now())) unseen.forEach(notifier::escalation)
+        if (!isMuted(settings.muteUntil, now())) fresh.filterNot(::onScreen).forEach(notifier::escalation)
         notifier.keepOnly(open)
         reload(herd)
     }
 
-    /** Read the waiting steps and the sessions into the state. */
+    /**
+     * Whether the user sees a new step without a notification: the app is visible, and nothing
+     * covers the list of the Waiting tab or the chat with the step's session.
+     */
+    private fun onScreen(step: Escalation): Boolean {
+        val shown = current.value
+        if (!visible || shown.step != null || shown.web != null || shown.review != null) return false
+        return shown.chat?.let { it.sessionId == step.sessionId } ?: (shown.tab == Tab.WAITING)
+    }
+
+    /**
+     * Read the waiting steps and the sessions into the state. The open step is marked as gone
+     * if it no longer waits, unless its decision is on its way from here. A step that was
+     * asked for is opened ([openStep]).
+     */
     private suspend fun reload(herd: Herd) {
         val waiting = herd.waiting()
         val sessions = herd.sessions(current.value.showEnded)
-        current.update { it.copy(waiting = waiting, sessions = sessions) }
+        current.update { state ->
+            val step = state.step?.let { open ->
+                val now = waiting.firstOrNull { it.id == open.escalation.id }
+                if (now != null) OpenStep(now) else open.copy(gone = open.escalation.id !in deciding)
+            }
+            state.copy(waiting = waiting, sessions = sessions, step = step)
+        }
+        keepDrafts()
+        asked?.let {
+            openStep(it)
+            if (asked != null) say("This step no longer waits.")
+            asked = null
+        }
+    }
+
+    /** Forget what was typed for the steps that neither wait nor are open. */
+    private fun keepDrafts() {
+        val shown = current.value
+        drafts.keepSteps((shown.waiting + listOfNotNull(shown.step?.escalation)).map { it.id.toString() }.toSet())
+    }
+
+    /**
+     * Show a link that waits for the user. If the app is connected otherwise and not visible, a
+     * notification says so, because no step is announced until then. During a mute it is silent.
+     */
+    private fun askUser(link: Link) {
+        current.update { it.copy(link = link) }
+        if (current.value.loaded && !visible) {
+            notifier.connectionNeedsUser(current.value, silent = isMuted(settings.muteUntil, now()))
+        }
     }
 
     /**
@@ -710,11 +820,22 @@ class Controller(
      */
     private fun stop(message: String) {
         wanted = false
+        forgetAll()
+        askUser(Link.Failed(message, retrying = false))
+        current.update { it.copy(loaded = false, tab = Tab.WAITING, step = null, chat = null) }
+    }
+
+    /**
+     * Give up what belongs to the connection and to the server: the chat, the web interface,
+     * the terminal with its last screen, the password and the unsent texts. The next connection may be to another server.
+     */
+    private fun forgetAll() {
         forgetChat()
         closeWeb()
         terminal.leave()
         drop()
-        current.update { it.copy(link = Link.Failed(message, retrying = false), loaded = false, chat = null) }
+        password = null
+        drafts.clear()
     }
 
     /**
@@ -784,7 +905,16 @@ class Controller(
                     val identity = webIdentity()
                     identity to LocalWebProxy(identity) {
                         val open = opened ?: throw IOException("The app has no connection to the server now.")
-                        open.web(settings.connection.webPort)
+                        val port = settings.connection.webPort
+                        try {
+                            open.web(port)
+                        } catch (failed: IOException) {
+                            throw IOException(
+                                "Nothing answered on port $port of the server (${failed.message}). If calu web uses " +
+                                    "another port there, disconnect in the app's settings and enter it on the " +
+                                    "connection screen.",
+                            )
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {

@@ -1,20 +1,19 @@
 package io.github.kadeng.calu.mobile
 
+import android.graphics.Rect
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kadeng.calu.mobile.app.Controller
 import io.github.kadeng.calu.mobile.app.Link
 import io.github.kadeng.calu.mobile.app.WebAccess
@@ -42,6 +41,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.net.URLDecoder
 import java.security.KeyStore
 
 private const val ALIAS = "calu-test-web"
@@ -100,8 +100,7 @@ class WebInterfaceTest {
                 assertEquals("http://$host", result.headers["origin"])
 
                 compose.onNodeWithTag(Tags.BACK).performClick()
-                compose.waitForIdle()
-                assertEquals(1, closed)
+                compose.waitUntil(10_000) { closed == 1 }
             }
         }
     }
@@ -193,6 +192,166 @@ class WebInterfaceTest {
         }
     }
 
+    /**
+     * A stand-in for `calu web` with a login: each page but the sign-in needs [signedIn], which the
+     * password "secret" sets, unless [forgetful] is true.
+     */
+    private class LoginWeb(private val forgetful: Boolean = false) {
+        @Volatile
+        var signedIn = false
+
+        val web = FakeWeb { request ->
+            val sent = request.body.split("&").associate { it.substringBefore("=") to URLDecoder.decode(it.substringAfter("="), "UTF-8") }
+            val path = request.line.split(" ")[1]
+            if (path == "/_login" && sent["password"] == "secret") {
+                signedIn = !forgetful
+                "200 OK" to "<!doctype html><script>location.replace('${sent["onward"]}')</script>"
+            } else if (path == "/_login" || !signedIn) {
+                val onward = sent["onward"] ?: path
+                "401 Unauthorized" to "<!doctype html><title>sign in</title><form method=post action=/_login>" +
+                    "<input name=onward value='$onward'><input name=password id=password></form>"
+            } else {
+                "200 OK" to "<!doctype html><title>page</title><a href='/rules' style='display: block; height: 100vh'>$path</a>"
+            }
+        }
+    }
+
+    /** Wait until the page at [path] is shown and loaded, and is not the sign-in page. */
+    private fun awaitPage(path: String) =
+        compose.waitForPage("document.title === 'page' && location.pathname === '$path' && document.readyState === 'complete'")
+
+    /** Go to [path] as a link does: a page that leads on before it is loaded has no place in the history. */
+    private fun follow(path: String) {
+        inPage("setTimeout(() => { location.href = '$path' }, 100)")
+    }
+
+    @Test
+    fun aRestartedServerIsSignedInToAgainOnThePageThatWasAskedFor() {
+        val identity = keystoreWebIdentity(ALIAS)
+        val server = LoginWeb()
+        server.web.use { web ->
+            LocalWebProxy(identity, web::dial).use { proxy ->
+                var closed = 0
+                compose.setContent { WebScreen(WebAccess(proxy.address, identity, password = "secret"), onClose = { closed += 1 }) }
+                awaitPage("/")
+                // `calu web` was started again and knows no login.
+                server.signedIn = false
+                web.requests.clear()
+                follow("/rules?of=a%20b")
+                awaitPage("/rules")
+                assertEquals(1, web.requests.count { it.line.startsWith("POST /_login ") })
+
+                // Back does not lead into the sign-in.
+                pressBack()
+                compose.waitUntil(10_000) { closed == 1 }
+            }
+        }
+    }
+
+    /** A page asks the server for something every few seconds, as those of `calu web` do. */
+    @Test
+    fun aRestartedServerIsSignedInToAgainBelowAPageThatKeepsItsText() {
+        val identity = keystoreWebIdentity(ALIAS)
+        val server = LoginWeb()
+        server.web.use { web ->
+            LocalWebProxy(identity, web::dial).use { proxy ->
+                compose.setContent { WebScreen(WebAccess(proxy.address, identity, password = "secret"), onClose = {}) }
+                awaitPage("/")
+                inPage("document.body.innerHTML = '<textarea id=text>half a rule</textarea>'; 1")
+                server.signedIn = false
+                inPage("window.asked = 0; fetch('/api').then((answer) => { asked = answer.status }); 1")
+                compose.waitForPage("window.asked === 401")
+                compose.waitUntil(10_000) { server.signedIn }
+                inPage("fetch('/api').then((answer) => { asked = answer.status }); 1")
+                compose.waitForPage("window.asked === 200")
+                assertEquals("\"half a rule\"", inPage("document.getElementById('text').value"))
+            }
+        }
+    }
+
+    @Test
+    fun aPageWithUnsavedTextAsksBeforeTheScreenIsLeft() {
+        val identity = keystoreWebIdentity(ALIAS)
+        val page = "<!doctype html><title>page</title><textarea id=text style='width: 100%; height: 100vh'></textarea><script>" +
+            "addEventListener('beforeunload', (event) => { if (text.value) { event.preventDefault(); event.returnValue = '' } })</script>"
+        FakeWeb(page).use { web ->
+            LocalWebProxy(identity, web::dial).use { proxy ->
+                var closed = 0
+                compose.setContent { WebScreen(WebAccess(proxy.address, identity), onClose = { closed += 1 }) }
+                awaitPage("/")
+                // Tapped, because a page that nobody touched may not ask.
+                val middle = compose.onNodeWithTag(Tags.WEB_VIEW).fetchSemanticsNode().boundsInWindow.center
+                compose.waitUntil(10_000) {
+                    // Until the web view has drawn the page it passes no tap on.
+                    tap(middle.x.toInt(), middle.y.toInt())
+                    Thread.sleep(500)
+                    inPage("document.activeElement === text") == "true"
+                }
+                inPage("text.value = 'half a rule'")
+                compose.onNodeWithTag(Tags.BACK).performClick()
+                tapInDialog("Stay on this Page")
+                assertEquals(0, closed)
+                assertEquals("\"half a rule\"", inPage("text.value"))
+
+                pressBack()
+                tapInDialog("Leave this Page")
+                compose.waitUntil(10_000) { closed == 1 }
+            }
+        }
+    }
+
+    /** Tap the screen as a finger does; the web view tells such a tap from one that a view hands it. */
+    private fun tap(x: Int, y: Int) =
+        InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("input tap $x $y").close()
+
+    /** Tap the button that says [text] in the web view's own dialog, once it is there. */
+    private fun tapInDialog(text: String) {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun button() = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)?.firstOrNull()
+        compose.waitUntil(10_000) { button() != null }
+        val at = Rect().also { button()!!.getBoundsInScreen(it) }
+        tap(at.centerX(), at.centerY())
+        compose.waitUntil(10_000) { button() == null }
+    }
+
+    @Test
+    fun aLoginThatDoesNotHoldEndsAtTheSignInPage() {
+        val identity = keystoreWebIdentity(ALIAS)
+        LoginWeb(forgetful = true).web.use { web ->
+            LocalWebProxy(identity, web::dial).use { proxy ->
+                compose.setContent { WebScreen(WebAccess(proxy.address, identity, password = "secret"), onClose = {}) }
+                web.await("POST /_login ")
+                Thread.sleep(2_000)
+                assertEquals(emptyList<String>(), web.requests.map { it.line }.filter { it.startsWith("POST") })
+                compose.waitForPage("document.title === 'sign in'")
+            }
+        }
+    }
+
+    @Test
+    fun backNeverLeadsToTheAnswerOfTheSignInForm() {
+        val identity = keystoreWebIdentity(ALIAS)
+        LoginWeb().web.use { web ->
+            LocalWebProxy(identity, web::dial).use { proxy ->
+                var closed = 0
+                compose.setContent { WebScreen(WebAccess(proxy.address, identity), onClose = { closed += 1 }) }
+                for (typed in listOf("guess", "secret")) {
+                    compose.waitForPage("!!document.getElementById('password') && location.pathname === '${if (typed == "guess") "/" else "/_login"}'")
+                    inPage("document.getElementById('password').value = '$typed'; setTimeout(() => document.forms[0].submit(), 100)")
+                }
+                awaitPage("/")
+                // Tapped, because a web view goes back over pages that nobody touched.
+                compose.onNodeWithTag(Tags.WEB_VIEW).performClick()
+                awaitPage("/rules")
+                pressBack()
+                awaitPage("/")
+                assertEquals(0, closed)
+                pressBack()
+                compose.waitUntil(10_000) { closed == 1 }
+            }
+        }
+    }
+
     /** The server asked for no password, so the page is opened directly. */
     @Test
     fun aChatOpensItsLiveViewAndHasItsUnsentTextAgainAfterwards() {
@@ -209,7 +368,7 @@ class WebInterfaceTest {
             compose.runOnUiThread { controller.connect() }
             compose.waitUntil(10_000) { controller.state.value.link is Link.Online }
             compose.runOnUiThread { controller.openChat(session("a")) }
-            compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput("half a thought")
+            compose.type(compose.onNodeWithTag(Tags.CHAT_INPUT), "half a thought")
             compose.onNodeWithTag(Tags.OPEN_LIVE).performClick()
             compose.waitUntil(10_000) { controller.state.value.web != null }
             compose.onNodeWithTag(Tags.WEB).assertIsDisplayed()
@@ -219,11 +378,6 @@ class WebInterfaceTest {
             compose.waitUntil(10_000) { controller.state.value.web == null }
             compose.onNodeWithTag(Tags.CHAT_INPUT).assertTextContains("half a thought")
 
-            // The text goes with the chat, as before.
-            compose.runOnUiThread { controller.closeChat() }
-            compose.waitForIdle()
-            compose.runOnUiThread { controller.openChat(session("a")) }
-            compose.onNodeWithTag(Tags.CHAT_INPUT).assert(!hasText("half a thought"))
             compose.runOnUiThread { scope.cancel() }
         }
     }

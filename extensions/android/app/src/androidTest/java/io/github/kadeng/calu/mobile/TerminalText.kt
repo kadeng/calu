@@ -1,5 +1,6 @@
 package io.github.kadeng.calu.mobile
 
+import android.view.WindowInsets
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kadeng.calu.mobile.app.Controller
 import io.github.kadeng.calu.mobile.terminal.TermlibDisplay
@@ -19,4 +20,13 @@ fun terminalText(controller: Controller): String {
         }.orEmpty()
     }
     return text
+}
+
+/** Whether the soft keyboard is on the screen. It is not called on the main thread. */
+fun keyboardIsOpen(): Boolean {
+    var open = false
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+        open = activityOnScreen()?.window?.decorView?.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+    }
+    return open
 }

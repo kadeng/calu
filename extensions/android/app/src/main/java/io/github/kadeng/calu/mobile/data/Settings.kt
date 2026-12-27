@@ -2,6 +2,7 @@ package io.github.kadeng.calu.mobile.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import io.github.kadeng.calu.mobile.lock.LockWhen
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
@@ -54,6 +55,9 @@ interface SettingsStore {
      */
     var muteUntil: Long
 
+    /** When the user has to unlock the app. */
+    var lockWhen: LockWhen
+
     /**
      * The calu user password the user asked the app to remember; null for none, and if the
      * stored one cannot be decrypted.
@@ -83,6 +87,7 @@ class MemorySettings(
     override var connection: ConnectionSettings = ConnectionSettings(),
     override var muteUntil: Long = 0,
     override var password: String? = null,
+    override var lockWhen: LockWhen = LockWhen.EVERY_TIME,
     override var terminalTextSize: Int = TERMINAL_TEXT_SIZE,
 ) : SettingsStore {
     private val hostKeys = mutableMapOf<String, String>()
@@ -190,6 +195,13 @@ class PrefsSettings(context: Context, private val box: SecretBox, name: String =
         get() = prefs.getLong("mute_until", 0)
         set(value) {
             prefs.edit().putLong("mute_until", value).apply()
+        }
+
+    override var lockWhen: LockWhen
+        get() = prefs.getString("lock_when", null).let { kept -> LockWhen.entries.firstOrNull { it.name == kept } }
+            ?: LockWhen.EVERY_TIME
+        set(value) {
+            prefs.edit().putString("lock_when", value.name).apply()
         }
 
     override var password: String?

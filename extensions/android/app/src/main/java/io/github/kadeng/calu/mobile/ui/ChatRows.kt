@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kadeng.calu.chat.RowModel
 import io.github.kadeng.calu.logic.neutraliseBidi
+import io.github.kadeng.calu.mobile.app.Drafts
 import io.github.kadeng.calu.mobile.R
 import io.github.kadeng.calu.mobile.chat.FileDiff
 import io.github.kadeng.calu.mobile.chat.TranscriptRow
@@ -56,10 +57,12 @@ import io.github.kadeng.calu.state.UserSource
  * What the transcript's entries can ask for.
  *
  * @property onDecide Allow or deny a waiting step: the escalation's key, the decision, the note.
+ * @property drafts Keeps what is typed on the cards until it is sent.
  * @property onAnswer Answer Claude's questions: the escalation's key and the answer.
  * @property onOpenAgent Show the transcript of a subagent: its id.
  */
 class EntryActions(
+    val drafts: Drafts,
     val onDecide: (String, Boolean, String) -> Unit,
     val onAnswer: (String, String) -> Unit,
     val onOpenAgent: (String) -> Unit,
@@ -81,6 +84,7 @@ class EntryActions(
  * @param entry The entry.
  * @param diffs The diffs of the entry's tool call; empty for every other entry.
  * @param canDecide False while the session cannot take a decision (not attached).
+ * @param ended True if the session has ended.
  * @param actions What the entry can ask for.
  * @param waitingInSubagent For the call that started a subagent whose transcript the chat
  *   holds: how many steps wait for the user there. Null for every other entry.
@@ -90,6 +94,7 @@ fun TranscriptEntry(
     entry: TranscriptRow,
     diffs: List<FileDiff>,
     canDecide: Boolean,
+    ended: Boolean,
     actions: EntryActions,
     waitingInSubagent: Int? = null,
 ) {
@@ -121,7 +126,9 @@ fun TranscriptEntry(
             waiting = waitingInSubagent ?: 0,
         )
         is CheckerItem -> Note(row.title, row.text, row.chip, row.chipKind)
-        is EscalationItem -> row.escalation?.let { EscalationCard(it, canDecide, actions.onDecide, actions.onAnswer) }
+        is EscalationItem -> row.escalation?.let {
+            EscalationCard(it, canDecide, ended, actions.drafts, actions.onDecide, actions.onAnswer)
+        }
         is TurnItem -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             HorizontalDivider(Modifier.weight(1f))
             Text(

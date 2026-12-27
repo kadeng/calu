@@ -12,54 +12,24 @@ import java.io.IOException
 import java.net.ConnectException
 import java.net.Socket
 import java.net.SocketTimeoutException
-import java.security.KeyStore
-import java.security.cert.X509Certificate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.KeyManagerFactory
-import javax.net.ssl.SSLContext
-import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
 
 /** The proxy between the app's web view and `calu web`, with a TLS client of the JVM in place of the web view. */
 class LocalWebProxyTest {
-    /**
-     * Send one request to the proxy and return the whole answer.
-     *
-     * @param shown The key store whose certificate the client shows; null for none.
-     * @throws IOException if the proxy refuses the client.
-     */
-    private fun ask(proxy: LocalWebProxy, shown: KeyStore?, request: String): String {
-        val keys = shown?.let {
-            KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(it, TEST_STORE_PASSWORD) }
-        }
-        val anyServer = object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<X509Certificate>?, authType: String?) = Unit
-            override fun checkServerTrusted(chain: Array<X509Certificate>?, authType: String?) = Unit
-            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-        }
-        val context = SSLContext.getInstance("TLS").apply { init(keys?.keyManagers, arrayOf(anyServer), null) }
-        return context.socketFactory.createSocket("127.0.0.1", portOf(proxy)).use {
-            it.soTimeout = 10_000
-            it.getOutputStream().write(request.toByteArray())
-            it.getInputStream().readBytes().decodeToString().ifEmpty { throw IOException("refused") }
-        }
-    }
-
-    private fun portOf(proxy: LocalWebProxy) = proxy.address.substringAfterLast(':').toInt()
-
     @Test
     fun aRequestGoesThroughWithItsBodyAndTheAnswerComesBack() {
         val (own, store) = testKeys()
         FakeWeb("<p>hello</p>").use { web ->
             LocalWebProxy(own, web::dial).use { proxy ->
                 val host = proxy.address.removePrefix("https://")
-                val answer = ask(proxy, store, "GET /a HTTP/1.1\r\nHost: $host\r\nConnection: keep-alive\r\n\r\n")
+                val answer = ask(proxy.address, store, "GET /a HTTP/1.1\r\nHost: $host\r\nConnection: keep-alive\r\n\r\n")
                 assertTrue(answer, answer.startsWith("HTTP/1.1 200 OK\r\n") && answer.endsWith("<p>hello</p>"))
                 assertEquals("close", web.await("GET /a ").headers["connection"])
 
                 val post = "POST /b HTTP/1.1\r\nHost: $host\r\nOrigin: ${proxy.address}\r\nContent-Length: 5\r\n\r\nx=1&y"
-                assertTrue(ask(proxy, store, post).endsWith("ok"))
+                assertTrue(ask(proxy.address, store, post).endsWith("ok"))
                 val got = web.await("POST /b ")
                 assertEquals("x=1&y", got.body)
                 assertEquals("http://$host", got.headers["origin"])
@@ -75,10 +45,10 @@ class LocalWebProxyTest {
         FakeWeb().use { web ->
             LocalWebProxy(own, web::dial).use { proxy ->
                 val request = "GET / HTTP/1.1\r\nHost: x\r\n\r\n"
-                assertThrows(IOException::class.java) { ask(proxy, shown = null, request) }
+                assertThrows(IOException::class.java) { ask(proxy.address, shown = null, request) }
                 // The other certificate has the same subject, so only its key tells the two apart.
-                assertThrows(IOException::class.java) { ask(proxy, shown = other, request) }
-                val plain = Socket("127.0.0.1", portOf(proxy)).use {
+                assertThrows(IOException::class.java) { ask(proxy.address, shown = other, request) }
+                val plain = Socket("127.0.0.1", proxy.address.substringAfterLast(':').toInt()).use {
                     it.soTimeout = 10_000
                     it.getOutputStream().write(request.toByteArray())
                     try {
@@ -98,13 +68,13 @@ class LocalWebProxyTest {
         val (own, store) = testKeys()
         val request = "GET / HTTP/1.1\r\nHost: x\r\n\r\n"
         LocalWebProxy(own) { throw IOException("no <way> there") }.use { proxy ->
-            val page = ask(proxy, store, request)
+            val page = ask(proxy.address, store, request)
             assertTrue(page, page.startsWith("HTTP/1.1 502 ") && "no &lt;way&gt; there" in page)
         }
         // Nothing, and the alert of a TLS server that got plain HTTP.
         for (answer in listOf(byteArrayOf(), byteArrayOf(0x15, 3, 1, 0, 2, 2, 70))) {
             LocalWebProxy(own) { answering(answer) }.use { proxy ->
-                assertTrue("did not answer with HTTP" in ask(proxy, store, request))
+                assertTrue("did not answer with HTTP" in ask(proxy.address, store, request))
             }
         }
     }
@@ -122,7 +92,7 @@ class LocalWebProxyTest {
         FakeWeb("<p>hello</p>").use { web ->
             LocalWebProxy(own, web::dial).use { proxy ->
                 val before = Thread.activeCount()
-                val idle = List(200) { Socket("127.0.0.1", portOf(proxy)) }
+                val idle = List(200) { Socket("127.0.0.1", proxy.address.substringAfterLast(':').toInt()) }
                 // The ones above the limit are closed at once; the others hold a thread each.
                 val refused = idle.count {
                     it.soTimeout = 500
@@ -138,7 +108,7 @@ class LocalWebProxyTest {
                 assertTrue(Thread.activeCount() - before <= 64)
                 idle.forEach(Socket::close)
                 Thread.sleep(500)
-                assertTrue("hello" in ask(proxy, store, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))
+                assertTrue("hello" in ask(proxy.address, store, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))
             }
         }
     }
@@ -157,7 +127,7 @@ class LocalWebProxyTest {
         }
         thread(isDaemon = true) {
             try {
-                ask(proxy, store, "POST /decide HTTP/1.1\r\nHost: x\r\n\r\n")
+                ask(proxy.address, store, "POST /decide HTTP/1.1\r\nHost: x\r\n\r\n")
             } catch (_: IOException) {
                 // The proxy is closed under the request.
             }
@@ -175,7 +145,7 @@ class LocalWebProxyTest {
         val proxy = LocalWebProxy(own) { throw IOException("not used") }
         proxy.close()
         proxy.close()
-        assertThrows(ConnectException::class.java) { Socket("127.0.0.1", portOf(proxy)).close() }
+        assertThrows(ConnectException::class.java) { Socket("127.0.0.1", proxy.address.substringAfterLast(':').toInt()).close() }
     }
 
     @Test

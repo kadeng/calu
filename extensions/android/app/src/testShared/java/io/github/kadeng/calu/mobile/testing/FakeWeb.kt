@@ -26,13 +26,17 @@ data class WebRequest(val line: String, val headers: Map<String, String>, val bo
 /**
  * A stand-in for `calu web`: plain HTTP on a free port of 127.0.0.1, one request per connection.
  *
- * Every GET is answered with [page], every POST with "ok". A WebSocket handshake is
+ * A request is answered with what [reply] gives for it: by default [page] to a GET and "ok" to a POST. A WebSocket handshake is
  * accepted, and the first text message (up to 125 bytes) is sent back once. The requests can be
  * read from [requests].
  *
  * @param page The HTML page of every GET.
+ * @param reply Gives the status, e.g. "200 OK", and the HTML for a request. It is called on a thread of its own.
  */
-class FakeWeb(private val page: String = "<!doctype html><title>fake</title>") : Closeable {
+class FakeWeb(
+    private val page: String = "<!doctype html><title>fake</title>",
+    private val reply: (WebRequest) -> Pair<String, String> = { "200 OK" to if (it.line.startsWith("POST")) "ok" else page },
+) : Closeable {
     private val listener = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
 
     /** The requests in the order they came. */
@@ -77,12 +81,14 @@ class FakeWeb(private val page: String = "<!doctype html><title>fake</title>") :
         val headers = generateSequence { readLine(input).ifEmpty { null } }
             .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
         val body = String(ByteArray(headers["content-length"]?.toInt() ?: 0).also { exactly(input, it) })
-        requests += WebRequest(line, headers, body)
+        val request = WebRequest(line, headers, body)
+        requests += request
         val key = headers["sec-websocket-key"]
         if (key != null) return echo(key, headers["sec-websocket-protocol"], input, output)
-        val content = (if (line.startsWith("POST")) "ok" else page).toByteArray()
+        val (status, html) = reply(request)
+        val content = html.toByteArray()
         output.write(
-            ("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ${content.size}\r\n" +
+            ("HTTP/1.1 $status\r\nContent-Type: text/html\r\nContent-Length: ${content.size}\r\n" +
                 "Connection: close\r\n\r\n").toByteArray() + content,
         )
     }

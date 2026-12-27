@@ -88,6 +88,22 @@ class ChatSessionTest {
     }
 
     @Test
+    fun aStepWaitsNoLongerOnceItsSessionHasEndedButStillAfterALostLink() = runTest {
+        for ((cause, over) in listOf("unreachable" to true, "revoked" to false)) {
+            val link = FakeSessionLink().apply { escalations += waitingStep() }
+            val chat = chat()
+            chat.follow(link)
+            runCurrent()
+            assertFalse(sessionOver(chat.state.view))
+            assertEquals(1, stepsWaitingIn(chat.state.view, MAIN))
+            link.emit(ViewEvent("ui.link", jsonOf("state" to "lost", "session_id" to "s1", "cause" to cause)))
+            runCurrent()
+            assertEquals(cause, over, sessionOver(chat.state.view))
+            assertEquals(cause, if (over) 0 else 1, stepsWaitingIn(chat.state.view, MAIN))
+        }
+    }
+
+    @Test
     fun anEventThatArrivesBeforeTheAttachIsAppliedIsNotLost() = runTest {
         val link = FakeSessionLink().apply { recorded += asked("Hello", 1) }
         // The session reports the answer while the attach's own answer travels to the app.

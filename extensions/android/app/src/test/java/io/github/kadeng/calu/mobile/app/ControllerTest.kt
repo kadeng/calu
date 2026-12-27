@@ -22,6 +22,8 @@ import io.github.kadeng.calu.mobile.testing.reviewFile
 import io.github.kadeng.calu.mobile.testing.session
 import io.github.kadeng.calu.mobile.testing.sessionEvent
 import io.github.kadeng.calu.mobile.web.WebIdentity
+import io.github.kadeng.calu.mobile.web.ask
+import io.github.kadeng.calu.mobile.web.testKeys
 import io.github.kadeng.calu.mobile.web.testWebIdentity
 import io.github.kadeng.calu.state.MAIN
 import kotlinx.coroutines.CompletableDeferred
@@ -847,10 +849,278 @@ class ControllerTest {
         assertEquals("secret", opened())
 
         // A server that asks for none: the app does not offer it the password of another one.
+        controller.disconnect()
         controller.connect()
         runCurrent()
         assertNull(opened())
         controller.disconnect()
+    }
+
+    /** Online on a server that needs the password "secret", typed and not remembered. [later] are the herds after it. */
+    private fun TestScope.unlocked(vararg later: FakeHerd): Triple<Controller, FakeConnector, FakeHerd> {
+        settings.trustHostKey("box", 22, HOST_KEY)
+        val herd = FakeHerd("secret")
+        val connector = FakeConnector(HOST_KEY, herd, *later)
+        val controller = controller(connector)
+        controller.connect()
+        runCurrent()
+        controller.submitPassword("secret", remember = false)
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        return Triple(controller, connector, herd)
+    }
+
+    @Test
+    fun aConnectionThatWasLostIsRestoredWithTheTypedPassword() = runTest {
+        val second = FakeHerd("secret")
+        val (controller, connector, first) = unlocked(second, FakeHerd("secret"))
+        first.fail("the network changed")
+        runCurrent()
+        // The first attempt fails too; the password outlasts it.
+        connector.failure = IOException("no route to host")
+        advanceTimeBy(5_001)
+        runCurrent()
+        second.add(escalation(1))
+        advanceTimeBy(15_001)
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        assertEquals(listOf(1), notifier.posted)
+        assertNull(notifier.needs)
+        assertNull("nothing is stored", settings.password)
+
+        // A disconnect forgets it.
+        controller.disconnect()
+        controller.connect()
+        runCurrent()
+        assertEquals(Link.Password(wrong = false), controller.state.value.link)
+    }
+
+    @Test
+    fun aConnectionThatNeedsTheUserSaysSoOnceOffScreen() = runTest {
+        // Meanwhile the server has another password.
+        val (controller, _, first) = unlocked(FakeHerd("changed"))
+        controller.setVisible(true)
+        controller.setVisible(false)
+        first.fail("the network changed")
+        runCurrent()
+        assertNull("the app tries again by itself", notifier.needs)
+        advanceTimeBy(5_001)
+        runCurrent()
+        assertEquals(Link.Password(wrong = true), controller.state.value.link)
+        assertEquals(listOf<Link>(Link.Password(wrong = true)), notifier.needed)
+        advanceTimeBy(600_000)
+        runCurrent()
+        assertEquals(1, notifier.needed.size)
+
+        // The screen asks the question itself.
+        controller.setVisible(true)
+        assertNull(notifier.needs)
+        controller.submitPassword("guess", remember = true)
+        runCurrent()
+        assertEquals(Link.Password(wrong = true), controller.state.value.link)
+        assertNull(settings.password)
+        assertEquals(1, notifier.needed.size)
+    }
+
+    @Test
+    fun aChangedHostKeyIsAnnouncedAndGetsNoPasswordByItself() = runTest {
+        val (controller, connector, first) = unlocked(FakeHerd("secret"))
+        first.fail("the network changed")
+        runCurrent()
+        connector.failure = ChangedHostKey(HOST_KEY, "SHA256:other")
+        advanceTimeBy(5_001)
+        runCurrent()
+        val asked = Link.HostKey("SHA256:other", previous = HOST_KEY)
+        assertEquals(listOf<Link>(asked), notifier.needed)
+
+        // Trusting the key is no consent to send the password there.
+        settings.trustHostKey("box", 22, HOST_KEY)
+        controller.connect()
+        runCurrent()
+        assertEquals(Link.Password(wrong = false), controller.state.value.link)
+    }
+
+    @Test
+    fun aFailureThatEndsTheConnectionIsAnnouncedOffScreenAndSilentlyWhenMuted() = runTest {
+        for ((visible, muted) in listOf(false to false, true to false, false to true)) {
+            val herd = FakeHerd()
+            val (controller, connector) = online(herd)
+            notifier.silent.clear()
+            controller.setVisible(visible)
+            controller.mute(if (muted) MUTED_FOREVER else 0)
+            connector.failure = KeyRefused("kai")
+            herd.fail("the network changed")
+            advanceTimeBy(5_001)
+            runCurrent()
+            assertTrue(controller.state.value.link is Link.Failed)
+            assertEquals("visible $visible, muted $muted", if (visible) emptyList() else listOf(muted), notifier.silent)
+        }
+        // The user's own first connection fails on the screen; it was never online.
+        notifier.needed.clear()
+        controller(FakeConnector(HOST_KEY).apply { failure = KeyRefused("kai") }).connect()
+        runCurrent()
+        assertEquals(emptyList<Link>(), notifier.needed)
+    }
+
+    @Test
+    fun aNetworkThatIsBackRestoresTheConnectionAtOnce() = runTest {
+        val first = FakeHerd()
+        val (controller, connector) = online(first, FakeHerd())
+        // While the app is online, a new network changes nothing.
+        controller.networkAvailable()
+        runCurrent()
+        assertEquals(1, connector.opened.size)
+
+        first.fail("the network is gone")
+        runCurrent()
+        connector.failure = IOException("no route to host")
+        advanceTimeBy(5_001)
+        runCurrent()
+        assertEquals(2, connector.opened.size)
+        controller.networkAvailable()
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+
+        // Nobody wants a connection after a disconnect.
+        controller.disconnect()
+        controller.networkAvailable()
+        runCurrent()
+        assertEquals(3, connector.opened.size)
+    }
+
+    @Test
+    fun aStepIsSeenOnlyWhereTheScreenShowsIt() = runTest {
+        val herd = FakeHerd()
+        val (controller, _) = online(herd)
+        controller.setVisible(true)
+
+        /** Let step [id] wait, and say whether a notification told of it. */
+        fun notified(id: Int): Boolean {
+            herd.add(escalation(id))
+            runCurrent()
+            return id in notifier.posted
+        }
+        assertFalse("the list", notified(1))
+        controller.showTab(Tab.SETTINGS)
+        assertTrue("another tab", notified(2))
+        controller.showTab(Tab.WAITING)
+        controller.openStep(1)
+        assertTrue("the view of another step", notified(3))
+        controller.closeStep()
+        controller.openWeb()
+        runCurrent()
+        assertTrue("the web interface", notified(4))
+        controller.closeWeb()
+        controller.openChat(session("session-5"))
+        runCurrent()
+        assertFalse("the chat of its session", notified(5))
+        controller.closeChat()
+        controller.openChat(session("session-6"))
+        controller.openReview()
+        runCurrent()
+        assertTrue("the review over that chat", notified(6))
+        controller.closeChat()
+        runCurrent()
+        assertFalse("the list again", notified(7))
+        // Leaving the app announces nothing a second time.
+        controller.setVisible(false)
+        runCurrent()
+        assertEquals(listOf(2, 3, 4, 6), notifier.posted)
+    }
+
+    @Test
+    fun aNotificationsStepIsOpenedOnceTheListIsThere() = runTest {
+        settings.trustHostKey("box", 22, HOST_KEY)
+        val herd = FakeHerd().apply { open.addAll(listOf(escalation(1), escalation(2))) }
+        val controller = controller(FakeConnector(HOST_KEY, herd, FakeHerd()))
+        // The app's process was ended; the notification is still there.
+        controller.openStep(2)
+        assertNull(controller.state.value.step)
+        controller.connect()
+        runCurrent()
+        assertEquals(OpenStep(escalation(2)), controller.state.value.step)
+        controller.closeStep()
+        controller.refresh()
+        runCurrent()
+        assertNull("it opens once", controller.state.value.step)
+
+        controller.openStep(9)
+        controller.refresh()
+        runCurrent()
+        assertNull(controller.state.value.step)
+        assertEquals("This step no longer waits.", controller.state.value.message)
+    }
+
+    @Test
+    fun aStepDecidedElsewhereStaysOpenAndSaysSoAndOneDecidedHereCloses() = runTest {
+        val herd = FakeHerd().apply { open.addAll(listOf(escalation(1), escalation(2), escalation(3))) }
+        val (controller, _) = online(herd)
+        controller.openStep(1)
+        controller.drafts.notes["1"] = "half a note"
+        controller.drafts.notes["2"] = "for later"
+        herd.remove(1)
+        runCurrent()
+        assertEquals(OpenStep(escalation(1), gone = true), controller.state.value.step)
+        assertEquals("half a note", controller.drafts.notes["1"])
+        controller.closeStep()
+        assertEquals(mapOf("2" to "for later"), controller.drafts.notes)
+
+        // The watch reports the change before the server has answered the decision made here.
+        val seen = mutableListOf<OpenStep?>()
+        herd.whileResolving = {
+            runCurrent()
+            seen += controller.state.value.step
+        }
+        controller.openStep(2)
+        controller.resolve(2, Decision.ALLOW, "for later")
+        runCurrent()
+        assertEquals(listOf<OpenStep?>(OpenStep(escalation(2))), seen)
+        assertNull(controller.state.value.step)
+        assertEquals(emptyMap<String, String>(), controller.drafts.notes)
+
+        // A decision that fails keeps the view and the note.
+        controller.openStep(3)
+        controller.drafts.notes["3"] = "kept"
+        herd.resolveFailure = IOException("no database")
+        controller.resolve(3, Decision.DENY, "kept")
+        runCurrent()
+        controller.refresh()
+        runCurrent()
+        assertEquals(OpenStep(escalation(3)), controller.state.value.step)
+        assertEquals("kept", controller.drafts.notes["3"])
+    }
+
+    @Test
+    fun aMessageThatFailsAfterItsChatWasClosedIsADraftOfThatSession() = runTest {
+        val herd = FakeHerd()
+        val (controller, _) = online(herd)
+        controller.openChat(session("s1"))
+        runCurrent()
+        val gate = CompletableDeferred<Unit>().also { herd.chat.holdCall = it }
+        controller.sendChat("Do it")
+        runCurrent()
+        controller.closeChat()
+        herd.chat.failure = IOException("broken pipe")
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(mapOf("s1" to "Do it"), controller.drafts.messages)
+        controller.disconnect()
+        assertEquals("the next server may be another one", emptyMap<String, String>(), controller.drafts.messages)
+    }
+
+    @Test
+    fun aWebInterfaceThatDoesNotAnswerNamesItsPort() = runTest {
+        settings.connection = settings.connection.copy(webPort = 9001)
+        val (identity, store) = testKeys()
+        webIdentity = { identity }
+        val herd = FakeHerd().apply { web = { throw IOException("connection refused") } }
+        val (controller, _) = online(herd)
+        controller.openWeb()
+        runCurrent()
+        val page = ask(controller.state.value.web!!.address, store, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        assertTrue(page, "Nothing answered on port 9001 of the server (connection refused)." in page)
+        assertTrue(page, "enter it on the connection screen" in page)
+        controller.closeWeb()
     }
 
     @Test

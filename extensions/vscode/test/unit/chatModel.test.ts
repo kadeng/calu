@@ -34,7 +34,7 @@ import {
   usageMeter,
 } from '../../src/shared/chatModel';
 import { MAX_IMAGES } from '../../src/shared/messages';
-import { applyEvents, initialViewState, type ViewEvent, type ViewState } from '../../src/shared/viewState';
+import { applyEvent, applyEvents, initialViewState, sessionEntry, type ViewEvent, type ViewState } from '../../src/shared/viewState';
 import { BROWSER, PAGE_TIMEOUT, inPage } from './webviewPage';
 
 /**
@@ -181,6 +181,16 @@ describe('session dropdown', () => {
     expect(sessionLabel(noName).label).toBe('app');
     const reconnecting = stateOf(running, sessions, attached, { method: 'ui.link', params: { state: 'reconnecting', message: 'retry' } });
     expect(sessionLabel(reconnecting)).toMatchObject({ dot: 'reconnecting', title: expect.stringContaining('retry') });
+  });
+
+  it('keeps the name of the session in view after it has ended, and of no other one', () => {
+    const none = { method: 'ui.sessions', params: { running: [] } };
+    const ended = stateOf(running, sessions, attached, none);
+    expect(sessionLabel(ended).label).toBe('refactor');
+    // A later refresh finds it neither in the list nor in the list before.
+    expect(sessionLabel(applyEvent(ended, none)).label).toBe('refactor');
+    expect(sessionEntry(ended, 'another')).toBeUndefined();
+    expect(applyEvent(ended, sessions).sessions.ended).toBeUndefined();
   });
 });
 

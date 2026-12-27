@@ -15,7 +15,7 @@ calu user password is the error `NEEDS_PASSWORD` until `ide.unlock` gave it.
 
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 import anyio
@@ -24,6 +24,7 @@ import anyio.abc
 from calu import herd
 from calu.acp.peer import RpcError
 from calu.db.connection import Db
+from calu.harness.api import Question
 from calu.ide.access import INVALID_PARAMS, Access
 
 log = logging.getLogger(__name__)
@@ -47,17 +48,20 @@ Notify = Callable[[str, dict[str, Any]], Awaitable[None]]
 """Sends a notification to the client: (method, params)."""
 
 
-def escalation_json(row: herd.EscalationRow) -> dict[str, Any]:
+def escalation_json(row: herd.EscalationRow, questions: Sequence[Question] = ()) -> dict[str, Any]:
     """Render one open escalation for the client.
 
     Args:
         row: The escalation.
+        questions: What the agent asks, if the escalation is a question of the agent.
 
     Returns:
-        `{id, session_id, where, about, reason, rendered, created_at, unanswerable}`:
-        `where` is "host:directory"; `rendered` is the step as the decision card shows it,
-        cut to `MAX_RENDERED` characters; `created_at` is ISO 8601; `unanswerable` says that
-        the session is gone, so an answer reaches nobody.
+        `{id, session_id, where, about, reason, rendered, created_at, unanswerable,
+        questions}`: `where` is "host:directory"; `rendered` is the step as the decision card
+        shows it, cut to `MAX_RENDERED` characters; `created_at` is ISO 8601; `unanswerable`
+        says that the session is gone, so an answer reaches nobody; `questions` has the form of
+        `EscalationRequest.questions`. An escalation with questions takes the decision
+        "answer", and its `rendered` is a text for the checkers, not for a person.
     """
     return {
         "id": row.id,
@@ -68,6 +72,7 @@ def escalation_json(row: herd.EscalationRow) -> dict[str, Any]:
         "rendered": row.rendered[:MAX_RENDERED],
         "created_at": row.created_at.isoformat(),
         "unanswerable": row.unanswerable,
+        "questions": [question.for_clients() for question in questions],
     }
 
 
@@ -150,8 +155,21 @@ class HerdView:
         Raises:
             RpcError: `NEEDS_PASSWORD` or `NO_DATABASE`.
         """
-        rows = await self._access.read(herd.escalations)
-        return {"escalations": [escalation_json(row) for row in rows]}
+
+        async def work(db: Db) -> list[dict[str, Any]]:
+            """Read the escalations and the questions among them.
+
+            Args:
+                db: The connection.
+
+            Returns:
+                The entries.
+            """
+            rows = await herd.escalations(db)
+            asked = await herd.open_questions(db)
+            return [escalation_json(row, asked.get(row.id, ())) for row in rows]
+
+        return {"escalations": await self._access.read(work)}
 
     async def _resolve(self, params: dict[str, Any]) -> dict[str, Any]:
         """Answer `ide.herd.resolve`: decide an open escalation (`calu.herd.resolve`).
@@ -319,8 +337,8 @@ class HerdView:
         Side effects: each round reads the open escalations, which first closes those of
         sessions that are gone (`calu.herd.escalations`); sends `ide.herd.changed {waiting,
         new}`: `waiting` holds the open escalations as `escalation_json` with `rendered` set
-        to "" (the client asks `ide.herd.waiting` for the steps), `new` the ids that were not
-        open at the last message.
+        to "" and without questions (the client asks `ide.herd.waiting` for the steps), `new` the
+        ids that were not open at the last message.
 
         Args:
             scope: Cancelling it ends the watch.

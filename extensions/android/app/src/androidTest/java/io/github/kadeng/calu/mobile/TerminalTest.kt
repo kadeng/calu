@@ -6,7 +6,6 @@ import android.os.Bundle
 import android.os.Parcel
 import android.view.KeyEvent
 import android.view.View
-import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import androidx.compose.ui.test.assertIsDisplayed
@@ -259,13 +258,6 @@ class TerminalTest {
         waitForTyped("the-secret\rthat is pasted")
         waitForText("the-secret-on-the-screen")
         assertEquals(1, herd.shells.opened.size)
-    }
-
-    /** Whether the soft keyboard is on screen. */
-    private fun keyboardIsOpen(): Boolean {
-        var open = false
-        activity.onActivity { open = it.window.decorView.rootWindowInsets.isVisible(WindowInsets.Type.ime()) }
-        return open
     }
 
     @Test

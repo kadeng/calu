@@ -37,7 +37,7 @@ for: they attach to one session. `HerdView` adds, under the capability `herd`:
 
 | Request | Answer |
 |---|---|
-| `ide.herd.waiting` | `{escalations: [{id, session_id, where, about, reason, rendered, created_at, unanswerable}]}`, oldest first; `rendered` is cut at 20,000 characters |
+| `ide.herd.waiting` | `{escalations: [{id, session_id, where, about, reason, rendered, created_at, unanswerable, questions}]}`, oldest first; `questions` holds what Claude asks, if the step is a question; `rendered` is cut at 20,000 characters |
 | `ide.herd.resolve {id, decision, note}` | `{resolved}`; `decision` is allow, deny, answer or cancel; false if it was decided already |
 | `ide.herd.sessions {all}` | `{sessions: [{id, name, where, state, open_escalations, started_at, ended_at, stale, claude_session_id}]}`; `all` adds the 20 sessions that ended last |
 | `ide.herd.history {session_id, limit}` | `{turns: [{index, markdown, started_at}], total}`; the newest `limit` turns (default 50, at most 200), oldest first |
@@ -63,8 +63,8 @@ a phone. A later step can listen instead without a change of the protocol.
   P-256 is in every Keystore, and it is hardware-backed where a phone has secure hardware.
   OpenSSH accepts both.
 - No user authentication per use (`setUserAuthenticationRequired` is not set): the app
-  reconnects in the background, where nobody can show a fingerprint. An app lock is in
-  section 8.
+  reconnects in the background, where nobody can show a fingerprint. The lock of the app
+  (section 11) protects its screens, not the key.
 - The public key line, the blob and the fingerprint are computed by the app's own code
   (`SshKeys.kt`, 130 lines) and tested against a key pair of OpenSSH; the end-to-end test
   logs in to a real sshd with it.
@@ -84,8 +84,11 @@ so no authentication is tried against a server the user did not accept.
 `calu ide` needs the calu user password when the server's logins have one (D265). The app
 asks for it per connection. "Remember on this phone" stores it encrypted with an AES-256-GCM
 key of the Keystore (`KeystoreSecretBox`). A remembered password the server refuses is
-deleted and asked again. Without a remembered password, a reconnect in the background stops
-at the question; the ongoing notification says so.
+deleted and asked again. Without one, the typed password stays in
+the app's memory while the app restores a lost connection by itself (since 0.5.0; before, every change
+of network ended the notifications with a silent question for it). It is forgotten on a disconnect,
+after a failure that needs the user, and when the server shows another host key: the key is what says
+that it is still the same server. If the connection cannot do without the user, one notification says so.
 
 ## 6. The app's parts
 
@@ -120,7 +123,7 @@ reason is this machine: the user is not in the group `kvm` and has no sudo, and 
 `/dev/kvm` into a container with the device's group added. The container runs as the calling
 user, so Gradle's files in the checkout belong to that user.
 
-All versions are pinned, and none but termlib (section 11) was younger than three days when chosen. calu's own
+All versions are pinned, and none but termlib (section 12) was younger than three days when chosen. calu's own
 dependencies follow the same rule (`exclude-newer = "3 days"` in `pyproject.toml`).
 
 | Part | Version |
@@ -130,7 +133,7 @@ dependencies follow the same rule (`exclude-newer = "3 days"` in `pyproject.toml
 | Gradle | 9.9.3; distribution and wrapper jar checked against Gradle's published SHA-256 |
 | Compose BOM | 2026.12.00 |
 | `org.connectbot:sshlib` | 2.2.52; 2.2.53 was two days old |
-| `org.connectbot:termlib` | 0.5.1; one day old, see section 11 |
+| `org.connectbot:termlib` | 0.5.1; one day old, see section 12 |
 | kotlinx-serialization-json | 1.12.0 |
 | kotlinx-coroutines | 1.10.2 |
 | Google's command-line tools | pinned by SHA-256 |
@@ -143,12 +146,6 @@ in their place; the warning is suppressed in `SshBridge.kt` with that reason.
 
 ## 8. Left out
 
-- **An app lock** (fingerprint or PIN before a decision). The key would need user
-  authentication per use, which stops reconnects in the background; a lock of the decision
-  buttons alone would not. Not asked for.
-- **Answering Claude's questions in the list of waiting steps** (`decision: answer`). The
-  list shows such an escalation with Deny and Allow only. The chat (section 10) shows the
-  question's options and sends the answer.
 - **Push without a connection.** A notification needs the app's process and its SSH
   connection. A push service would need a server that Google's or Samsung's cloud can reach.
 - **A signed release build**, a store listing, an icon made by a designer.
@@ -351,7 +348,29 @@ running there. Such a key could already attach every session of the host and dec
 waiting step of the database, so the bridge was no boundary between a user's projects
 before either. A boundary of that kind would be a setting of the bridge, and none exists.
 
-## 11. The terminal (2026-12-27)
+## 11. The lock of the app (0.5.0, 2026-12-27)
+
+The owner asked for an unlock step with what the phone has configured, to be asked for on each
+switch, on the first start or never. The user's description is in the README. The parts:
+
+    MainActivity ── shown / hidden / picking ──► AppLock ── LockState ──► MainActivity.follow
+                 ── ask ──► UnlockPrompt (Android's BiometricPrompt)       │ the screens or the lock screen
+                 ◄── passed ──                                             ▼
+                                                              controller.setVisible(not locked)
+
+| Rule | Why |
+|---|---|
+| `AppLock` decides without an Android type; the prompt is an interface | JVM tests for the rules, and tests of the activity without a person at a prompt |
+| The app's screens stay composed below the lock screen, in a view of their own that is `INVISIBLE` | Taken out, the web view would lose its page and what was typed there. An invisible view is not drawn, gets no input and no focus, and a screen reader does not know it |
+| That view has a lifecycle of its own, which is at most "created" while the app is locked | As in the background, the screens then follow no state (no new dialog opens over the lock) and their handlers of "back" are off |
+| The other windows of the process are hidden with it (`WindowInspector`) | A dialog is a window of its own and would stand above the lock screen |
+| `onStop` counts as leaving, not `onPause` | Android's own prompt, the permission question and a split screen only pause the activity |
+| `startActivityForResult` tells of a picker; coming back from it within two minutes does not lock | Everything the app opens for an answer passes there. The limit is for a picker that somebody left |
+| While locked the controller counts as not visible | A step that arrives is announced, as nobody sees the list |
+| Notifications of steps are `VISIBILITY_SECRET`, not `PRIVATE` | A phone that shows sensitive notifications on its lock screen shows the private ones in full. A step that arrives there gets a second notification with the number only; it is not there otherwise, because Android 16 would put both into one group, and a tap on a group opens no step |
+| No picture among the recent apps: `setRecentsScreenshotEnabled(false)`; on Android 12, `FLAG_SECURE` from `onPause` to `onResume` | `FLAG_SECURE` for good would forbid screenshots. The way for Android 12 was never tried: the toolchain has Android 16 only |
+
+## 12. The terminal (2026-12-27)
 
 The owner: "Please add an SSH Terminal tab to the Android app." The user's description is
 `extensions/android/README.md`, "The terminal".
@@ -367,7 +386,7 @@ library accepts) and the Android Gradle Plugin did not change.
 
 `terminal/Termlib.kt` is the only file that uses the library.
 
-### 11.1 The parts
+### 12.1 The parts
 
     TerminalTab ── press, type, paste ──► TerminalSession ── opens, writes, resizes ──► Shell (SshShell)
          │                                 │   ▲                                          │
@@ -380,7 +399,7 @@ is plain Kotlin and has JVM tests with a scripted `Shell` and `TerminalDisplay`.
 screen and the scrollback; drawing it is a function of its own (`Content`), so that no other file sees the
 library.
 
-### 11.2 Choices that are not obvious
+### 12.2 Choices that are not obvious
 
 - **The shell is opened when the display is drawn for the first time**, because only then its size is known.
   A login shell that starts in another size draws its first prompt for the wrong width.
@@ -398,18 +417,20 @@ library.
   a closed one throws.
 - **Disconnect** gives up the last screen, unlike a lost connection: the next server may be another one.
 - **When the app is left, the terminal gives up the focus and its soft keyboard** and takes neither back before a
-  tap. Whoever comes back may be somebody else, or the app's lock is on the screen. A lock that is drawn in the
-  same window has to leave the tab out of the composition: a view below it can still get the focus.
+  tap, also after an unlock. The tab learns of the lock as of the background: the lifecycle of the app's screens
+  goes down to "created" (section 11).
+- **There is never a picture of the tab among the recent apps**, whatever the lock is set to
+  (`MainActivity.follow`): Android stores that picture.
 - The library asks the soft keyboard for no suggestions and no learning. It names `appcompat` and `material`
   as dependencies and uses neither, so the build leaves them out.
 
-### 11.3 What the server's side can ask of the phone
+### 12.3 What the server's side can ask of the phone
 
 Nothing. The library passes on a write to the clipboard (OSC 52), a bell and a progress report; the app takes
 none of them. The library itself answers no question for the clipboard or the title. Images are off, and a tap
 on a link does nothing.
 
-### 11.4 Known limits
+### 12.4 Known limits
 
 - The lines in the scrollback keep the colours of the theme they were written in.
 - The two selection handles are white, on a light background hard to see.

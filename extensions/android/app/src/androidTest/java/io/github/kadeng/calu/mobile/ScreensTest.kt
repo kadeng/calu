@@ -1,10 +1,12 @@
 package io.github.kadeng.calu.mobile
 
 import android.content.ClipboardManager
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -18,10 +20,12 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kadeng.calu.mobile.app.Controller
@@ -41,11 +45,13 @@ import io.github.kadeng.calu.mobile.testing.FakeVault
 import io.github.kadeng.calu.mobile.testing.RecordingNotifier
 import io.github.kadeng.calu.mobile.testing.escalation
 import io.github.kadeng.calu.mobile.testing.jsonOf
+import io.github.kadeng.calu.mobile.testing.question
 import io.github.kadeng.calu.mobile.testing.reviewFile
 import io.github.kadeng.calu.mobile.testing.session
 import io.github.kadeng.calu.mobile.testing.sessionEvent
 import io.github.kadeng.calu.mobile.ui.CaluScreen
 import io.github.kadeng.calu.mobile.ui.Tags
+import io.github.kadeng.calu.state.ViewEvent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -162,9 +168,9 @@ class ScreensTest {
     fun connectNeedsAServerAndAUser() {
         show(FakeHerd())
         compose.onNodeWithTag(Tags.CONNECT).performScrollTo().assertIsNotEnabled()
-        compose.onNodeWithTag(Tags.HOST).performTextInput("buildbox")
+        compose.type(compose.onNodeWithTag(Tags.HOST), "buildbox")
         compose.onNodeWithTag(Tags.CONNECT).assertIsNotEnabled()
-        compose.onNodeWithTag(Tags.USER).performTextInput("kai")
+        compose.type(compose.onNodeWithTag(Tags.USER), "kai")
         compose.onNodeWithTag(Tags.CONNECT).assertIsEnabled()
         compose.onNodeWithTag(Tags.PORT).performTextReplacement("0")
         compose.onNodeWithTag(Tags.CONNECT).assertIsNotEnabled()
@@ -174,8 +180,8 @@ class ScreensTest {
     fun theFirstConnectionAsksForTheHostKeyAndThePassword() {
         val herd = FakeHerd(password = "user-pw").apply { open.add(escalation(1, about = "git push origin main")) }
         val controller = show(herd)
-        compose.onNodeWithTag(Tags.HOST).performTextInput("buildbox")
-        compose.onNodeWithTag(Tags.USER).performTextInput("kai")
+        compose.type(compose.onNodeWithTag(Tags.HOST), "buildbox")
+        compose.type(compose.onNodeWithTag(Tags.USER), "kai")
         compose.onNodeWithTag(Tags.PORT).performTextReplacement("2222")
         compose.onNodeWithTag(Tags.CONNECT).performScrollTo().performClick()
 
@@ -186,14 +192,16 @@ class ScreensTest {
         compose.onNodeWithTag(Tags.CONFIRM).performClick()
 
         compose.await(Tags.PASSWORD)
+        compose.onNodeWithTag(Tags.PASSWORD).assertIsFocused()
         compose.onNodeWithTag(Tags.CONFIRM).assertIsNotEnabled()
-        compose.onNodeWithTag(Tags.PASSWORD).performTextInput("guess")
+        compose.type(compose.onNodeWithTag(Tags.PASSWORD), "guess")
         compose.onNodeWithTag(Tags.CONFIRM).performClick()
         compose.awaitText("The server did not accept this password.")
 
-        compose.onNodeWithTag(Tags.PASSWORD).performTextInput("user-pw")
-        compose.onNodeWithTag(Tags.REMEMBER).performClick()
-        compose.onNodeWithTag(Tags.CONFIRM).performClick()
+        compose.type(compose.onNodeWithTag(Tags.PASSWORD), "user-pw")
+        // The text is a part of the switch, and the keyboard's done key confirms.
+        compose.onNodeWithText("Remember on this phone", substring = true).performClick()
+        compose.onNodeWithTag(Tags.PASSWORD).performImeAction()
 
         compose.await(Tags.escalation(1))
         compose.onNodeWithText("git push origin main").assertIsDisplayed()
@@ -206,8 +214,8 @@ class ScreensTest {
     @Test
     fun cancelAtTheHostKeyQuestionTrustsNothing() {
         val controller = show(FakeHerd())
-        compose.onNodeWithTag(Tags.HOST).performTextInput("buildbox")
-        compose.onNodeWithTag(Tags.USER).performTextInput("kai")
+        compose.type(compose.onNodeWithTag(Tags.HOST), "buildbox")
+        compose.type(compose.onNodeWithTag(Tags.USER), "kai")
         compose.onNodeWithTag(Tags.CONNECT).performScrollTo().performClick()
         compose.await(Tags.FINGERPRINT)
         compose.onNodeWithTag(Tags.CANCEL).performClick()
@@ -245,7 +253,7 @@ class ScreensTest {
 
         compose.onNodeWithText("The command publishes commits.").assertIsDisplayed()
         compose.onNodeWithTag(Tags.STEP).assertIsDisplayed()
-        compose.onNodeWithTag(Tags.NOTE).performTextInput("only this once")
+        compose.type(compose.onNodeWithTag(Tags.NOTE), "only this once")
         compose.onNodeWithTag(Tags.ALLOW).performClick()
 
         // The view closes when the step waits no longer; the list has the other one.
@@ -290,7 +298,7 @@ class ScreensTest {
     }
 
     @Test
-    fun newStepAppearsAndADecisionElsewhereClosesItsView() {
+    fun newStepAppearsAndADecisionElsewhereIsSaidAndKeepsTheNote() {
         val herd = FakeHerd()
         online(herd)
         compose.onNodeWithText("Nothing waits for you.").assertIsDisplayed()
@@ -301,10 +309,157 @@ class ScreensTest {
         compose.onNodeWithTag(Tags.TAB_WAITING).assertContentDescriptionEquals("Waiting, 1 step")
 
         compose.onNodeWithTag(Tags.escalation(5)).performClick()
-        compose.onNodeWithTag(Tags.ALLOW).assertIsDisplayed()
+        compose.type(compose.onNodeWithTag(Tags.NOTE), "only on Monday")
         compose.runOnUiThread { herd.remove(5) }
+        compose.await(Tags.STEP_GONE)
+        compose.onNodeWithTag(Tags.STEP_GONE).assertIsDisplayed()
+        compose.onNodeWithTag(Tags.NOTE).assertTextContains("only on Monday")
+        compose.onNodeWithTag(Tags.ALLOW).assertIsNotEnabled()
+        compose.onNodeWithTag(Tags.DENY).assertIsNotEnabled()
+        compose.onNodeWithTag(Tags.BACK).performClick()
         compose.awaitText("Nothing waits for you.")
+        assertTrue(herd.resolved.isEmpty())
+    }
+
+    @Test
+    fun aQuestionIsAnsweredFromTheListWithItsOptions() {
+        val questions = listOf(question("Which greeting?", "Hello", "Good day"), question("Which checks?", "lint", "types", multiSelect = true))
+        val herd = FakeHerd().apply {
+            open.add(escalation(1, about = "Which greeting?", rendered = "Judge it by its name and input", questions = questions))
+            open.add(escalation(2))
+        }
+        online(herd)
+        compose.onNodeWithTag(Tags.escalation(1)).performClick()
+        compose.await(Tags.ANSWER)
+        // Nothing is chosen, so nothing can be sent; and there is nothing to allow.
+        compose.onNodeWithTag(Tags.ANSWER).performScrollTo().assertIsNotEnabled()
         compose.onAllNodesWithTag(Tags.ALLOW).assertCountEquals(0)
+        compose.onAllNodesWithTag(Tags.DENY).assertCountEquals(0)
+        compose.onAllNodesWithText("Judge it by its name", substring = true).assertCountEquals(0)
+
+        compose.onNodeWithTag(Tags.option("Hello")).performScrollTo().performClick()
+        compose.onNodeWithTag(Tags.option("Good day")).performScrollTo().performClick()
+        compose.onNodeWithTag(Tags.option("types")).performScrollTo().performClick()
+        // Back keeps what was chosen.
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        compose.onNodeWithTag(Tags.escalation(1)).performClick()
+        compose.await(Tags.ANSWER)
+        compose.onNodeWithTag(Tags.option("lint")).performScrollTo().performClick()
+        compose.onNodeWithTag(Tags.ANSWER).performScrollTo().performClick()
+        compose.await(Tags.escalation(2))
+        assertEquals(
+            listOf(Triple(1, Decision.ANSWER, "Which greeting?: Good day\nWhich checks?: types, lint")),
+            herd.resolved,
+        )
+    }
+
+    @Test
+    fun theCommandAndTheButtonsAreOnScreenWhileTheNoteIsWritten() {
+        val herd = FakeHerd().apply { open.add(escalation(1, about = "git push origin main")) }
+        online(herd)
+        compose.onNodeWithTag(Tags.escalation(1)).performClick()
+        compose.onNodeWithTag(Tags.NOTE).performClick()
+        compose.awaitKeyboard()
+        compose.type(compose.onNodeWithTag(Tags.NOTE), "only this once")
+        compose.onNodeWithTag(Tags.STEP).assertIsDisplayed()
+        compose.onNodeWithTag(Tags.NOTE).assertIsDisplayed()
+        compose.onNodeWithTag(Tags.ALLOW).assertIsDisplayed()
+    }
+
+    @Test
+    fun aMessageAndANoteAreThereAgainAfterBackAndGoneOnceSent() {
+        val herd = FakeHerd().apply {
+            holdsAnEdit()
+            allSessions.add(session("b"))
+            open.add(escalation(1))
+            open.add(escalation(2))
+        }
+        online(herd)
+        compose.onNodeWithTag(Tags.escalation(1)).performClick()
+        compose.type(compose.onNodeWithTag(Tags.NOTE), "not on a Friday")
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        compose.onNodeWithTag(Tags.escalation(2)).performClick()
+        compose.onNodeWithTag(Tags.NOTE).assert(!hasText("not on a Friday"))
+        compose.onNodeWithTag(Tags.BACK).performClick()
+
+        openChat()
+        compose.type(compose.onNodeWithTag(Tags.CHAT_INPUT), "half a thought")
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        compose.await(Tags.session("b"))
+        compose.onNodeWithTag(Tags.session("b")).performClick()
+        compose.await(Tags.CHAT_INPUT)
+        compose.onNodeWithTag(Tags.CHAT_INPUT).assert(!hasText("half a thought"))
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        openChat()
+        compose.onNodeWithTag(Tags.CHAT_INPUT).assertTextContains("half a thought")
+        compose.onNodeWithTag(Tags.CHAT_SEND).performClick()
+        compose.waitUntil(5_000) { herd.chat.calls.any { it.first == "chat.send" } }
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        openChat()
+        compose.onNodeWithTag(Tags.CHAT_INPUT).assert(!hasText("half a thought"))
+        compose.onNodeWithTag(Tags.BACK).performClick()
+
+        compose.onNodeWithTag(Tags.TAB_WAITING).performClick()
+        compose.await(Tags.escalation(1))
+        compose.onNodeWithTag(Tags.escalation(1)).performClick()
+        compose.onNodeWithTag(Tags.NOTE).assertTextContains("not on a Friday")
+        compose.onNodeWithTag(Tags.DENY).performClick()
+        compose.awaitGone(Tags.STEP_VIEW)
+        assertEquals(listOf(Triple(1, Decision.DENY, "not on a Friday")), herd.resolved)
+    }
+
+    @Test
+    fun aMessageSentFromFurtherUpBringsTheChatToItsEnd() {
+        val herd = FakeHerd().apply {
+            allSessions.add(session("a"))
+            chat.recorded += (1..60).map { sessionEvent("assistant.text", it, "text" to "Part $it.", "message_id" to "m$it") }
+        }
+        online(herd)
+        openChat()
+        compose.awaitText("Part 60.")
+        repeat(3) { compose.onNodeWithTag(Tags.TRANSCRIPT).performTouchInput { swipeDown() } }
+        compose.type(compose.onNodeWithTag(Tags.CHAT_INPUT), "Go on")
+        compose.onAllNodesWithText("Part 60.").assertCountEquals(0)
+        compose.onNodeWithTag(Tags.CHAT_SEND).performClick()
+        compose.awaitText("Part 60.")
+        // It follows from there.
+        herd.chat.emit(sessionEvent("user.input", 61, "text" to "Go on"))
+        compose.await(Tags.USER_MESSAGE)
+        compose.onNodeWithTag(Tags.USER_MESSAGE).assertIsDisplayed()
+    }
+
+    @Test
+    fun anOpenStepOfAnEndedSessionSaysThatItNoLongerWaits() {
+        val herd = FakeHerd().apply {
+            holdsAnEdit()
+            chat.sessionState = "escalated"
+            chat.escalations += jsonOf("escalation_id" to "e1", "tool_name" to "Bash", "tool_input" to jsonOf("command" to "ls"), "reason" to "why")
+        }
+        online(herd)
+        openChat()
+        compose.await(Tags.ESCALATION_CARD)
+        // The bridge finds nobody at the session's address any more, e.g. after the server was started again.
+        herd.chat.emit(ViewEvent("ui.link", jsonOf("state" to "lost", "session_id" to "a", "cause" to "unreachable")))
+        compose.awaitGone(Tags.ESCALATION_CARD)
+        compose.onNodeWithTag(Tags.ESCALATION_CLOSED).assertTextEquals("This step no longer waits: its session has ended.")
+    }
+
+    @Test
+    fun theChangesSayThatAStepWaitsAndShowIt() {
+        val herd = FakeHerd().apply { holdsAnEdit() }
+        online(herd)
+        openChat()
+        compose.await(Tags.OPEN_REVIEW)
+        compose.onNodeWithTag(Tags.OPEN_REVIEW).performClick()
+        compose.await(Tags.COMMITS)
+        compose.onAllNodesWithTag(Tags.WAITING_LINE).assertCountEquals(0)
+        compose.runOnUiThread { herd.add(escalation(1, about = "./deploy.sh")) }
+        compose.awaitText("1 step waits for you.")
+        compose.onNodeWithTag(Tags.SHOW_WAITING).performClick()
+        compose.await(Tags.STEP_VIEW)
+        compose.onNodeWithTag(Tags.ALLOW).performScrollTo().performClick()
+        compose.await(Tags.COMMITS)
+        compose.awaitGone(Tags.WAITING_LINE)
     }
 
     @Test
@@ -417,7 +572,7 @@ class ScreensTest {
         compose.onNodeWithText("2 +     return 2", useUnmergedTree = true).performClick()
         compose.onNodeWithText("app/jobs.py, line 2").assertIsDisplayed()
         compose.onNodeWithTag(Tags.CONFIRM).assertIsNotEnabled()
-        compose.onNodeWithTag(Tags.COMMENT_TEXT).performTextInput("Why 2?")
+        compose.type(compose.onNodeWithTag(Tags.COMMENT_TEXT), "Why 2?")
         herd.review!!.failure = RpcError(-32015, "no session is attached")
         compose.onNodeWithTag(Tags.CONFIRM).performClick()
         compose.awaitText("no session is attached")
@@ -494,7 +649,7 @@ class ScreensTest {
         openChat()
         compose.onNodeWithTag(Tags.CHAT_SEND).assertIsNotEnabled()
 
-        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput("Now run the tests")
+        compose.type(compose.onNodeWithTag(Tags.CHAT_INPUT), "Now run the tests")
         compose.onNodeWithTag(Tags.CHAT_SEND).assertIsEnabled().performClick()
         compose.waitUntil(5_000) { herd.chat.calls.any { it.first == "chat.send" } }
         assertEquals(
@@ -527,7 +682,7 @@ class ScreensTest {
         openChat()
 
         compose.onAllNodesWithTag(Tags.CHAT_SEND).assertCountEquals(0)
-        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput("Use the staging database")
+        compose.type(compose.onNodeWithTag(Tags.CHAT_INPUT), "Use the staging database")
         compose.onAllNodesWithTag(Tags.CHAT_STOP).assertCountEquals(0)
         compose.onNodeWithTag(Tags.CHAT_SEND).performClick()
         compose.waitUntil(5_000) { herd.chat.calls.any { it.first == "chat.send" } }
@@ -567,7 +722,7 @@ class ScreensTest {
         compose.onNodeWithText("The input as Claude sent it").performClick()
         compose.onNodeWithText("Command:\nrm -rf build", substring = true).assertIsDisplayed()
         compose.onNodeWithText("The input as Claude sent it").performClick()
-        compose.onNodeWithTag(Tags.NOTE).performTextInput("keep the build folder")
+        compose.type(compose.onNodeWithTag(Tags.NOTE), "keep the build folder")
         compose.onNodeWithTag(Tags.DENY).performClick()
         compose.waitUntil(5_000) { herd.chat.calls.any { it.first == "escalation.decide" } }
         assertEquals(
@@ -662,7 +817,7 @@ class ScreensTest {
             // A note of two lines: the card grows while it is written.
             val note = "allowed by the test of several waiting steps, as number ${done + 1}"
             compose.onNodeWithTag(Tags.TRANSCRIPT).performScrollToNode(hasTestTag(Tags.step(key)))
-            compose.onNode(inStep(key, Tags.NOTE)).performScrollTo().performTextInput(note)
+            compose.type(compose.onNode(inStep(key, Tags.NOTE)).performScrollTo(), note)
             compose.onNode(inStep(key, Tags.ALLOW)).performScrollTo().performClick()
             compose.waitUntil(5_000) { herd.chat.calls.count { it.first == "escalation.decide" } == done + 1 }
             assertEquals(
@@ -824,7 +979,7 @@ class ScreensTest {
 
         compose.onNodeWithTag(Tags.NEW_DIRECTORY).performTextReplacement("~/work/api")
         compose.onAllNodesWithTag(Tags.DIRECTORY_TAKEN).assertCountEquals(0)
-        compose.onNodeWithTag(Tags.NEW_MESSAGE).performTextInput("Add a health check")
+        compose.type(compose.onNodeWithTag(Tags.NEW_MESSAGE), "Add a health check")
         compose.onNodeWithTag(Tags.CONFIRM).assertIsEnabled().performClick()
 
         compose.await(Tags.CHAT_INPUT)
@@ -861,7 +1016,7 @@ class ScreensTest {
         compose.await(Tags.CHAT_RETRY)
         compose.onNodeWithTag(Tags.CHAT_STATUS).assertTextContains("No calu server runs on buildbox.")
         // Nothing can be written to a session that is not attached.
-        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput("hello")
+        compose.type(compose.onNodeWithTag(Tags.CHAT_INPUT), "hello")
         compose.onNodeWithTag(Tags.CHAT_SEND).assertIsNotEnabled()
 
         compose.onNodeWithTag(Tags.CHAT_RETRY).performClick()
@@ -964,7 +1119,7 @@ class ScreensTest {
         val second = FakeHerd().apply { open.add(step) }
         online(first, second)
         compose.onNodeWithTag(Tags.escalation(1)).performClick()
-        compose.onNodeWithTag(Tags.NOTE).performTextInput("use a branch")
+        compose.type(compose.onNodeWithTag(Tags.NOTE), "use a branch")
 
         // The server refuses the request: the step still waits.
         first.resolveFailure = RpcError(-32000, "the database is away")
@@ -998,16 +1153,16 @@ class ScreensTest {
         herd.chat.holdCall = answer
         herd.chat.failure = RpcError(-32000, "the session is stopping")
 
-        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput("Run the tests")
+        compose.type(compose.onNodeWithTag(Tags.CHAT_INPUT), "Run the tests")
         compose.onNodeWithTag(Tags.CHAT_SEND).performClick()
         compose.waitUntil(5_000) { herd.chat.calls.any { it.first == "chat.send" } }
-        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput("Then commit")
+        compose.type(compose.onNodeWithTag(Tags.CHAT_INPUT), "Then commit")
         compose.runOnUiThread { answer.complete(Unit) }
 
         compose.awaitText("the session is stopping")
         compose.onNodeWithTag(Tags.CHAT_INPUT).assertTextContains("Run the tests\nThen commit")
         // The user types on where they were, not inside the message that came back.
-        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput(" and push")
+        compose.type(compose.onNodeWithTag(Tags.CHAT_INPUT), " and push")
         compose.onNodeWithTag(Tags.CHAT_INPUT).assertTextContains("Run the tests\nThen commit and push")
     }
 }

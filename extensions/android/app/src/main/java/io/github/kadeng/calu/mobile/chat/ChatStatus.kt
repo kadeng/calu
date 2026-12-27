@@ -55,6 +55,13 @@ sealed interface ChatStatus {
 fun hasEnded(view: ViewState): Boolean = view.link.status == LinkStatus.LOST ||
     (view.session.sessionId != null && (view.session.state == "stopped" || view.session.state == "failed"))
 
+/** Whether the bridge lost its link to the session for a reason that says nothing about the session's end. */
+private fun lostOnly(view: ViewState): Boolean =
+    view.link.status == LinkStatus.LOST && view.link.cause.let { it != null && it != LostCause.UNREACHABLE }
+
+/** Whether the session itself has ended, so that no step of it waits any more. See [ChatStatus.Ended]. */
+fun sessionOver(view: ViewState): Boolean = hasEnded(view) && !lostOnly(view)
+
 /**
  * Say what the line above the chat's input shows.
  *
@@ -76,9 +83,8 @@ fun chatStatus(chat: ChatState): ChatStatus = when (val phase = chat.phase) {
     ChatPhase.Attached -> {
         val view = chat.view
         val state = sessionPhase(view.session.state)
-        val cause = view.link.cause
         when {
-            view.link.status == LinkStatus.LOST && cause != null && cause != LostCause.UNREACHABLE -> ChatStatus.Lost
+            lostOnly(view) -> ChatStatus.Lost
             hasEnded(view) -> ChatStatus.Ended
             view.link.status == LinkStatus.RECONNECTING -> ChatStatus.Reconnecting
             openEscalationCount(view) > 0 || state == "waiting" -> ChatStatus.WaitsForYou
@@ -89,11 +95,11 @@ fun chatStatus(chat: ChatState): ChatStatus = when (val phase = chat.phase) {
 }
 
 /**
- * How many steps wait for the user in one transcript of the session.
+ * How many steps wait for the user in one transcript of the session; 0 once the session has ended.
  *
  * @param tab "main" or a subagent's id.
  */
-fun stepsWaitingIn(view: ViewState, tab: String): Int =
+fun stepsWaitingIn(view: ViewState, tab: String): Int = if (sessionOver(view)) 0 else
     view.escalations.values.count { it.status == EscalationStatus.OPEN && it.agentKey == tab }
 
 /**

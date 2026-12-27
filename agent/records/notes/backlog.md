@@ -79,6 +79,31 @@ From `test-plan.md` BX; none of them blocks anything:
 - In C++ `clangd` is asked twice when a declaration and its definition change together.
 - The words and buttons for "the conversation is there, go on" differ after a stop, a restart and a timeout, and between the clients.
 
+## Small things the full test round of 2026-12-27 left
+
+From `test-plan.md` CC; none of them blocks anything. The ids are those of the testers' reports.
+
+- **For the owner to decide**: with honesty off, a comment of the edit checker on a file that a command wrote (such as a log) starts
+  a new turn after the agent has finished (E4, as requirement 71 says); a test gets a mark because a function it calls now
+  writes a file (E9).
+- **Speed**: with honesty "enforce", calu goes over all files about six times after an edit and once for a Read (F2). codalu reads the
+  whole project again, twice, after a file was added (F3, 12 s in calu's repository; `codalu/views.py`, `present`). `calu serve` needs
+  8.6 s to start (F9), `calu doctor` 7 s, `calu list-sessions` 4 s (F10, imports). `/settings` of `calu web` reads all steps three times
+  (3.5 s with 200,000), and other pages wait for it.
+- **Growth**: nothing removes old steps, logs are not rotated, the queue of `calu ide` has no limit (F13). Each session holds two database
+  connections, a stopped one too (C-N6). At the session limit a session cannot be replaced (F12).
+- **Terminal**: three Enters in one burst send three times (C4). `--request-limit -5` is accepted (C7). `calu start` hides the reason for a
+  missing fork point (C8). A second Ctrl-C in `calu run` leaves the row "gone" (C17). The history shows an answered question as failed
+  (C18). Letters typed 0.15 s after the Enter that starts a session are lost (N2). `calu config unset <group>` does not name what it
+  removed (N4). `/running` counts sessions whose process is gone (N7) and says nothing while it reads. `/restart hihg` counts as a model.
+- **VSCode**: "Cancel" during a start can leave the old and the new session stopped (A2-N5). A draft is gone when its conversation is
+  resumed later from the picker (A2-N6). An approval's note is lost when the window is reloaded (A9). At 200 % zoom the header takes half of a
+  narrow view (A11). "Waiting for you" counts on after the server has stopped (A13).
+- **Web**: after a refused ARC line the lines behind it come back joined (B33). "Trust HEAD" shows nothing in the live view (B20). Pages
+  other than the chat give dates without the time zone.
+- **Reviews**: a honesty review can start while the agent is still editing (E7). A unit with an open mark is judged again although it did
+  not change (E8). The line client does not notice that its session was resumed elsewhere (E11).
+
 ## Asked for by the owner, not scheduled
 
 | What | When | Detail |
@@ -164,10 +189,6 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
     that the editor starts. The extension left `log` events out of a replay, and the
     session has sent its warnings before the editor attaches. The chat now shows the
     warnings and errors of a replay as notices at their place.
-  - `grep ... --exclude-dir=<the decoy folder>` was escalated by the built-in rule for
-    decoy folders: the shell parser counts the option's value as a path that is read and
-    written, and the command only leaves the folder out. The run did not find out where
-    Claude learnt the folder's name.
   - The command checker's comment on a test run said that a file was still unreviewed,
     after the log line "review finished ... clean". The checker saw an older honesty
     state, and Claude repeated the remark.

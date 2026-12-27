@@ -72,6 +72,15 @@ interface Notifier {
 
     /** Remove the notifications of every step whose id is not in [ids]. */
     fun keepOnly(ids: Set<Int>)
+
+    /**
+     * Show the one notification that the connection waits for the user, or remove it.
+     *
+     * @param state The app's state, whose [AppState.link] says what the connection needs; null
+     *   removes the notification.
+     * @param silent True shows it without a sound: the user has muted the notifications.
+     */
+    fun connectionNeedsUser(state: AppState?, silent: Boolean = false)
 }
 
 /**

@@ -11,36 +11,35 @@ is rewritten, never appended to, and it is no changelog. The text until 2026-12-
 | Rules for the work and this machine | `notes/working-here.md` |
 | Wishes and leftovers without a date | `notes/backlog.md` |
 
-## In flight (2026-12-26): the first release
+## In flight (2026-12-27): a full round of tests, and the Android app
 
-The owner wants a stable release soon and asked for a review of what is missing and a full round of tests (`test-plan.md` BX).
-The work is on `main`, pushed on 2026-12-26 with the owner's word. The branch was `release/readiness` (worktree `~/projects/calu3-release`).
+`main` on GitHub is at `1d110eca`; calu on this machine is installed from it. The owner wants a stable release soon.
 
-All layers are green. The round found and fixed one blocker (calu as root with a database server that requires TLS) and the
-faults in stopping and resuming a session.
+The branch `test/full-round` (worktree `~/projects/calu3-release`) holds the fixes of the test round (requirement 154, D391, `test-plan.md` CC),
+with migration 0022. It is not pushed. Two branches start from it, each with an agent of its own at work:
 
-Since then, also pushed: `calu serve` runs the web interface by default (D384), and the
-Android app shows it in a web view (D385, `test-plan.md` BY).
+| Branch, worktree | What | State |
+|---|---|---|
+| `fix/android-round`, `~/projects/calu3-android` | app 0.5.0: the faults of the round; editing checker instructions on the phone (155); a lock with the phone's own check, "every time" by default (156) | the faults are committed |
+| `feature/android-terminal`, `~/projects/calu3-terminal` | a tab with an SSH shell (155), on ConnectBot's `termlib` | in work |
 
-Pushed on 2026-12-27 with the owner's word: the app signs in to the web
-interface itself and a chat opens its live view (D386, BZ); the checker gets the descriptions of MCP tools, which calu reads from a
-second Claude Code (D387, D388, CA; migration 0021); `calu web` lists the tools in use with a route for each (D389).
-
-On the branch `feature/agy-mcp-tools`: the same for Antigravity CLI, with names of their own for its MCP tools (D390, CB). Waits for the
-owner's word to push. calu on this machine is not upgraded yet.
+The terminal uses `termlib` 0.5.1, one day old when chosen: the owner decided on 2026-12-27 to take it at once, because older versions lack
+fixes for memory errors. The published file was compared with its source. Release the terminal only together with the lock.
 
 ## Waiting for the owner
 
 1. Q38 (when `claude_session_id` is renamed); whether `src/calu/refindex/lsp.py` and most of `servers.py` can go; whether `/honesty` in the
    terminal client sets the conversation's mode as in the other clients.
 2. The key and the Antigravity login in the container `calu-uitest-4`: an agent was refused their removal. The owner removes them.
+3. Should a mere comment of the edit checker on a file that a command wrote start a new turn, with honesty off (`backlog.md`, E4)?
 
 Not for this release: the ChatGPT login (Q37); the rest of the dev containers (requirement 148). On hold until the owner says so: folding "edits" and "units" (D359). No PyPI package (D380).
 
 ## Next steps
 
-1. Install from GitHub once more by the README, in both ways, with a database server that requires TLS (RI1, RI2).
-2. The release itself: a version number, a `v*` tag, the draft on GitHub. Only on the owner's word.
+1. Merge the two Android branches, run all layers, check for leaks, then ask the owner for the push. The upgrade here needs `sudo calu db migrate`.
+2. Install from GitHub once more by the README, in both ways, with a database server that requires TLS (RI1, RI2).
+3. The release itself: a version number, a `v*` tag, the draft on GitHub. Only on the owner's word.
 
 ## To remember
 

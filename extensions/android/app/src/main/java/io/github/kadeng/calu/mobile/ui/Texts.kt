@@ -31,11 +31,20 @@ object Tags {
     const val TAB_TERMINAL = "tab-terminal"
     const val TAB_SETTINGS = "tab-settings"
     const val OPEN_WEB = "open-web"
+    const val OPEN_INSTRUCTIONS = "open-instructions"
+    const val LOCK_SCREEN = "lock-screen"
+    const val UNLOCK = "unlock"
+    const val NO_SCREEN_LOCK = "no-screen-lock"
     const val WEB = "web"
+    const val WEB_VIEW = "web-view"
     const val OPEN_LIVE = "open-live"
     const val WEB_PORT = "web-port"
     const val WAITING_LIST = "waiting-list"
     const val STEP = "step"
+    const val STEP_VIEW = "step-view"
+    const val STEP_GONE = "step-gone"
+    const val WAITING_LINE = "waiting-line"
+    const val SHOW_WAITING = "show-waiting"
     const val NOTE = "note"
     const val ALLOW = "allow"
     const val DENY = "deny"
@@ -94,6 +103,9 @@ object Tags {
 
     /** The tag of the row of the commit [id] in the list of the review. */
     fun commit(id: String) = "commit-$id"
+
+    /** The tag of the row with the choice [name] of when the app has to be unlocked. */
+    fun lockWhen(name: String) = "lock-when-$name"
 
     /** The tag of the card of the escalation [id] in the list. */
     fun escalation(id: Int) = "escalation-$id"

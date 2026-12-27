@@ -263,9 +263,11 @@ class Field:
         what somebody else stored in the meantime.
 
         Returns:
-            The version number of a checker's instructions; else the `fingerprint` of the value.
+            The `fingerprint` of the value; for a checker's instructions their version number, a
+            colon and the fingerprint.
         """
-        return str(self.version) if self.version is not None else fingerprint(_comparable(self))
+        shown = fingerprint(_comparable(self))
+        return shown if self.version is None else f"{self.version}:{shown}"
 
     @property
     def text(self) -> str:
@@ -614,17 +616,18 @@ async def _save_field(
         if item.kind == "json":
             new = _whole_object(item, new, src.project)
     space, _, rest = item.name.partition(":")
+    seen = posted.get(f"version:{item.name}", "")
+    if item.name not in resets and seen.rpartition(":")[2] == fingerprint(new):
+        # The page showed this value, so the user changed nothing here. What is stored may
+        # be another one by now, which somebody else set: an old page must not undo it.
+        return
     if space != "prompt":
-        if item.name not in resets and posted.get(f"version:{item.name}") == fingerprint(new):
-            # The page showed this value, so the user changed nothing here. What is stored may
-            # be another one by now, which somebody else set: an old page must not undo it.
-            return
         _refuse_if_changed_meanwhile(item, posted, new)
     if space == "prompt":
         if not new:
             raise ValueError("the instructions may not be empty")
         if new != str(item.value).replace("\r\n", "\n").strip():
-            read = posted.get(f"version:{item.name}", "")
+            read = seen.partition(":")[0]
             if read and item.version is not None and read != str(item.version):
                 # Another tab, the terminal client or an editor saved meanwhile: storing this
                 # text would silently undo that change. The page that reports the refusal
@@ -659,6 +662,9 @@ async def _save_field(
             await admin.unset_setting(db, item.name, src.project)
             result.count += 1
     elif new != _comparable(item):
+        if item.kind == "json" and src.project and isinstance(new, dict):
+            own = _lookup(src.values, item.name)
+            new = _own_entries(new, item.base, own if isinstance(own, dict) else {})
         # The editor of an object shows all of it, so an entry that was deleted there goes.
         await admin.set_setting(
             db, item.name, item.empty if new is None else new, src.project, item.kind == "json"
@@ -693,6 +699,29 @@ def _whole_object(item: Field, new: Any, project: str | None) -> Any:
             "Give it another value here, or remove it there"
         )
     return new
+
+
+def _own_entries(shown: Mapping[str, Any], base: Any, own: Mapping[str, Any]) -> dict[str, Any]:
+    """Leave out what a project's object only inherits, so that it follows the global one later.
+
+    Args:
+        shown: The object of the editor, which holds the inherited entries as well.
+        base: The inherited value.
+        own: What the project stores now. An entry somebody set there stays also if it equals
+            the inherited one.
+
+    Returns:
+        The entries to store for the project.
+    """
+    inherited = base if isinstance(base, dict) else {}
+    kept: dict[str, Any] = {}
+    for key, value in shown.items():
+        if key in own or key not in inherited:
+            kept[key] = value
+        elif value != inherited[key]:
+            both = isinstance(value, dict) and isinstance(inherited[key], dict)
+            kept[key] = _own_entries(value, inherited[key], {}) if both else value
+    return kept
 
 
 def fingerprint(value: Any) -> str:

@@ -32,13 +32,43 @@ def own_runtime_directory(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
         yield Path(directory)
 
 
-async def running_session(db: Db, directory: str, question: str = "") -> tuple[str, int]:
+COMMAND = {
+    "kind": "command",
+    "rendered": "$ git push origin main",
+    "tool_name": "Bash",
+    "tool_input": {"command": "git push origin main"},
+}
+"""The stored context of an escalated command."""
+
+QUESTION = {
+    "kind": "question",
+    "rendered": "calu has no description of this tool.",
+    "tool_name": "AskUserQuestion",
+    "subject": "Tabs or spaces?",
+    "tool_input": {
+        "questions": [
+            {
+                "question": "Tabs or spaces?",
+                "header": "Style",
+                "options": [{"label": "Tabs", "description": "wide"}, {"label": "Spaces"}],
+                "multiSelect": True,
+            }
+        ]
+    },
+}
+"""The stored context of a question of Claude."""
+
+
+async def running_session(
+    db: Db, directory: str, question: str = "", context: dict = COMMAND
+) -> tuple[str, int]:
     """Store a session that runs, with one open escalation if a question is given.
 
     Args:
         db: The owner's connection.
         directory: The session's directory.
         question: The escalation's reason; "" for none.
+        context: The escalation's stored context.
 
     Returns:
         (the session's id, the escalation's id or 0).
@@ -49,11 +79,6 @@ async def running_session(db: Db, directory: str, question: str = "") -> tuple[s
     await recorder.set_state("running")
     escalation = 0
     if question:
-        context = {
-            "rendered": "$ git push origin main",
-            "tool_name": "Bash",
-            "tool_input": {"command": "git push origin main"},
-        }
         escalation = await recorder.open_escalation(question, context)
     return session_id, escalation
 
@@ -95,6 +120,54 @@ async def test_the_open_escalations_are_listed_decided_and_gone(
             assert (await editor.request("ide.herd.waiting"))["escalations"] == []
             again = await editor.request("ide.herd.resolve", {"id": escalation, "decision": "deny"})
             assert again == {"resolved": False}
+
+
+async def test_a_question_is_listed_with_its_options_and_answered(
+    db_url: str, tmp_path: Path, store: CredentialStore
+):
+    """Among a command that waits and questions of two harnesses, the questions carry what was
+    asked, each read with the names of its own harness, and the command carries none. The
+    answer is recorded as one, and the answered question is listed no more."""
+    antigravity = QUESTION | {
+        "harness": "antigravity",
+        "tool_name": "ask_question",
+        "tool_input": {"questions": [{"question": "Which port?", "options": ["80", "443"]}]},
+    }
+    # A tool that only has such an input is no question of the agent.
+    confounder = QUESTION | {"kind": "other", "tool_name": "mcp__forms__ask"}
+    store.save("user", await prepare(db_url, tmp_path), None)
+    async with owner_db(db_url) as db:
+        _, command = await running_session(db, "/w/app", "a push to main")
+        _, asked = await running_session(db, "/w/lib", "Claude asks", QUESTION)
+        _, other = await running_session(db, "/w/agy", "Antigravity asks", antigravity)
+        _, form = await running_session(db, "/w/form", "unknown tool", confounder)
+        async with bridged(tmp_path, store) as editor:
+            rows = (await editor.request("ide.herd.waiting"))["escalations"]
+            entries = {row["id"]: row for row in rows}
+            assert entries[command]["questions"] == entries[form]["questions"] == []
+            assert entries[asked]["about"] == "Tabs or spaces?"
+            assert entries[asked]["questions"] == [
+                {
+                    "question": "Tabs or spaces?",
+                    "header": "Style",
+                    "options": [
+                        {"label": "Tabs", "description": "wide"},
+                        {"label": "Spaces", "description": ""},
+                    ],
+                    "multiSelect": True,
+                }
+            ]
+            (port,) = entries[other]["questions"]
+            assert port["question"] == "Which port?"
+            assert [option["label"] for option in port["options"]] == ["80", "443"]
+            done = await editor.request(
+                "ide.herd.resolve", {"id": asked, "decision": "answer", "note": "Tabs"}
+            )
+            assert done == {"resolved": True}
+            row = await db.one("SELECT state, note FROM escalations WHERE id = %s", (asked,))
+            assert row is not None and tuple(row) == ("answered", "Tabs")
+            left = (await editor.request("ide.herd.waiting"))["escalations"]
+            assert [entry["id"] for entry in left] == [command, other, form]
 
 
 @pytest.mark.parametrize(

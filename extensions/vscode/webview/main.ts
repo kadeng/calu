@@ -2932,8 +2932,9 @@ function syncUiWithState(): void {
 /**
  * Switch to the tab named by a new focus request of the state (an escalation arrived there).
  * Each request (`view.focus.seq`) is handled once, so the user can switch tabs afterwards. The tab
- * stays if the user is writing in the composer: another tab has its composer locked, and the rest
- * of the text would be lost. The tab that waits is marked, and the notification names the step.
+ * stays while the composer has the keyboard, also if it is empty: another tab has its composer
+ * locked, and what the user types next would be lost. The tab that waits is marked, and the box
+ * above the composer names the step.
  *
  * @returns Nothing. Side effect: may change `ui.tab`, `ui.focusSeq`, `focusCard`, and
  *   `ui.graph` with `stick` (an open honesty graph closes; the next render shows the chat).
@@ -2942,7 +2943,7 @@ function applyFocus(): void {
   const focus = view.focus;
   if (!focus || focus.seq <= ui.focusSeq) return;
   ui.focusSeq = focus.seq;
-  if (focus.tab !== ui.tab && document.activeElement === input && input.value.trim()) return;
+  if (focus.tab !== ui.tab && document.hasFocus() && document.activeElement === input) return;
   ui.tab = focus.tab;
   // The card that asks for the user is in the transcript: the honesty graph must not cover it.
   if (ui.graph) {

@@ -1,9 +1,12 @@
 package io.github.kadeng.calu.mobile.herd
 
+import io.github.kadeng.calu.mobile.BuildConfig
 import io.github.kadeng.calu.mobile.chat.BridgeSessionLink
 import io.github.kadeng.calu.mobile.rpc.RpcClient
 import io.github.kadeng.calu.mobile.rpc.RpcClosed
 import io.github.kadeng.calu.mobile.rpc.RpcError
+import io.github.kadeng.calu.state.QuestionOption
+import io.github.kadeng.calu.state.QuestionView
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
@@ -55,6 +58,7 @@ class BridgeHerdTest {
         )
         assertEquals("0.9.1", herd.initialize())
         assertEquals("android", bridge.requests.single().second.getValue("client").jsonPrimitive.content)
+        assertEquals(BuildConfig.VERSION_NAME, bridge.requests.single().second.getValue("client_version").jsonPrimitive.content)
     }
 
     @Test
@@ -137,6 +141,21 @@ class BridgeHerdTest {
     }
 
     @Test
+    fun aQuestionIsToldFromAStepByWhatClaudeAsks() = runTest {
+        fun row(id: Int, questions: String) = """{"id":$id,"session_id":"s1","where":"box:/work","about":"a","reason":"r",
+            "rendered":"x","created_at":"2026-12-03T10:00:00+00:00","unanswerable":false$questions}"""
+        val asked = ""","questions":[{"question":"Which?","header":"Style","multiSelect":true,
+            "options":[{"label":"Tabs","description":"wide"},{"label":"Spaces","description":""}]}]"""
+        val rows = listOf(row(1, asked), row(2, ""","questions":[]"""), row(3, "")).joinToString()
+        val (herd, _) = herd("ide.herd.waiting" to """{"escalations":[$rows]}""")
+        val (question, command, ofAnOlderServer) = herd.waiting()
+        val options = listOf(QuestionOption("Tabs", "wide"), QuestionOption("Spaces", ""))
+        assertEquals(listOf(QuestionView("Which?", "Style", options, multiSelect = true)), question.questions)
+        assertEquals(emptyList<QuestionView>(), command.questions)
+        assertEquals(emptyList<QuestionView>(), ofAnOlderServer.questions)
+    }
+
+    @Test
     fun theBridgesPasswordErrorHasItsOwnException() = runTest {
         val (herd, _) = herd(
             "ide.herd.waiting" to """{"code":-32010,"message":"The login needs the user password."}""",
@@ -171,7 +190,7 @@ class BridgeHerdTest {
 
         val (late, _) = herd("ide.herd.resolve" to """{"resolved":false}""")
         assertFalse(late.resolve(7, Decision.ALLOW, ""))
-        assertEquals(listOf("allow", "deny", "cancel"), Decision.entries.map { it.wire })
+        assertEquals(listOf("allow", "deny", "answer", "cancel"), Decision.entries.map { it.wire })
     }
 
     @Test

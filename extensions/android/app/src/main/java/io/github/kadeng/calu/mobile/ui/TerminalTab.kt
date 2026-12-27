@@ -1,9 +1,7 @@
 package io.github.kadeng.calu.mobile.ui
 
 import android.content.ClipboardManager
-import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -31,7 +29,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -76,8 +73,7 @@ object TerminalTags {
  * The Terminal tab: the login shell of the SSH user on the server. The first time it is opened on a
  * connection, the shell starts. It goes on while another screen is shown.
  *
- * Android's Back leaves the tab and sends nothing to the shell. Android takes no picture of the tab for
- * the list of recent apps, because it would store that.
+ * Android's Back leaves the tab and sends nothing to the shell.
  *
  * @param terminal The shell.
  * @param settings Keeps the size of the text.
@@ -96,7 +92,6 @@ fun TerminalTab(terminal: TerminalSession, settings: SettingsStore, online: Bool
     }
     BackHandler(onBack = onBack)
     LaunchedEffect(online) { if (online) terminal.open() }
-    NoPictureInRecents()
 
     val phase = state.phase
     val typing = phase == ShellPhase.Starting || phase == ShellPhase.Running
@@ -118,18 +113,6 @@ fun TerminalTab(terminal: TerminalSession, settings: SettingsStore, online: Bool
         }
     }
     state.pasteAsked?.let { PasteQuestion(it, terminal::answerPaste) }
-}
-
-/** Keep Android from storing a picture of the app for the list of recent apps while this is shown; Android 12 cannot do that. */
-@Composable
-private fun NoPictureInRecents() {
-    val activity = LocalActivity.current
-    DisposableEffect(activity) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) activity?.setRecentsScreenshotEnabled(false)
-        onDispose {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) activity?.setRecentsScreenshotEnabled(true)
-        }
-    }
 }
 
 /**

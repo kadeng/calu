@@ -320,7 +320,7 @@ async def test_a_full_server_of_running_sessions_still_refuses_a_start(
         out = captured.out + captured.err
         assert (
             "[serve] refused: this server already runs 2 sessions, its limit (`calu serve "
-            "--max-sessions`); shut one down first" in out
+            "--max-sessions`); end one first" in out
         )
         assert sorted(hosting.server.sessions) == running
         assert [hosting.sessions[key].state for key in running] == ["idle", "idle"]

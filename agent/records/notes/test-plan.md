@@ -4068,3 +4068,36 @@ true: an unreadable folder raises no error. Left: two servers that fit the same 
 D390); a tool with the same name used with two agents has one line on the settings page, with the route of the agent that calls it more.
 
 Final runs: unit 6,360, database 407, root 30, the two live cases.
+
+## CC. A full round of tests (2026-12-27, branch `test/full-round`, requirement 154, D391)
+
+Started from `1d110eca`, with the cases of `agent/ui-test/scenarios/16-full-round.md`. Six testers (subagents) each took one area, with honesty
+off, "track" and "enforce" where it matters; four of them checked the fixes a second time with their first steps. The scripted server
+ran in four desktops of their own, real agents only in area E (Claude Haiku and a small Gemini model).
+
+| Area | What the testers found | State |
+|---|---|---|
+| A, VSCode | text typed while a session starts went to the old one; the honesty checker ran with honesty off; a subagent's step changed the tab under somebody who types; names lost after a restart | fixed; seen again in the desktop |
+| B, web interface | a decision for the wrong card, forms lost after a restart of `calu web`, a deleted global entry came back in a project | fixed. The second look found that Enter in a settings field added a rule set or removed a rule (older), that a project copied all global routes (from the first fix), and that an old page could overwrite instructions: fixed |
+| C, terminal | a message typed into a stopped session was lost, held drafts too | fixed in three steps: the closed connection, the refused message (3 of 24 arrived before), the forgotten id of the new session (3 of 20 test runs) |
+| D, Android | questions, lost connections, unsent text, steps that arrive unseen | version 0.5.0, own branch |
+| E, real agents | code correct in all six projects. A resumed session answered an old note; an empty log line | fixed; two questions for the owner in the backlog |
+| F, speed | the table below | |
+
+| Speed (load 9 to 23) | Before | After |
+|---|---|---|
+| `/settings` with 200,000 steps | 503 after 31 s | 3.6 s |
+| Ten `calu start` at once, three rounds | 27 of 30 start | 30 of 30, ready after 4.5 s |
+| Standstill of all sessions at a login to the database | 1,043 ms | 8 ms |
+| Test run after the first new file, calu's repository, enforce | 29 to 31 s | 17 to 18 s |
+| Grep of the project, 3,867 / 50,000 files | 1.17 / 4.3 s, the latter incomplete | 0.54 / 1.55 s, complete |
+| Command after an edit, enforce, 3,867 / 50,000 files | 2.7 / 17 s | 2.5 / 12.3 s |
+
+`HonestyState.unreviewed()` gave the same files as before in 2,220 comparisons on 37 changed trees. The faster search for importers was
+compared with parsing on all modules of calu: 5,542 imports, none missed. A tester found a form it missed (a parenthesis after a backslash): fixed.
+
+**Review by Gemini Neon** of the fixes. It showed that a first form of the rule for left-out folders could hide protected files from the deny rules;
+only the rule for the decoy folder uses it now (D391).
+
+Runs on the state with the fixes of the second look: unit 6,418, database 413, browser 95, VSCode 753 and its type check. Root 30 and load 10
+ran before the second look. What stayed open is in `backlog.md`.

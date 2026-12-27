@@ -1,5 +1,6 @@
 package io.github.kadeng.calu.mobile.herd
 
+import io.github.kadeng.calu.state.QuestionView
 import kotlinx.coroutines.flow.Flow
 
 /** One step that waits for a person's decision, as `ide.herd.waiting` lists it. */
@@ -18,6 +19,12 @@ data class Escalation(
     val createdAt: String,
     /** True if the session is gone, so that an answer reaches nobody. */
     val unanswerable: Boolean,
+    /**
+     * What Claude asks, if the step is a question of Claude: it takes [Decision.ANSWER], and
+     * [rendered] is not meant for a person. Empty for every other step, in a change
+     * notification, and from a server that does not say it.
+     */
+    val questions: List<QuestionView> = emptyList(),
 )
 
 /** One session, as `ide.herd.sessions` lists it. */
@@ -47,12 +54,14 @@ data class History(val turns: List<Turn>, val total: Int)
 data class Changed(val waiting: List<Escalation>, val new: List<Int>)
 
 /**
- * What a person does with an escalation; [wire] is what the bridge is sent. [CANCEL] is no
- * decision about the step: it clears an escalation whose session is gone.
+ * What a person does with an escalation; [wire] is what the bridge is sent. [ANSWER] answers
+ * Claude's questions, with the answer as the note. [CANCEL] is no decision about the step: it
+ * clears an escalation whose session is gone.
  */
 enum class Decision(val wire: String) {
     ALLOW("allow"),
     DENY("deny"),
+    ANSWER("answer"),
     CANCEL("cancel"),
 }
 
@@ -91,7 +100,7 @@ interface Herd {
     /**
      * Decide a step.
      *
-     * @param note Text for Claude and for the record; may be "".
+     * @param note Text for Claude and for the record; may be "". For [Decision.ANSWER] the answer.
      * @return False if the step was decided already.
      */
     suspend fun resolve(id: Int, decision: Decision, note: String): Boolean

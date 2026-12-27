@@ -160,8 +160,9 @@
 // has loaded (which also covers `form.submit()`), and again at submit for a form added later.
 // The scripts that post with fetch send it as the header `X-Calu-Key` themselves.
 //
-// A form is sent only while this browser is signed in. A restarted calu web knows no browser any
-// more; it would answer with an error page, and everything typed would be lost with this page.
+// A form is sent only while calu web answers and this browser is signed in. A restarted calu web
+// knows no browser any more; the answer would be an error page, and everything typed would be lost
+// with this page.
 (() => {
   const posts = (form) => (form.getAttribute("method") || "").toLowerCase() === "post";
   const give = (form) => {
@@ -178,19 +179,35 @@
   };
   document.querySelectorAll("form").forEach(give);
 
-  // Shows a bar at the bottom of the window that says how to sign in without losing the page.
-  const explain = () => {
+  // Shows a bar at the bottom of the window that says why the form was not sent and what to do.
+  const explain = (status) => {
     document.getElementById("signed-out")?.remove();
     const bar = document.createElement("div");
     bar.id = "signed-out";
     bar.className = "signed-out";
     bar.setAttribute("role", "alert");
-    bar.append(window.caluShared.signedOutNote("then send this again. What you typed is still here."));
+    bar.append(status === 401
+      ? window.caluShared.signedOutNote("then send this again. What you typed is still here.")
+      : "Not sent: calu web or its database cannot be reached. What you typed is still here; send it again later.");
     document.body.appendChild(bar);
   };
 
   let checked = null;   // the form whose sign-in was just confirmed, while it is submitted again
-  let asking = false;   // a second click while the question is under way sends nothing twice
+  let sent = false;     // whether that submit went out: no handler and no field stopped it
+  addEventListener("submit", (event) => { sent = !event.defaultPrevented; });
+
+  // From the click to the answer's page, the body has the class `is-sending`: the buttons look
+  // inactive (calu.css), and a second click sends nothing. The answer replaces this page. If none
+  // comes within SENDING_MS, or the browser comes back to this page, forms can be sent again.
+  const SENDING_MS = 30000;
+  let release = 0;
+  const sending = (on) => {
+    clearTimeout(release);
+    document.body.classList.toggle("is-sending", on);
+    if (on) release = setTimeout(() => sending(false), SENDING_MS);
+  };
+  addEventListener("pageshow", () => sending(false));
+
   document.addEventListener("submit", async (event) => {
     const form = event.target;
     if (!posts(form)) return;
@@ -200,17 +217,20 @@
     }
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (asking) return;
-    asking = true;
+    if (document.body.classList.contains("is-sending")) return;
+    sending(true);
     let status = 0;
     try {
-      status = (await fetch(document.body.dataset.sessionsApi, { headers: { accept: "application/json" } })).status;
-    } catch (error) { /* not reachable: the browser's own error page says so */ }
-    asking = false;
-    if (status === 401) { explain(); return; }
+      status = (await fetch(document.body.dataset.sessionsApi, {
+        headers: { accept: "application/json" }, signal: AbortSignal.timeout(10000),
+      })).status;
+    } catch (error) { /* not reachable */ }
+    if (!status || status === 401 || status >= 500) { sending(false); explain(status); return; }
     document.getElementById("signed-out")?.remove();
     checked = form;
+    sent = false;
     try { form.requestSubmit(event.submitter || undefined); } finally { checked = null; }
+    if (!sent) sending(false);
   }, true);
 })();
 
@@ -285,17 +305,21 @@ document.addEventListener("click", async (event) => {
 // Pages that show a state which changes without them (the fleet, the escalations) reload
 // themselves: `<main data-reload-after="5000">`. A reload would wipe what a person is typing
 // (a filter, a note for Claude), so it is skipped while a field has the focus, while a text
-// field holds something that was not sent, and while the jump palette is open.
+// field holds something that was not sent, while a form is being sent, while the jump palette is
+// open, and while the browser is on its way to another page: a reload would end the way there.
 (() => {
   const main = document.querySelector("main[data-reload-after]");
   if (!main) return;
   const every = Number(main.dataset.reloadAfter) || 5000;
+  let left = -Infinity;   // when the browser last set out for another page; not every one arrives
+  addEventListener("beforeunload", () => { left = performance.now(); });
   setInterval(() => {
     const at = document.activeElement;
     const typing = at && ["INPUT", "TEXTAREA", "SELECT"].includes(at.tagName);
     const unsent = [...document.querySelectorAll("input[type=text], textarea")]
       .some((field) => field.value !== field.defaultValue);
-    if (typing || unsent || document.querySelector("#palette, #signed-out")) return;
+    if (typing || unsent || document.querySelector("#palette, #signed-out, body.is-sending")) return;
+    if (performance.now() - left < 30000) return;
     location.reload();
   }, every);
 })();

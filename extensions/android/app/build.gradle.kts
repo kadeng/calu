@@ -26,13 +26,15 @@ android {
         applicationId = "io.github.kadeng.calu.mobile"
         minSdk = 31
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildFeatures {
         compose = true
+        // The app tells the server its version.
+        buildConfig = true
     }
 
     compileOptions {

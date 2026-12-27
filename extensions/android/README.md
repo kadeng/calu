@@ -7,7 +7,7 @@ steps that wait there, write to Claude and stop a turn. A terminal gives you a s
 For everything else the app shows the server's web interface. It reaches calu through SSH with a key
 of its own.
 
-State: version 0.4.0, built and tested in an emulator with the screen of a Samsung Galaxy A36
+State: version 0.5.0, built and tested in an emulator with the screen of a Samsung Galaxy A36
 (1080x2340, Android 16). It has not run on a real phone yet; "What is not tested" at the end
 says what that leaves open. It runs on Android 12 and later.
 
@@ -59,18 +59,47 @@ app deletes the key.
 old line from `authorized_keys` there and add the new one.
 
 What you type into the terminal and what it shows is in the app's memory only. It is not stored and not
-logged. The app also tells Android 13 and later to make no picture of the Terminal tab for the list of
-recent apps.
+logged. On Android 13 and later the picture among the recent apps is always empty while the Terminal tab
+is open, because Android stores that picture.
 
-The key needs no screen unlock per use, so that the app can reconnect in the background. The
-app has no lock of its own: anyone who can use the unlocked phone can decide steps and write
-to Claude in every session of the server. What Claude does with such a message is checked as
-always.
+The key needs no screen unlock per use, so that the app can reconnect in the background. What
+protects the app itself is its lock.
 
-**With an unrestricted key, whoever holds the unlocked phone also has a full shell on the server as your
-user.** They can read and change everything that user can, and calu's checkers and rules see nothing of
-it. "First use" below shows how to restrict the key to calu, which leaves the app without the
-terminal.
+### The lock of the app
+
+Whoever can use the app can decide steps, write to Claude in every session of the server and change
+the checkers. So the app asks for what unlocks the phone (fingerprint, face, PIN, pattern or password)
+before it shows anything. Android asks and checks; the app sees and stores nothing of it.
+
+**Settings > Unlock the app** says when:
+
+| Choice | Meaning |
+|---|---|
+| Every time it is opened (the default) | also when you come back from another app or from the lock screen of the phone |
+| Once after it starts | until Android ends the app's process; it runs in the background, so this can be days |
+| Never | whoever holds the unlocked phone can use the app |
+
+A choice that asks less often needs the check first. Turning the phone, dark mode, a split screen,
+and a question or file picker that the app opened itself do not lock it, the picker for up to two minutes. A
+link that opens in the browser does.
+
+While the app is locked, it keeps its connection and its notifications. What was open is there again
+afterwards, also a page with typed text. A tap on a notification leads to the lock and then to
+the step. Unless the choice is "Never", the lock screen of the phone shows no command and no project,
+only how many new steps wait, and the picture of the app among the recent apps is empty.
+
+It protects from somebody who has your unlocked phone in the hand. It does not protect:
+
+- on a phone without a screen lock: Android has nothing to ask for, and the app opens. The setting says so;
+- what the notifications show while the phone is unlocked: the project and the command;
+- on a rooted phone, or from somebody who can read the app's data in another way. The SSH key and the
+  remembered password are not tied to the check, because the app connects in the background.
+
+**The terminal is a full shell on the server as your user.** Whoever gets into the app can read and change
+everything that user can, and calu's checkers and rules see nothing of it. The lock is what stands before
+it on an unlocked phone: while the app is locked, the shell goes on, but nothing of it is shown and no key
+and no paste reaches it. With "Never", or on a phone without a screen lock, whoever holds the unlocked phone
+has the shell. "First use" below shows how to restrict the SSH key to calu; then the app has no terminal.
 
 ## Building and installing
 
@@ -235,8 +264,10 @@ flow](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-ad
    `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server (or the `ecdsa` or `rsa`
    file; the app shows the key the server chose) and tap **Trust**. A later connection to a
    server that shows another key stops with a warning that names both.
-5. If calu's logins on the server have a user password, the app asks for it once per
-   connection, or never again after "Remember on this phone".
+5. If calu's logins on the server have a user password, the app asks for it when you connect, or
+   never again after "Remember on this phone". It holds the password in memory until you disconnect,
+   so that it can restore a lost connection by itself. It also forgets it when a connection fails in
+   a way that needs you, and when the server shows another host key.
 
 "calu command on the server" is `calu` by default. The app runs it in a login shell and adds
 `~/.local/bin` to the path. Write a full path if calu is somewhere else.
@@ -245,8 +276,11 @@ flow](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-ad
 
 - **Waiting**: the steps that wait, oldest first, of every session of the server's database.
   A tap opens one: why calu asks, the step as calu recorded it, a note for Claude, **Deny**
-  and **Allow**. A step whose session is gone can only be dismissed. The list follows the
-  server by itself.
+  and **Allow**. A question of Claude shows its options, a field for another answer, and
+  **Answer**; that needs a calu that says which steps are questions, and an older one shows
+  a question like any other step. A step whose session is gone can only be dismissed. If a step
+  is decided elsewhere while you have it open, the view says so and keeps your note until you
+  leave it. The list follows the server by itself.
 - **Sessions**: the running sessions, on request also the ones that ended last. A tap on a
   session that runs on the server you are connected to opens the chat with it. A tap on an
   ended one shows the recorded turns of its conversation, the newest 50, on request up to
@@ -262,7 +296,11 @@ flow](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-ad
   there; the dialog says so when you choose such a directory. The session opens as a chat.
 - **Terminal**: a shell on the server, see "The terminal".
 - **Settings**: mute the notifications (1 hour, 8 hours, or until you unmute), disconnect,
-  forget the remembered password, the key, and **Open** for the web interface.
+  forget the remembered password, the lock of the app, the key, and **Open** and **Checker instructions** for the web interface.
+
+Text you typed and did not send, a chat message or the note or answer of a step, is there again
+when you open the chat or the step again. It is kept in the app's memory only, until it is sent, the
+step is decided, or you disconnect.
 
 ## The web interface
 
@@ -270,16 +308,20 @@ flow](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-ad
 rules, the checkers' instructions, the full history, ARC, the live view and the chat pane. It is
 there for what the app's own screens don't have. `calu serve` runs it by default; if yours uses
 another port (`--web-port`), enter it on the connection screen. **Live view**, at the top of a chat,
-opens the live view of that session directly.
+opens the live view of that session directly. **Checker instructions**, beside **Open**, leads to the
+instructions of the command checker; the row above them has the other checkers.
 
 The app signs in with the calu user password you gave it for the connection, so you don't type it
-twice. It holds that password in memory until the connection ends, or stored on the phone if you chose
-"Remember on this phone". Keep in mind that these pages can switch the checks off: whoever can use the
+twice, and it signs in again by itself after `calu web` was restarted. It holds that password in memory
+until you disconnect ("First use", step 5), or stored on the phone if you chose "Remember on this
+phone". Keep in mind that these pages can switch the checks off: whoever can use the
 unlocked app can do that, too. If your calu has no user password, `calu web` has one of its own, which
 the app doesn't know; then its sign-in page asks each time.
 
 Leaving the web interface signs out. Android's back goes back in the pages, and from the first one to
-where you came from; the arrow leaves at once. A link to another site opens in the phone's browser.
+where you came from; the arrow leaves at once. A page with unsaved text asks before you leave it. The page
+and what you typed in it stay when you turn the phone or it changes to dark mode. While steps wait, a line above the page says so, and **Show** opens
+the oldest one over the page. A link to another site opens in the phone's browser.
 
     web view ── TLS on 127.0.0.1 ──> the app's proxy ── SSH channel ──> calu web on the server
               both ends show the         (a random port, only while
@@ -302,14 +344,17 @@ app already has: no second sign-in, no port. What you do there is your own work,
 other SSH client: calu doesn't check it.
 
 The shell starts when you open the tab for the first time. It goes on while you look at another tab, a
-chat or the web interface, and when you turn the phone. It ends with `exit`, with **Disconnect** and
-when the connection is lost. Then the tab says so, and **New shell** starts another one; the app
-starts none by itself. After `exit` or a lost connection you can still read the last screen. For a
-shell that outlives the connection, run `tmux` or `screen` in it.
+chat or the web interface, when you turn the phone, and while the app is locked or in the background. It
+ends with `exit`, with **Disconnect** and when the connection is lost. Then the tab says so, and **New
+shell** starts another one; the app starts none by itself. After `exit` or a lost connection you can still
+read the last screen.
 
-On an unlocked phone, the app's own lock (biometrics or the phone's PIN) is what protects the terminal. The
-shell and its screen go on while the app is locked. After you come back to the app, neither keyboard types
-into the terminal until you tap it.
+The terminal, the chat and the web interface share one SSH connection. When it is lost, the app restores it
+by itself ("Notifications"), and the chat and the web interface go on. The shell does not: it ended with
+the old connection, and what ran in it gets the hangup signal once the server notices the loss. For work
+that outlives the connection, run `tmux` or `screen` in the shell.
+
+After you come back to the app, neither keyboard types into the terminal until you tap it.
 
 A tap on the terminal opens the phone's keyboard, and a hardware keyboard types without that. Above
 the keyboard is a row of the keys that phones lack; it scrolls sideways:
@@ -373,7 +418,7 @@ What the transcript shows, oldest first:
 | A shell command that changed files | as an edit, one diff per file | |
 | A subagent's start | the line of its tool call and "Show what the subagent does"; "A step of the subagent waits for you" while one does | opens the subagent's own transcript; back returns to where the main one was |
 | A checker's remark | a tinted note with the checker's name and decision | |
-| A step that waits | a card: why calu asks, the step as calu rendered it, a line that opens the tool's input as Claude sent it, a note field, **Deny** and **Allow** | decides; the card becomes one line ("Allowed.", "Denied: …") |
+| A step that waits | a card: why calu asks, the step as calu rendered it, a line that opens the tool's input as Claude sent it, a note field, **Deny** and **Allow** | decides; the card becomes one line ("Allowed.", "Denied: …"), and also when the session ends before a decision |
 | A question of Claude | a card with the options as chips and a field for another answer, **Answer** | |
 | The end of a turn | a thin line ("turn done", "turn interrupted") | |
 
@@ -385,7 +430,8 @@ keyboard's enter key makes a new line and sends nothing, and it decides no step.
 
 The transcript begins with what the running session still holds, and above it the earlier
 turns of the conversation as calu recorded them (without thinking and diffs). It follows the
-session while you are at its end; after you scrolled up, a button returns to the end. While
+session while you are at its end; after you scrolled up, a button returns to the end, and so does
+sending a message. While
 the card of a waiting step is on screen, the list holds still, so that no other step's
 **Allow** moves under your finger; the same button shows that more arrived. When you have
 decided the step and another one waits further down, the list goes to that one. A chat that
@@ -422,20 +468,29 @@ stays in the field.
 
 A change stays as it was when you opened it, also while Claude goes on working, so that the line you
 tap is the line you read. **Reload** reads it again. Files git ignores are not shown. A very long diff
-is cut and offers its rest, and a file above 2 MB is only named. The server's calu has to be new
+is cut and offers its rest, and a file above 2 MB is only named. While steps wait, a line at the top says
+so, and **Show** opens the oldest. The server's calu has to be new
 enough; with an older one the button is missing.
 
 ## Notifications
 
 While the app is connected, a new step that waits gets a notification with where the session
-runs, the step and the reason; a tap opens the app. It is removed when the step is decided,
-here or elsewhere. Nothing is notified while the app's screen is visible (the list shows the
-step) or while the mute holds; a step that came during a mute stays silent afterwards.
+runs, the step and the reason; a tap opens that step, after the unlock if the app is locked. It is removed when the step is decided,
+here or elsewhere. On the lock screen of the phone only the number of new steps is shown ("The lock of
+the app"). A step gets none if you see it arrive: in the list of waiting steps, or in the
+open chat with its session. Everywhere else in the app, such as in the settings, the changes or
+the web interface, it is notified as well. Nothing is notified while the mute holds, and a
+step that came during a mute stays silent afterwards.
 
 To be connected while it is not on screen, the app runs a foreground service with a silent
 notification ("Connected. 2 steps wait for you."). It ends with **Disconnect**. A lost
-connection is restored after 5, 15 and then every 60 seconds; a server that does not answer a
-sign-of-life request within 15 seconds counts as lost.
+connection is restored after 5, 15 and then every 60 seconds, and at once when Android has a
+network again; a server that does not answer a sign-of-life request within 15 seconds counts as
+lost.
+
+If the app cannot restore the connection without you (the server refuses the password, shows
+another host key or refuses the app's key), one notification with a sound says so, because you hear of
+no step until then. While the mute holds, it comes without the sound.
 
 There is no push service: the app learns of a step only through its own SSH connection. If
 Android ends the app's process, the notifications stop until you open the app again.
@@ -465,12 +520,15 @@ Three layers of tests:
 | Layer | Where | What |
 |---|---|---|
 | JVM | `app/src/test` | the JSON-RPC client, the bridge requests, the SSH key and signature formats (against a key made by OpenSSH), the controller with its host key, password, retry and notification rules, the texts; the chat with a scripted session (`ChatSessionTest`) and with what a real bridge answered (`RecordedSessionTest`), the line diff, the Markdown blocks; the review with a scripted server; the web interface's proxy with a TLS client of the JVM, with and without the right certificate; the terminal's shell with a scripted server: its start and end, the held keys, a paste, a restricted key (`TerminalSessionTest`, `PasteTest`) |
-| Emulator | `app/src/androidTest` | the real screens and controller against a scripted server (`ScreensTest`, the chat included), the activity, the foreground service and Android's notifications (`NotificationsTest`), the Keystore key and the encrypted password (`KeystoreTest`), a real web view with its WebSocket behind the proxy (`WebInterfaceTest`), the Terminal tab with the real terminal library and a scripted shell (`TerminalTest`) |
-| End to end | `scripts/e2e.sh` | the app in the emulator against the SSH test box of `uitest/sshbox`: real sshd, `calu ide`, PostgreSQL and three scripted sessions. One step is denied through the bridge and one allowed through the list of waiting steps. In the chat with the second session three steps are allowed, each on its own card, and a message is sent, which the session answers. The changes in that session's directory are opened, and a comment on a changed line goes into the chat. A new session is started from the session list in the directory of the third, which the server then ends; the test writes to the new one and reads the recorded turns of the ended one. The decisions and the two sessions are read back from the database. In the web interface of a real `calu web` it attaches a session in the live view and renames it, and opens the live view from that session's chat. In the Terminal tab it runs programs in a real login shell, `less` among them, turns the phone and back, interrupts a program and ends the shell; two runs before that have the key restricted. `--password` runs it against the store that asks for the calu user password |
+| Emulator | `app/src/androidTest` | the real screens and controller against a scripted server (`ScreensTest`, the chat included), the activity, the foreground service and Android's notifications (`NotificationsTest`), the lock with a scripted check in place of Android's (`LockTest`), the Keystore key and the encrypted password (`KeystoreTest`), a real web view with its WebSocket behind the proxy (`WebInterfaceTest`), the Terminal tab with the real terminal library and a scripted shell (`TerminalTest`) |
+| End to end | `scripts/e2e.sh` | the app in the emulator against the SSH test box of `uitest/sshbox`: real sshd, `calu ide`, PostgreSQL and three scripted sessions. One step is denied through the bridge and one allowed through the list of waiting steps. In the chat with the second session three steps are allowed, each on its own card, and a message is sent, which the session answers. The changes in that session's directory are opened, and a comment on a changed line goes into the chat. A new session is started from the session list in the directory of the third, which the server then ends; the test writes to the new one and reads the recorded turns of the ended one. The decisions and the two sessions are read back from the database. In the web interface of a real `calu web` it attaches a session in the live view and renames it, and opens the live view from that session's chat. On the settings page it changes the instructions of the command checker, which are read back with `calu checker show`. In the Terminal tab it runs programs in a real login shell, `less` among them, turns the phone and back, interrupts a program and ends the shell; two runs before that have the key restricted. `--password` runs it against the store that asks for the calu user password |
 
     CALU_SSHBOX_NAME=calu-sshbox-android CALU_SSHBOX_PORT=56531 uitest/sshbox/run.sh
     extensions/android/scripts/e2e.sh
     extensions/android/scripts/e2e.sh --password
+
+The tests need an emulator without a screen lock, as `emulator-start` makes it: with one, the app's
+lock would ask a person.
 
 The end-to-end tests are skipped by `connectedDebugAndroidTest`, which gives them no server.
 
@@ -504,6 +562,8 @@ in the file change with a new recording, and the test names two of them.
 | `web/LocalWebProxy.kt`, `web/WebIdentity.kt` | the web interface's proxy on the phone, and the certificate both of its ends show |
 | `data/Settings.kt` | what the app remembers; the encryption of the remembered password |
 | `app/Controller.kt`, `app/Connector.kt` | the app's state and everything that changes it |
+| `app/Drafts.kt` | what was typed and not sent, kept in memory |
+| `lock/` | when the app is locked, and Android's check |
 | `notify/` | the notifications and the foreground service |
 | `ui/` | the screens (Jetpack Compose); the chat is `ChatScreen.kt`, `ChatRows.kt`, `DiffView.kt` and `EscalationCard.kt`, and `Markdown.kt` draws Claude's text; the review is `ReviewScreen.kt`, the web interface `WebScreen.kt`, the terminal with its row of keys `TerminalTab.kt` |
 
@@ -528,8 +588,11 @@ kotlinx-coroutines, Jetpack Compose with Material 3.
   Doze suspends network access of idle phones; if notifications come late, set the app's
   battery use to "Unrestricted" in Android's settings.
 - A change of network (Wi-Fi to mobile data) on a device. The reconnect is tested with a
-  scripted connection that ends, not with a real network.
-- Android 12 to 15. The app is built for them (`minSdk 31`), and only Android 16 ran.
+  scripted connection that ends and with the emulator's airplane mode.
+- Android 12 to 15. The app is built for them (`minSdk 31`), and only Android 16 ran. On Android 12
+  the app hides its picture among the recent apps in another way than later versions, which was never tried.
+- The lock with the fingerprint reader or the face recognition of a real phone. In the emulator it ran
+  with a PIN and with a simulated finger.
 - The chat with a real Claude Code session. It ran against the sessions of calu's scripted
   test server, through the real bridge. Their events have the real shapes: a streamed answer,
   an edit with its diff, subagents, a question, more than 500 tool calls in one transcript.

@@ -11,6 +11,7 @@ import pytest
 
 from calu import herd, machine
 from calu.herd import EscalationRow
+from calu.ide.herdview import escalation_json
 
 
 class SessionsDb:
@@ -208,6 +209,39 @@ def test_a_question_renders_its_options_and_how_to_answer() -> None:
     assert "Claude asks" in shown
     assert "- Tabs: tab characters" in shown and "- Spaces" in shown
     assert 'calu resolve 13 answer "your answer"' in shown
+
+
+def test_an_escalation_for_a_client_without_a_database_carries_its_questions() -> None:
+    """The phone's list tells a question from a step by the field `questions`."""
+    row = EscalationRow(
+        id=13,
+        session_id="s-1",
+        state="open",
+        reason="Claude asks: Tabs or spaces?",
+        created_at=datetime(2026, 11, 10, 9, 30, tzinfo=UTC),
+        rendered="## Step",
+        hostname="box",
+        directory="/w",
+        about="Tabs or spaces?",
+    )
+    assert escalation_json(row)["questions"] == []
+    call = herd.escalated_call(
+        {
+            "tool_name": "AskUserQuestion",
+            "tool_input": {
+                "questions": [{"question": "Tabs or spaces?", "options": [{"label": "Tabs"}]}]
+            },
+        }
+    )
+    assert call is not None
+    assert escalation_json(row, call.questions)["questions"] == [
+        {
+            "header": "",
+            "question": "Tabs or spaces?",
+            "options": [{"label": "Tabs", "description": ""}],
+            "multiSelect": False,
+        }
+    ]
 
 
 def test_long_sections_are_cut_unless_asked_for_in_full() -> None:

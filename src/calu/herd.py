@@ -36,7 +36,7 @@ from calu.context.foreign import own_words
 from calu.context.turns import TurnRecord
 from calu.db import Db
 from calu.harness import registry as harness_registry
-from calu.harness.api import ToolCall, Transcript
+from calu.harness.api import Question, ToolCall, ToolKind, Transcript
 from calu.store import lineage
 from calu.store.session import turn_record
 from calu.tokens import new_token, token_hash
@@ -1676,6 +1676,30 @@ def escalated_call(context: Mapping[str, Any]) -> ToolCall | None:
         return None
     harness = harness_registry.get(str(context.get("harness") or "claude"))
     return harness.tools.call(str(name), given if isinstance(given, dict) else {})
+
+
+async def open_questions(db: Db) -> dict[int, tuple[Question, ...]]:
+    """Read what the agent asks in the open escalations that are questions of the agent.
+
+    Args:
+        db: A connection with read access to `escalations`.
+
+    Returns:
+        The questions of each such escalation, by its id. An open escalation of another kind
+        has no entry.
+
+    Raises:
+        psycopg.Error: On database errors.
+    """
+    # Only what `escalated_call` reads: the rest of a context can be large.
+    rows = await db.all(
+        "SELECT id, jsonb_build_object('harness', context->'harness',"
+        " 'tool_name', context->'tool_name', 'tool_input', context->'tool_input')"
+        " FROM escalations WHERE state = 'open' AND context->>'kind' = %s",
+        (ToolKind.QUESTION.value,),
+    )
+    calls = {row[0]: escalated_call(row[1]) for row in rows}
+    return {found: call.questions for found, call in calls.items() if call and call.questions}
 
 
 async def checker_runs(db: Db, step_ids: Sequence[int]) -> dict[int, list[str]]:

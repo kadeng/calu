@@ -66,6 +66,7 @@ from anyio.abc import TaskGroup
 from jinja2 import pass_context
 from jinja2.runtime import Context
 from markupsafe import Markup, escape
+from psycopg.errors import NumericValueOutOfRange
 from starlette.applications import Starlette
 from starlette.datastructures import URL
 from starlette.middleware import Middleware
@@ -3231,8 +3232,9 @@ async def _unstorable(request: Request, exc: Exception) -> Response:
     """Answer a request that holds a value no statement can carry, such as a null character.
 
     Registered for `psycopg.DataError`. psycopg raises it itself, without an SQLSTATE, before it
-    sends such a value; what is wrong is then the request. An error the server reported has an
-    SQLSTATE and is a defect of calu's statement.
+    sends such a value; what is wrong is then the request. So it is with a number too large for
+    its column, such as an id in the address. Any other error the server reported is a defect of
+    calu's statement.
 
     Args:
         request: The request.
@@ -3243,9 +3245,9 @@ async def _unstorable(request: Request, exc: Exception) -> Response:
         `/api/`, the "bad request" page otherwise.
 
     Raises:
-        psycopg.DataError: `exc` itself, if the server reported it.
+        psycopg.DataError: `exc` itself, if the server reported another error.
     """
-    if getattr(exc, "sqlstate", None) is not None:
+    if getattr(exc, "sqlstate", None) not in (None, NumericValueOutOfRange.sqlstate):
         raise exc
     message = f"The request holds a value the database cannot store: {exc}."
     if request.url.path.startswith("/api/"):

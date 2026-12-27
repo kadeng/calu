@@ -5521,7 +5521,6 @@ for Claude. A `/word` that Calu does not know goes to Claude Code as typed.
 | `/stop`, `/start [resume id \| new]` | stop the Claude session inside the running Calu session, and start it again. `/start` goes on with the same conversation, `/start <id>` with the stored conversation of that Claude session id, and `/start new` begins a new one. While a session runs, the full-screen client stops it first; the line client's `/start` is refused until `/stop` |
 | `/shutdown` | stop the session and end its process |
 | `/quit`, `ctrl+d` | detach; the session keeps running |
-
 | `/inject <text>` | the text reaches Claude inside the running turn |
 | `/to <agent> <text>` | a message to a running background subagent |
 | `/comment PATH FROM TO TEXT` | comment on lines FROM..TO of a project file (the client must run on the session's machine) |

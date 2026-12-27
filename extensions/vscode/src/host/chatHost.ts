@@ -31,7 +31,7 @@ import { stoppedMessage } from '../shared/chatModel';
 import { goneSession, namedSession } from '../shared/sessionPick';
 import { presentSetting, rulesNotice, trustArgs } from '../shared/slashCommands';
 import { describeStatusbar, statusbarOf } from '../shared/statusbar';
-import { isAttached, own, sessionTitle, sideHistory, type EscalationView, type ViewEvent, type ViewState } from '../shared/viewState';
+import { isAttached, own, sessionEntry, sessionTitle, sideHistory, type EscalationView, type ViewEvent, type ViewState } from '../shared/viewState';
 import { errorText, type BridgeCore } from './bridgeCore';
 import type { Disposable } from './emitter';
 import { Sessions, type InputOptions, type SessionsUi } from './sessions';
@@ -263,7 +263,7 @@ export class ChatHost implements Disposable {
    */
   private sessionName(id: string): string | undefined {
     const state = this.chat.state;
-    const entry = state.sessions.list.find((s) => s.id === id);
+    const entry = sessionEntry(state, id);
     if (entry) return sessionTitle(entry);
     return id === state.session.sessionId ? sessionTitle({ id, name: '', directory: state.session.workspace ?? '' }) : undefined;
   }

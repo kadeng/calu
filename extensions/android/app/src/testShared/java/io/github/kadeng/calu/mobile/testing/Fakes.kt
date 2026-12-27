@@ -24,6 +24,10 @@ import io.github.kadeng.calu.mobile.ssh.KeyVault
 import io.github.kadeng.calu.mobile.ssh.SshIdentity
 import io.github.kadeng.calu.mobile.ssh.SshTarget
 import io.github.kadeng.calu.mobile.ssh.UnknownHostKey
+import io.github.kadeng.calu.mobile.app.AppState
+import io.github.kadeng.calu.mobile.app.Link
+import io.github.kadeng.calu.state.QuestionOption
+import io.github.kadeng.calu.state.QuestionView
 import io.github.kadeng.calu.state.ViewEvent
 import io.github.kadeng.calu.mobile.web.Tunnel
 import kotlinx.coroutines.CompletableDeferred
@@ -56,7 +60,12 @@ fun escalation(
     rendered: String = "```\n$about\n```",
     unanswerable: Boolean = false,
     createdAt: String = "2026-12-03T10:00:00+00:00",
-) = Escalation(id, "session-$id", where, about, reason, rendered, createdAt, unanswerable)
+    questions: List<QuestionView> = emptyList(),
+) = Escalation(id, "session-$id", where, about, reason, rendered, createdAt, unanswerable, questions)
+
+/** A question of Claude for tests, with one option per label in [options]. */
+fun question(text: String, vararg options: String, multiSelect: Boolean = false) =
+    QuestionView(text, header = "", options.map { QuestionOption(it, "") }, multiSelect)
 
 /** A session for tests: running, or ended if [endedAt] is given. */
 fun session(
@@ -162,6 +171,9 @@ class FakeHerd(private val password: String? = null) : Herd {
         if (watching) reports.tryEmit(Changed(open.map { it.copy(rendered = "") }, new))
     }
 
+    /** If set, a [resolve] runs it after it took the decision and before it answers. */
+    var whileResolving: (suspend () -> Unit)? = null
+
     /** Throw [RpcClosed] if the connection has ended, or [NeedsPassword] while the server is locked. */
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun check() {
@@ -189,6 +201,7 @@ class FakeHerd(private val password: String? = null) : Herd {
         holdResolve?.await()
         val found = open.removeAll { it.id == id }
         if (found) report(emptyList())
+        whileResolving?.invoke()
         return found
     }
 
@@ -472,7 +485,14 @@ class FakeConnector(private val hostKey: String = "SHA256:serverkey", vararg her
         if (trustedHostKey != hostKey) throw UnknownHostKey(hostKey)
         val herd = herds.removeFirst()
         return Connected(
-            herd, "1.2.3", herd.chat, herd.web, herd.shells::open, herd.canStart, host = "buildbox", review = herd.review,
+            herd,
+            "1.2.3",
+            herd.chat,
+            web = { port -> herd.web(port) },
+            shell = herd.shells::open,
+            canStart = herd.canStart,
+            host = "buildbox",
+            review = herd.review,
         )
     }
 }
@@ -485,6 +505,15 @@ class RecordingNotifier : Notifier {
     /** Every id a notification was ever posted for, in order. */
     val posted = mutableListOf<Int>()
 
+    /** Every link a notification said the user is needed for, in order. */
+    val needed = mutableListOf<Link>()
+
+    /** For each link in [needed], whether its notification was silent. */
+    val silent = mutableListOf<Boolean>()
+
+    /** The link such a notification stands for now; null for none. */
+    var needs: Link? = null
+
     override fun escalation(escalation: Escalation) {
         shown.add(escalation.id)
         posted.add(escalation.id)
@@ -492,6 +521,13 @@ class RecordingNotifier : Notifier {
 
     override fun keepOnly(ids: Set<Int>) {
         shown.retainAll(ids)
+    }
+
+    override fun connectionNeedsUser(state: AppState?, silent: Boolean) {
+        needs = state?.link?.also {
+            needed += it
+            this.silent += silent
+        }
     }
 }
 

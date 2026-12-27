@@ -25,6 +25,8 @@
 
   const MAIN = "main";
   const escalations = new Map();   // escalation id -> {request, card, sent}
+  const DECIDED_MS = 4000;         // how long a decided card keeps its place below the pointer
+  let clearing = 0;                // the timer that takes the decided cards away
   const agents = new Map();        // agent id -> AgentInfo of the session
   const numbers = new Map();       // agent id -> 1, 2, 3 ... in the order of first sight
   const activity = new Map();      // agent id or MAIN -> what it does now, in words
@@ -487,17 +489,41 @@
     return rest.startsWith(prefix) ? rest.slice(prefix.length).trim() : rest;
   }
 
-  // Removes the card of an escalation that was decided, here or by another client.
-  function dropEscalation(id) {
+  // Takes an escalation that was decided, here or by another client, off the open ones. Its card
+  // stays for DECIDED_MS after the last decision, without working controls and with `outcome` as
+  // its status: if it went at once, the next card would move up under a click that is on its way.
+  // With no open escalation left, the decided cards go at once.
+  function dropEscalation(id, outcome) {
     const entry = escalations.get(id);
     if (!entry) return;
-    entry.card.remove();
+    entry.card.classList.add("sent", "decided");
+    for (const control of entry.card.querySelectorAll("button, input")) control.disabled = true;
+    entry.card.querySelector(".position").textContent = "Closed";
+    entry.status.textContent = outcome;
     escalations.delete(id);
+    clearTimeout(clearing);
+    // The notice above the cards gets shorter too.
+    el("waiting").style.minHeight = `${el("waiting").offsetHeight}px`;
+    if (escalations.size) clearing = setTimeout(clearDecided, DECIDED_MS);
+    else clearDecided();
     const agent = entry.request.agent_id || MAIN;
     if (![...escalations.values()].some((other) => (other.request.agent_id || MAIN) === agent)) {
       activity.set(agent, "working");
     }
     countEscalations();
+  }
+
+  // Removes the cards of decided escalations.
+  function clearDecided() {
+    el("escalations").querySelectorAll(".decided").forEach((card) => card.remove());
+    el("waiting").style.minHeight = "";
+    sizeCards();
+  }
+
+  // Many cards at once (a decision left open for minutes makes every held step ask as well):
+  // each shows less of its step, so that the list stays readable.
+  function sizeCards() {
+    el("escalations").classList.toggle("many", el("escalations").children.length > 3);
   }
 
   // Updates what depends on the number of open cards: "decision 1 of 2" on each, the line
@@ -509,9 +535,7 @@
       entry.card.querySelector(".position").textContent =
         entries.length > 1 ? `${kind} ${index + 1} of ${entries.length}` : kind;
     });
-    // Many cards at once (a decision left open for minutes makes every held step ask as
-    // well): each shows less of its step, so that the list stays readable.
-    el("escalations").classList.toggle("many", entries.length > 3);
+    sizeCards();
     const box = el("waiting");
     box.replaceChildren();
     const decisions = entries.filter((entry) => !(entry.request.questions || []).length).length;
@@ -966,7 +990,8 @@
       case "escalation.resolved": {
         const entry = escalations.get(params.escalation_id);
         const about = entry ? entry.request.agent_id : null;
-        dropEscalation(params.escalation_id);
+        dropEscalation(params.escalation_id, params.decision === "cancelled" ? "withdrawn"
+          : entry && (entry.request.questions || []).length ? "answered" : `decided: ${params.decision}`);
         for (const row of heldLines.values()) row.remove();
         heldLines.clear();
         for (const [id, words] of activity) if (words.startsWith("held")) activity.set(id, "working");
@@ -1048,7 +1073,9 @@
   function reset() {
     stream.replaceChildren();
     open.clear();
-    for (const entry of escalations.values()) entry.card.remove();
+    clearTimeout(clearing);
+    clearDecided();
+    el("escalations").replaceChildren();
     escalations.clear();
     agents.clear();
     activity.clear();
@@ -1155,6 +1182,8 @@
   // or serves no clients) is final for this connection; "Try again" attaches anew.
   let retryAfter = 1000;
   let retryTimer = null;
+  const SIGNED_OUT_MS = 3000;
+  let waitsForLogin = false;   // the page said that a sign-in is needed, and looks for it
   function attach() {
     retryTimer = null;
     el("retry").hidden = true;
@@ -1181,22 +1210,25 @@
     };
   }
   // A restarted calu web knows no browser any more: trying to attach again would be refused
-  // for ever. One request tells that case apart (status 401); the page then stops trying and
-  // says that a new sign-in is needed, which a reload leads to.
+  // for ever. One request tells that case apart (status 401); the page then says that a new sign-in
+  // is needed, asks every SIGNED_OUT_MS whether there was one in another tab, and attaches then.
   async function signedOut() {
     let status = 0;
     try {
       status = (await fetch(document.body.dataset.sessionsApi, { headers: { accept: "application/json" } })).status;
-    } catch (error) { return; }  // calu web is not reachable at all: keep trying
-    if (status !== 401 || attached) return;
+    } catch (error) {  // calu web is not reachable at all: keep trying
+      if (waitsForLogin) retryTimer = setTimeout(signedOut, SIGNED_OUT_MS);
+      return;
+    }
+    if (attached || (status !== 401 && !waitsForLogin)) return;
     if (retryTimer) clearTimeout(retryTimer);
-    retryTimer = null;
-    explained = true;
-    say("calu web was restarted and this browser is not signed in to it any more. ");
-    const again = document.createElement("a");
-    again.href = location.href;
-    again.textContent = "Sign in again";
-    el("note").appendChild(again);
+    if (status !== 401) { waitsForLogin = false; attach(); return; }
+    if (!waitsForLogin) {
+      say("");
+      el("note").appendChild(window.caluShared.signedOutNote("then this page goes on by itself. What you typed is still here."));
+    }
+    waitsForLogin = true;
+    retryTimer = setTimeout(signedOut, SIGNED_OUT_MS);
   }
 
   el("retry").onclick = () => {

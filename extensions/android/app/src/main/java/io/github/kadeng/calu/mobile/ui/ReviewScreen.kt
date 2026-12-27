@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.kadeng.calu.logic.neutraliseBidi
 import io.github.kadeng.calu.mobile.R
-import io.github.kadeng.calu.mobile.app.Link
 import io.github.kadeng.calu.mobile.chat.DiffLine
 import io.github.kadeng.calu.mobile.chat.LineKind
 import io.github.kadeng.calu.mobile.review.Change
@@ -172,22 +171,20 @@ fun lineLabel(file: ReviewFile, line: DiffLine): String =
  *
  * @param state The review's state.
  * @param now Milliseconds since the epoch, for the commits' ages.
- * @param link The connection to the server; when it is not online, a line at the top says so.
  * @param messages Shows the app's one-off messages.
  * @param review The review's actions.
  * @param onClose Returns to the chat.
- * @param offline Draws the line about a connection that is not online.
+ * @param notices Draws the lines at the top: about the connection, and about steps that wait.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReviewScreen(
     state: ReviewState,
     now: Long,
-    link: Link,
     messages: SnackbarHostState,
     review: ReviewSession,
     onClose: () -> Unit,
-    offline: @Composable () -> Unit,
+    notices: @Composable () -> Unit,
 ) {
     val shown = state.shown
     val back = { if (shown != null) review.closeChange() else onClose() }
@@ -230,7 +227,7 @@ fun ReviewScreen(
         snackbarHost = { SnackbarHost(messages) },
     ) { inner ->
         Column(Modifier.fillMaxSize().padding(inner)) {
-            if (link !is Link.Online) offline()
+            notices()
             val failure = if (shown != null) shown.failure else state.failure
             if (failure != null) {
                 Text(

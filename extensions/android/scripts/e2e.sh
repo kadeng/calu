@@ -23,7 +23,7 @@
 #   4. Deletes ~/chat-project in the box and makes it anew. Starts two scripted sessions in the
 #      box, one after the other, in ~/project (created if missing) and in ~/chat-project. In each,
 #      three commands ask for a decision at the same time. It waits up to 30 s for each
-#      session's steps. Then it starts a third session in ~/phone-project (created if
+#      session's steps, and starts the session up to two times more if they do not all come. Then it starts a third session in ~/phone-project (created if
 #      missing), which is idle after one sentence. Starts `calu web` on port 8810 (8811 with
 #      --password), in place of one an earlier run left there.
 #   5. Restricts the app's key in the box to `calu ide`, first with `restrict,command=...` and then with
@@ -36,16 +36,18 @@
 #      ~/phone-project, writes to it, and reads the history of the session that ran there.
 #      In the web interface it attaches a session and renames it, and it opens the live view from that
 #      session's chat. With --password the app signs in by itself; otherwise the test types the password.
+#      It changes the instructions of the command checker on the settings page.
 #      In the Terminal tab it runs a login shell, turns the phone and back, and ends the shell.
 #   6. Reads the decisions back from the box's database.
 #   7. Checks there that the session in ~/phone-project is the one the test started.
+#   8. Compares the instructions `calu checker show command` prints with what the test wrote.
 #
 # What it changes:
 #   - the box: ~/chat-project, made anew as a git repository with one commit and one change;
 #     authorized_keys of dev, four new sessions (the test's own ends the third),
 #     five decided steps (the third step of the first session stays open), two more turns in
 #     the second session (the message and the comment) and two turns in the test's own;
-#     a session with a new name; `calu web`, which goes on running, and without --password
+#     a session with a new name; the instructions of the command checker, which stay changed; `calu web`, which goes on running, and without --password
 #     also its password, `web-pw`;
 #   - the toolchain container: it joins the network `calu-uitest-net`, and a socat process
 #     keeps forwarding port 2222 until the container ends;
@@ -124,21 +126,25 @@ CHAT_BEFORE="$(box_sql "SELECT count(*) FROM escalations WHERE note = '$CHAT_NOT
 docker exec "$BOX" su - dev -c "rm -rf chat-project && mkdir chat-project && cd chat-project && git init -q -b main \
     && git config user.name Ada && git config user.email ada@example.org && printf '%s\n' \"print('hello')\" >greet.py \
     && git add greet.py && git commit -q -m 'Add the greeting' && printf '%s\n' \"print('hello, world')\" >greet.py"
+#    The three commands ask at the same time only if none of them is late: calu holds a step that comes
+#    after another one began to wait. On a busy machine that happens, so the session is started again.
 for directory in project chat-project; do
-    if [ -n "$PASSWORD" ]; then
-        started="$(docker exec "$BOX" su - dev -c "mkdir -p $directory && cd $directory && printf '%s\n' '$PASSWORD' | $COMMAND start --no-attach -p 'scenario: escalations'")"
-    else
-        started="$(docker exec "$BOX" su - dev -c "mkdir -p $directory && cd $directory && $COMMAND start --no-attach -p 'scenario: escalations'")"
-    fi
-    # `calu start` names the new session in its line "... calu attach --session <id>".
-    session="$(sed -n 's/.*calu attach --session \([0-9a-f-]*\).*/\1/p' <<<"$started" | head -1)"
-    [ -n "$session" ] || { echo "no session was started in ~/$directory: $started" >&2; exit 1; }
-    open="SELECT count(*) FROM escalations WHERE state = 'open' AND session_id = '$session'"
-    for _ in $(seq 1 30); do
-        [ "$(box_sql "$open")" -eq 3 ] && break
-        sleep 1
+    for attempt in 1 2 3; do
+        if [ -n "$PASSWORD" ]; then
+            started="$(docker exec "$BOX" su - dev -c "mkdir -p $directory && cd $directory && printf '%s\n' '$PASSWORD' | $COMMAND start --no-attach -p 'scenario: escalations'")"
+        else
+            started="$(docker exec "$BOX" su - dev -c "mkdir -p $directory && cd $directory && $COMMAND start --no-attach -p 'scenario: escalations'")"
+        fi
+        # `calu start` names the new session in its line "... calu attach --session <id>".
+        session="$(sed -n 's/.*calu attach --session \([0-9a-f-]*\).*/\1/p' <<<"$started" | head -1)"
+        [ -n "$session" ] || { echo "no session was started in ~/$directory: $started" >&2; exit 1; }
+        open="SELECT count(*) FROM escalations WHERE state = 'open' AND session_id = '$session'"
+        for _ in $(seq 1 30); do
+            [ "$(box_sql "$open")" -eq 3 ] && break 2
+            sleep 1
+        done
+        [ "$attempt" -lt 3 ] || { echo "the three steps of the session in ~/$directory do not wait" >&2; exit 1; }
     done
-    [ "$(box_sql "$open")" -eq 3 ] || { echo "the three steps of the session in ~/$directory do not wait" >&2; exit 1; }
 done
 echo "steps that wait in the box: $(box_sql "SELECT count(*) FROM escalations WHERE state = 'open'")"
 
@@ -170,6 +176,13 @@ done
 docker exec "$BOX" grep '^calu web on' "/tmp/calu-web-$WEB_PORT.log" ||
     { echo "calu web did not start: $(docker exec "$BOX" cat "/tmp/calu-web-$WEB_PORT.log")" >&2; exit 1; }
 
+#    Other instructions than those the test writes, so that it has something to change.
+calu_with_password() {
+    docker exec -i "$BOX" su - dev -c "{ [ -z '$PASSWORD' ] || echo '$PASSWORD'; } | $COMMAND $1"
+}
+docker exec "$BOX" su - dev -c "echo 'Before the test.' >/tmp/instructions.txt"
+calu_with_password "checker set command --instructions-file /tmp/instructions.txt" >/dev/null
+
 # 5. The tests. The server's host keys go in as fingerprints, as ssh-keygen prints them.
 HOSTKEYS="$(docker exec "$BOX" bash -c 'for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$f"; done' \
     | awk '{print $2}' | paste -sd, -)"
@@ -200,7 +213,7 @@ for line in "restrict,command=\"$COMMAND ide\" " "command=\"$COMMAND ide\" "; do
     instrument "$TEST#aRestrictedKeyGetsNoTerminal" 1 -e caluRestricted true
 done
 options ""
-instrument "$TEST" 8
+instrument "$TEST" 9
 
 # 6. The decisions, as the server recorded them.
 DENIED="$(box_sql "SELECT state FROM escalations WHERE note = 'denied by the Android end-to-end test' ORDER BY id DESC LIMIT 1")"
@@ -219,4 +232,10 @@ ENDED="$(box_sql "SELECT count(*) $PHONE AND id = '$REPLACED' AND ended_at IS NO
 echo "in ~/phone-project: the session $STARTED runs, the one before it has ended: $ENDED"
 [ "$(wc -w <<<"$STARTED")" -eq 1 ] && [ "$STARTED" != "$REPLACED" ] && [ "$ENDED" -eq 1 ] ||
     { echo "the session started from the phone is not the one that runs in ~/phone-project" >&2; exit 1; }
+
+# 8. The instructions, as the server stores them: the text of INSTRUCTIONS in EndToEndTest.kt.
+STORED="$(calu_with_password "checker show command" 2>/dev/null)"
+[ "$STORED" = $'# Vom Telefon – geändert\n\nDENY für „rm“ außerhalb von /tmp.\nThe third line.' ] ||
+    { echo "the server has other instructions than the test wrote: $STORED" >&2; exit 1; }
+echo "the command checker's instructions are the ones written on the phone"
 echo "end-to-end test passed (${1:-no password})"

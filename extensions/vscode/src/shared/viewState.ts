@@ -542,6 +542,8 @@ export interface ViewState {
      * after a lost link or a stopped bridge, when `session.sessionId` keeps the last id.
      */
     attachedId: string | null;
+    /** The session in view as the list had it last, once it has left the list (it has ended). */
+    ended?: SessionEntry;
     /** Why the list could not be loaded; `undefined` if it could. */
     error?: string;
     /** True after the first answer of `ide.sessions` (an empty list then means "none run"). */
@@ -885,6 +887,19 @@ function withEndedSession(state: ViewState, said: boolean): ViewState {
     honestyStored: null,
     reviewAsked: false,
   };
+}
+
+/**
+ * Find what the session list says, or said last, about a session.
+ *
+ * @param state The view state.
+ * @param id The session's id, or `null`.
+ * @returns Its entry in the list; for the session in view also after it has ended and left the
+ *   list; else `undefined`.
+ */
+export function sessionEntry(state: ViewState, id: string | null): SessionEntry | undefined {
+  const { list, ended } = state.sessions;
+  return list.find((s) => s.id === id) ?? (ended?.id === id ? ended : undefined);
 }
 
 /**
@@ -1904,16 +1919,21 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
         queue: [],
       };
     }
-    case 'ui.sessions':
+    case 'ui.sessions': {
+      const list = str(p.error) ? state.sessions.list : parseSessions(p.running);
+      const id = state.session.sessionId;
+      const ended = list.some((s) => s.id === id) ? undefined : sessionEntry(state, id);
       return {
         ...state,
         sessions: {
-          list: str(p.error) ? state.sessions.list : parseSessions(p.running),
+          list,
           attachedId: state.sessions.attachedId,
           loaded: true,
+          ...(ended ? { ended } : {}),
           ...(str(p.error) ? { error: p.error } : {}),
         },
       };
+    }
     case 'ui.serverHelp': {
       const tool = p.tool === 'tmux' || p.tool === 'screen' || p.tool === 'plain' ? p.tool : undefined;
       if (!str(p.command) || !tool) return { ...state, serverHelp: null };
