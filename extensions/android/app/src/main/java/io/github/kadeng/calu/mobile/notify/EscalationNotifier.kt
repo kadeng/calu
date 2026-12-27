@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import io.github.kadeng.calu.mobile.MainActivity
 import io.github.kadeng.calu.mobile.R
+import io.github.kadeng.calu.mobile.app.AppState
+import io.github.kadeng.calu.mobile.app.Link
 import io.github.kadeng.calu.mobile.app.Notifier
 import io.github.kadeng.calu.mobile.herd.Escalation
 
@@ -17,13 +19,22 @@ const val CHANNEL_ESCALATIONS = "escalations"
 /** The notification channel of the ongoing "connected" notification. */
 const val CHANNEL_CONNECTION = "connection"
 
+/** The notification channel for a connection that waits for the user; unlike [CHANNEL_CONNECTION] it makes a sound. */
+const val CHANNEL_NEEDS_USER = "needs-user"
+
 /** The notification id of the ongoing "connected" notification. Escalations use their own id plus [ESCALATION_BASE]. */
 const val CONNECTION_NOTIFICATION = 1
 
+/** The id of the one notification that the connection waits for the user. */
+const val NEEDS_USER_NOTIFICATION = 2
+
 private const val ESCALATION_BASE = 1_000
 
+/** The extra of [openApp]'s intent with the id of the step to open. */
+private const val EXTRA_STEP = "step"
+
 /**
- * Create the app's two notification channels; a channel that exists is left as the user set it.
+ * Create the app's notification channels; a channel that exists is left as the user set it.
  *
  * @param context Any context of the app.
  */
@@ -43,19 +54,33 @@ fun createChannels(context: Context) {
             NotificationManager.IMPORTANCE_LOW,
         ).apply { description = context.getString(R.string.channel_connection_description) },
     )
+    manager.createNotificationChannel(
+        NotificationChannel(
+            CHANNEL_NEEDS_USER,
+            context.getString(R.string.channel_needs_user),
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply { description = context.getString(R.string.channel_needs_user_description) },
+    )
 }
 
 /**
  * A pending intent that starts the app's main activity, or brings it to the front if it runs.
  *
  * @param context Any context of the app.
+ * @param step The step the activity opens then ([stepOf]); null for none.
  */
-fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
+fun openApp(context: Context, step: Int? = null): PendingIntent = PendingIntent.getActivity(
     context,
-    0,
-    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+    // Android tells pending intents apart by this code, and not by their extras.
+    step ?: 0,
+    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).apply {
+        if (step != null) putExtra(EXTRA_STEP, step)
+    },
     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
 )
+
+/** The id of the step an intent of [openApp] asks for; null for any other intent. */
+fun stepOf(intent: Intent): Int? = if (intent.hasExtra(EXTRA_STEP)) intent.getIntExtra(EXTRA_STEP, 0) else null
 
 private const val ABOUT_LINES = 3
 private const val ABOUT_CHARS = 240
@@ -77,10 +102,17 @@ fun notificationTexts(escalation: Escalation): Pair<String, String> {
     return escalation.where.ifBlank { "calu" } to text
 }
 
+/** The text of the notification that the connection waits for the user: what it needs, and what is missing until then. */
+fun needsUserText(state: AppState): String {
+    val why = (state.link as? Link.Failed)?.message ?: connectionText(state)
+    return "$why\nUntil then you hear of no step that waits."
+}
+
 /**
  * [Notifier] with Android notifications: one per step that waits, in the channel
- * [CHANNEL_ESCALATIONS]. A tap opens the app. While Android does not let the app post
- * notifications, nothing is shown.
+ * [CHANNEL_ESCALATIONS], whose tap opens the step, and at most one in [CHANNEL_NEEDS_USER], or in
+ * [CHANNEL_CONNECTION] during a mute, that says that the connection waits for the user.
+ * While Android does not let the app post notifications, nothing is shown.
  *
  * @param context Any context of the app.
  */
@@ -98,7 +130,7 @@ class EscalationNotifier(context: Context) : Notifier {
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setCategory(Notification.CATEGORY_MESSAGE)
-            .setContentIntent(openApp(context))
+            .setContentIntent(openApp(context, escalation.id))
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .build()
@@ -110,5 +142,21 @@ class EscalationNotifier(context: Context) : Notifier {
         manager.activeNotifications.map { it.id }
             .filter { it >= ESCALATION_BASE && it - ESCALATION_BASE !in ids }
             .forEach(manager::cancel)
+    }
+
+    override fun connectionNeedsUser(state: AppState?, silent: Boolean) {
+        if (state == null) return manager.cancel(NEEDS_USER_NOTIFICATION)
+        if (!manager.areNotificationsEnabled()) return
+        val text = needsUserText(state)
+        val notification = Notification.Builder(context, if (silent) CHANNEL_CONNECTION else CHANNEL_NEEDS_USER)
+            .setSmallIcon(R.drawable.ic_stat_calu)
+            .setContentTitle(context.getString(R.string.needs_user_title))
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentIntent(openApp(context))
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        manager.notify(NEEDS_USER_NOTIFICATION, notification)
     }
 }

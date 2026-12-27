@@ -5,4 +5,7 @@
     <string name="channel_escalations_description">A step of a session waits for your decision.</string>
     <string name="channel_connection">Connection</string>
     <string name="channel_connection_description">Shown while calu keeps the connection to your server open.</string>
+    <string name="channel_needs_user">Connection needs you</string>
+    <string name="channel_needs_user_description">The app cannot restore the connection without you.</string>
+    <string name="needs_user_title">calu is not connected</string>
 </resources>

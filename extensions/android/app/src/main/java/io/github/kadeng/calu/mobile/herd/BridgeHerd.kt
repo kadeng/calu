@@ -1,9 +1,11 @@
 package io.github.kadeng.calu.mobile.herd
 
+import io.github.kadeng.calu.mobile.BuildConfig
 import io.github.kadeng.calu.mobile.rpc.RpcClient
 import io.github.kadeng.calu.mobile.rpc.RpcError
 import io.github.kadeng.calu.mobile.rpc.intOf
 import io.github.kadeng.calu.mobile.rpc.textOf
+import io.github.kadeng.calu.state.parseQuestions
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
@@ -58,7 +60,7 @@ class BridgeHerd(private val rpc: RpcClient, private val onClose: () -> Unit = {
             "ide.initialize",
             buildJsonObject {
                 put("client", "android")
-                put("client_version", "0.2.0")
+                put("client_version", BuildConfig.VERSION_NAME)
             },
         ).jsonObject
         capabilities = (hello["capabilities"] as? JsonArray).orEmpty()
@@ -174,6 +176,7 @@ class BridgeHerd(private val rpc: RpcClient, private val onClose: () -> Unit = {
         rendered = row.textOf("rendered"),
         createdAt = row.textOf("created_at"),
         unanswerable = (row["unanswerable"] as? JsonPrimitive)?.let { runCatching { it.boolean }.getOrNull() } ?: false,
+        questions = parseQuestions(row["questions"]),
     )
 }
 

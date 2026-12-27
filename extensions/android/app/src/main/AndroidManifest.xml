@@ -7,7 +7,9 @@
                                    the app also listens on a port of the phone's loopback
                                    interface, which only its own web view can use
                                    (web/LocalWebProxy.kt).
-  POST_NOTIFICATIONS               notifications about escalations that wait for a decision.
+  ACCESS_NETWORK_STATE             to restore a lost connection as soon as there is a network.
+  POST_NOTIFICATIONS               notifications about escalations that wait for a decision, and
+                                   about a connection that waits for the user.
   FOREGROUND_SERVICE,              the service that keeps the SSH connection while the app is
   FOREGROUND_SERVICE_SPECIAL_USE   not in view, so that such a notification can arrive.
 
@@ -17,6 +19,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -30,8 +33,11 @@
         android:supportsRtl="true"
         android:theme="@style/Calu">
 
+        <!-- configChanges: every change the screens follow by themselves. Made anew, the activity
+             would lose the web interface's page with what was typed in it. -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|fontWeightAdjustment|uiMode|keyboard|keyboardHidden|navigation|touchscreen|colorMode|locale|layoutDirection"
             android:exported="true"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">

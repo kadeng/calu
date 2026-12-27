@@ -105,6 +105,9 @@ data class ChatState(
     val unsent: String? = null,
 )
 
+/** The id of the session the chat shows: the continued or started one, once there is one. "" before a new session has started. */
+val ChatState.sessionId: String get() = view.session.sessionId ?: session.id
+
 /** The view model before a session is attached. The bridge runs, or the app would not be connected. */
 private fun startView(): ViewState =
     applyEvent(initialViewState(), ViewEvent("bridge.status", buildJsonObject { put("status", "running") }))
@@ -151,6 +154,8 @@ fun withDiff(diffs: Map<String, List<FileDiff>>, params: JsonObject): Map<String
  * @param start Set for a chat with a session that does not exist yet: [follow] asks the
  *   server to start it, until one such request succeeded; an automatic [follow] never asks.
  *   Null for a session that exists.
+ * @param keepUnsent Takes a message that failed after the chat was closed: there is no input
+ *   field to give it back to. The session's id and the text.
  */
 class ChatSession(
     session: SessionInfo,
@@ -159,6 +164,7 @@ class ChatSession(
     private val publish: (ChatState) -> Unit,
     private val report: (String) -> Unit,
     private val start: NewSession? = null,
+    private val keepUnsent: (String, String) -> Unit = { _, _ -> },
 ) {
     /** The chat as the screen shows it. */
     var state = ChatState(session)
@@ -311,7 +317,8 @@ class ChatSession(
     /**
      * Send a message of the user to Claude. While Claude works it is read as soon as the
      * running tool calls finish; otherwise it starts the next turn. A message the session
-     * does not take comes back in [ChatState.unsent].
+     * does not take comes back in [ChatState.unsent], or goes to `keepUnsent` if the chat was
+     * closed meanwhile.
      *
      * @param text The message; a blank one is not sent.
      */
@@ -332,6 +339,7 @@ class ChatSession(
                 update { it.copy(sending = false) }
             } catch (failed: Exception) {
                 update { it.copy(sending = false, unsent = text) }
+                if (closed) keepUnsent(state.sessionId, text)
                 throw failed
             }
         }

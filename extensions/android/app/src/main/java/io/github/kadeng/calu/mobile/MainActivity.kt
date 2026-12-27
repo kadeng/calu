@@ -3,6 +3,7 @@ package io.github.kadeng.calu.mobile
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -18,6 +19,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.kadeng.calu.mobile.app.Link
 import io.github.kadeng.calu.mobile.notify.WatchService
+import io.github.kadeng.calu.mobile.notify.stepOf
 import io.github.kadeng.calu.mobile.ui.CaluScreen
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -33,7 +35,11 @@ import kotlinx.coroutines.launch
  * permission: an app may post notifications until the user turns them off in the settings.
  *
  * When the screen becomes visible while the connection is online, the activity also has the
- * controller read the lists from the server again.
+ * controller read the lists from the server again. A tap on the notification about a step opens
+ * that step.
+ *
+ * Android does not make the activity anew when the phone is turned or changes to dark mode
+ * (`configChanges` in the manifest): the web view would lose its page and what was typed there.
  */
 class MainActivity : ComponentActivity() {
     private var notificationsAllowed by mutableStateOf(true)
@@ -47,6 +53,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val controller = (application as CaluApp).controller
+        // An activity that is made anew has the intent of its first start, which was followed then.
+        if (savedInstanceState == null) stepOf(intent)?.let(controller::openStep)
         setContent {
             CaluScreen(controller, notificationsAllowed) {
                 if (!askForPermission()) {
@@ -67,6 +75,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        stepOf(intent)?.let((application as CaluApp).controller::openStep)
+    }
+
+    /** The screens follow the new configuration by themselves; the colours of the system bars' icons do not. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        enableEdgeToEdge()
     }
 
     override fun onStart() {

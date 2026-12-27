@@ -1,6 +1,10 @@
 package io.github.kadeng.calu.mobile
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Handler
+import android.os.Looper
 import io.github.kadeng.calu.mobile.app.Controller
 import io.github.kadeng.calu.mobile.app.SshConnector
 import io.github.kadeng.calu.mobile.data.KeystoreSecretBox
@@ -15,7 +19,7 @@ import kotlinx.coroutines.SupervisorJob
 /**
  * The app's process owns the one [Controller]. The activity shows it, and the watch service
  * keeps it alive. When the process starts, it creates the app's notification channels
- * ([createChannels]).
+ * ([createChannels]). From then on it tells the controller when Android has a network again.
  */
 class CaluApp : Application() {
     /**
@@ -43,5 +47,10 @@ class CaluApp : Application() {
     override fun onCreate() {
         super.onCreate()
         createChannels(this)
+        val networks = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = controller.networkAvailable()
+        }
+        getSystemService(ConnectivityManager::class.java)
+            .registerDefaultNetworkCallback(networks, Handler(Looper.getMainLooper()))
     }
 }

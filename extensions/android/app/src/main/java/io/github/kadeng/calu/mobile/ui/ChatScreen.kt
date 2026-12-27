@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import io.github.kadeng.calu.logic.neutraliseBidi
 import io.github.kadeng.calu.mobile.R
 import io.github.kadeng.calu.mobile.app.Controller
+import io.github.kadeng.calu.mobile.app.Drafts
 import io.github.kadeng.calu.mobile.app.Link
 import io.github.kadeng.calu.mobile.chat.ChatPhase
 import io.github.kadeng.calu.mobile.chat.ChatState
@@ -67,6 +68,8 @@ import io.github.kadeng.calu.mobile.chat.TranscriptRow
 import io.github.kadeng.calu.mobile.chat.TranscriptRows
 import io.github.kadeng.calu.mobile.chat.canStop
 import io.github.kadeng.calu.mobile.chat.chatStatus
+import io.github.kadeng.calu.mobile.chat.sessionId
+import io.github.kadeng.calu.mobile.chat.sessionOver
 import io.github.kadeng.calu.mobile.chat.stepsWaitingIn
 import io.github.kadeng.calu.mobile.chat.takesInput
 import io.github.kadeng.calu.mobile.chat.waitingInSubagent
@@ -74,6 +77,8 @@ import io.github.kadeng.calu.state.EscalationStatus
 import io.github.kadeng.calu.state.MAIN
 import io.github.kadeng.calu.state.QueuedView
 import io.github.kadeng.calu.state.ToolItem
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -106,7 +111,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, controller: Controller, canReview: Boolean = false) {
     // A session the server continued is a new one, with other subagents: back to the main transcript.
-    val shown = chat.view.session.sessionId ?: chat.session.id
+    val shown = chat.sessionId
     var agent by rememberSaveable(shown) { mutableStateOf(MAIN) }
     val back = { if (agent != MAIN) agent = MAIN else controller.closeChat() }
     BackHandler(onBack = back)
@@ -115,8 +120,10 @@ fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, control
     val status = chatStatus(chat)
     val open = takesInput(chat)
     val actions = remember(controller) {
-        EntryActions(controller::decideChat, controller::answerChat) { agent = it }
+        EntryActions(controller.drafts, controller::decideChat, controller::answerChat) { agent = it }
     }
+    // One element for each message that is sent.
+    val sends = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
     // Each transcript keeps its own place in its list: back from a subagent returns to where
     // the main transcript was.
     val places = rememberSaveableStateHolder()
@@ -173,7 +180,17 @@ fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, control
             Column(Modifier.navigationBarsPadding().imePadding()) {
                 StatusLine(status, waitsHere = stepsWaitingIn(chat.view, agent) > 0, inMain = agent == MAIN, controller::retryChat)
                 if (agent == MAIN) {
-                    Composer(chat, open, controller::sendChat, controller::interruptChat, controller::takeUnsentChat)
+                    Composer(
+                        chat,
+                        open,
+                        controller.drafts,
+                        onSend = {
+                            controller.sendChat(it)
+                            sends.tryEmit(Unit)
+                        },
+                        onStop = controller::interruptChat,
+                        onTakeUnsent = controller::takeUnsentChat,
+                    )
                 }
             }
         },
@@ -189,6 +206,7 @@ fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, control
                     chat = chat,
                     canDecide = open,
                     actions = actions,
+                    sends = sends,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -200,13 +218,16 @@ fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, control
  * The entries of a transcript, oldest first, and below them the messages that wait for Claude.
  *
  * The list stays at its end while entries arrive, as long as the user has not scrolled away
- * from it. After the user scrolled up, a button at the lower edge returns to the end.
+ * from it. After the user scrolled up, a button at the lower edge returns to the end, and so
+ * does sending a message.
  *
  * While the card of a step that waits is on screen, the list does not move by itself: a new
  * entry would push that step's Deny and Allow away, and those of the next step under the
  * finger. The button at the lower edge shows that more arrived. When that step is decided
  * and another one waits further down, the list goes to that one and not past it to the end.
  * A chat that opens with steps waiting shows the oldest of them.
+ *
+ * @param sends Has an element for each message the user sends.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -216,6 +237,7 @@ private fun Transcript(
     chat: ChatState,
     canDecide: Boolean,
     actions: EntryActions,
+    sends: Flow<Unit>,
     modifier: Modifier = Modifier,
 ) {
     val list = rememberLazyListState()
@@ -228,12 +250,13 @@ private fun Transcript(
     // newest entry's id tells that one arrived.
     val grown = (newest?.row?.text?.length ?: 0) + (newest?.row?.detail?.length ?: 0) +
         ((newest?.item as? ToolItem)?.let { chat.diffs[it.toolUseId]?.size } ?: 0)
+    val ended = sessionOver(chat.view)
     // The steps that wait in this transcript: entry id -> its place in the list. While the
     // card of one of them is on screen the list holds still.
     val waiting by rememberUpdatedState(
-        remember(entries) {
+        remember(entries, ended) {
             entries.withIndex()
-                .filter { it.value.row.escalation?.status == EscalationStatus.OPEN }
+                .filter { it.value.row.escalation?.status == EscalationStatus.OPEN && !ended }
                 .associate { it.value.item.id to it.index }
         },
     )
@@ -274,6 +297,12 @@ private fun Transcript(
     LaunchedEffect(end, newest?.item?.id, grown, waiting) {
         if (follow && !held && end > 0) go(goal())
     }
+    LaunchedEffect(sends) {
+        sends.collect {
+            follow = true
+            go(last)
+        }
+    }
     // The keyboard makes the list shorter: its end stays in view then, as in any chat.
     LaunchedEffect(list) {
         snapshotFlow { list.layoutInfo.viewportSize.height }.collect {
@@ -297,7 +326,7 @@ private fun Transcript(
         ) {
             items(entries, key = { it.item.id }) { entry ->
                 val diffs = (entry.item as? ToolItem)?.let { chat.diffs[it.toolUseId] }.orEmpty()
-                TranscriptEntry(entry, diffs, canDecide, actions, waitingInSubagent(chat.view, entry.tool))
+                TranscriptEntry(entry, diffs, canDecide, ended, actions, waitingInSubagent(chat.view, entry.tool))
             }
             items(queue, key = { "queued-${it.id}" }) { QueuedMessage(it.text) }
             item(key = "end") { Spacer(Modifier.height(1.dp)) }
@@ -385,6 +414,9 @@ internal fun withUnsent(typed: TextFieldValue, unsent: String): TextFieldValue {
  * leaves the field at once and comes back if the session did not take it, above what was
  * typed meanwhile ([withUnsent]). The keyboard's enter key makes a new line and sends nothing.
  *
+ * What is typed is kept in [drafts] under the session's id until it is sent. A session that is
+ * not started yet has no id, and nothing is kept for it.
+ *
  * @param enabled False while the session takes no message.
  * @param onTakeUnsent Tells the chat that the field took [ChatState.unsent] back.
  */
@@ -392,14 +424,27 @@ internal fun withUnsent(typed: TextFieldValue, unsent: String): TextFieldValue {
 private fun Composer(
     chat: ChatState,
     enabled: Boolean,
+    drafts: Drafts,
     onSend: (String) -> Unit,
     onStop: () -> Unit,
     onTakeUnsent: () -> Unit,
 ) {
-    var input by rememberSaveable(chat.session.id, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    val id = chat.sessionId
+    var input by remember(chat.session.id) {
+        val draft = drafts.messages[id].orEmpty()
+        mutableStateOf(TextFieldValue(draft, TextRange(draft.length)))
+    }
+
+    /** Put [value] into the field and into the drafts. */
+    fun type(value: TextFieldValue) {
+        input = value
+        if (value.text.isEmpty()) drafts.messages -= id else if (id.isNotEmpty()) drafts.messages[id] = value.text
+    }
+    // The session got its id, or was continued as another one: the text goes with the chat.
+    LaunchedEffect(id) { if (input.text.isNotEmpty()) type(input) }
     LaunchedEffect(chat.unsent) {
         val unsent = chat.unsent ?: return@LaunchedEffect
-        input = withUnsent(input, unsent)
+        type(withUnsent(input, unsent))
         onTakeUnsent()
     }
     val working = canStop(chat)
@@ -409,7 +454,7 @@ private fun Composer(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         OutlinedTextField(
-            input, { input = it },
+            input, ::type,
             placeholder = { Text("Reply to Claude…") },
             shape = RoundedCornerShape(24.dp),
             maxLines = 6,
@@ -426,7 +471,9 @@ private fun Composer(
             FilledIconButton(
                 onClick = {
                     onSend(input.text)
-                    input = TextFieldValue()
+                    // Also what was typed before the session was continued as another one.
+                    drafts.messages -= chat.session.id
+                    type(TextFieldValue())
                 },
                 enabled = enabled && input.text.isNotBlank() && !chat.sending,
                 modifier = Modifier.padding(bottom = 4.dp).testTag(Tags.CHAT_SEND),

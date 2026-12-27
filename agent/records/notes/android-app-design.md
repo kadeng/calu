@@ -37,7 +37,7 @@ for: they attach to one session. `HerdView` adds, under the capability `herd`:
 
 | Request | Answer |
 |---|---|
-| `ide.herd.waiting` | `{escalations: [{id, session_id, where, about, reason, rendered, created_at, unanswerable}]}`, oldest first; `rendered` is cut at 20,000 characters |
+| `ide.herd.waiting` | `{escalations: [{id, session_id, where, about, reason, rendered, created_at, unanswerable, questions}]}`, oldest first; `questions` holds what Claude asks, if the step is a question; `rendered` is cut at 20,000 characters |
 | `ide.herd.resolve {id, decision, note}` | `{resolved}`; `decision` is allow, deny, answer or cancel; false if it was decided already |
 | `ide.herd.sessions {all}` | `{sessions: [{id, name, where, state, open_escalations, started_at, ended_at, stale, claude_session_id}]}`; `all` adds the 20 sessions that ended last |
 | `ide.herd.history {session_id, limit}` | `{turns: [{index, markdown, started_at}], total}`; the newest `limit` turns (default 50, at most 200), oldest first |

@@ -6,7 +6,7 @@ opens a session as a chat: you read what Claude does, see the diff of every edit
 steps that wait there, write to Claude and stop a turn. For everything else it shows the server's
 web interface. It reaches calu through SSH with a key of its own.
 
-State: version 0.4.0, built and tested in an emulator with the screen of a Samsung Galaxy A36
+State: version 0.5.0, built and tested in an emulator with the screen of a Samsung Galaxy A36
 (1080x2340, Android 16). It has not run on a real phone yet; "What is not tested" at the end
 says what that leaves open. It runs on Android 12 and later.
 
@@ -223,8 +223,10 @@ flow](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-ad
    `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server (or the `ecdsa` or `rsa`
    file; the app shows the key the server chose) and tap **Trust**. A later connection to a
    server that shows another key stops with a warning that names both.
-5. If calu's logins on the server have a user password, the app asks for it once per
-   connection, or never again after "Remember on this phone".
+5. If calu's logins on the server have a user password, the app asks for it when you connect, or
+   never again after "Remember on this phone". It holds the password in memory until you disconnect,
+   so that it can restore a lost connection by itself. It also forgets it when a connection fails in
+   a way that needs you, and when the server shows another host key.
 
 "calu command on the server" is `calu` by default. The app runs it in a login shell and adds
 `~/.local/bin` to the path. Write a full path if calu is somewhere else.
@@ -233,8 +235,11 @@ flow](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-ad
 
 - **Waiting**: the steps that wait, oldest first, of every session of the server's database.
   A tap opens one: why calu asks, the step as calu recorded it, a note for Claude, **Deny**
-  and **Allow**. A step whose session is gone can only be dismissed. The list follows the
-  server by itself.
+  and **Allow**. A question of Claude shows its options, a field for another answer, and
+  **Answer**; that needs a calu that says which steps are questions, and an older one shows
+  a question like any other step. A step whose session is gone can only be dismissed. If a step
+  is decided elsewhere while you have it open, the view says so and keeps your note until you
+  leave it. The list follows the server by itself.
 - **Sessions**: the running sessions, on request also the ones that ended last. A tap on a
   session that runs on the server you are connected to opens the chat with it. A tap on an
   ended one shows the recorded turns of its conversation, the newest 50, on request up to
@@ -251,6 +256,10 @@ flow](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-ad
 - **Settings**: mute the notifications (1 hour, 8 hours, or until you unmute), disconnect,
   forget the remembered password, the key, and **Open** for the web interface.
 
+Text you typed and did not send, a chat message or the note or answer of a step, is there again
+when you open the chat or the step again. It is kept in the app's memory only, until it is sent, the
+step is decided, or you disconnect.
+
 ## The web interface
 
 **Settings > Web interface > Open** shows all pages of `calu web` on the server: the settings and
@@ -260,13 +269,16 @@ another port (`--web-port`), enter it on the connection screen. **Live view**, a
 opens the live view of that session directly.
 
 The app signs in with the calu user password you gave it for the connection, so you don't type it
-twice. It holds that password in memory until the connection ends, or stored on the phone if you chose
-"Remember on this phone". Keep in mind that these pages can switch the checks off: whoever can use the
+twice, and it signs in again by itself after `calu web` was restarted. It holds that password in memory
+until you disconnect ("First use", step 5), or stored on the phone if you chose "Remember on this
+phone". Keep in mind that these pages can switch the checks off: whoever can use the
 unlocked app can do that, too. If your calu has no user password, `calu web` has one of its own, which
 the app doesn't know; then its sign-in page asks each time.
 
 Leaving the web interface signs out. Android's back goes back in the pages, and from the first one to
-where you came from; the arrow leaves at once. A link to another site opens in the phone's browser.
+where you came from; the arrow leaves at once. The page and what you typed in it stay when you turn the
+phone or it changes to dark mode. While steps wait, a line above the page says so, and **Show** opens
+the oldest one over the page. A link to another site opens in the phone's browser.
 
     web view ── TLS on 127.0.0.1 ──> the app's proxy ── SSH channel ──> calu web on the server
               both ends show the         (a random port, only while
@@ -313,7 +325,7 @@ What the transcript shows, oldest first:
 | A shell command that changed files | as an edit, one diff per file | |
 | A subagent's start | the line of its tool call and "Show what the subagent does"; "A step of the subagent waits for you" while one does | opens the subagent's own transcript; back returns to where the main one was |
 | A checker's remark | a tinted note with the checker's name and decision | |
-| A step that waits | a card: why calu asks, the step as calu rendered it, a line that opens the tool's input as Claude sent it, a note field, **Deny** and **Allow** | decides; the card becomes one line ("Allowed.", "Denied: …") |
+| A step that waits | a card: why calu asks, the step as calu rendered it, a line that opens the tool's input as Claude sent it, a note field, **Deny** and **Allow** | decides; the card becomes one line ("Allowed.", "Denied: …"), and also when the session ends before a decision |
 | A question of Claude | a card with the options as chips and a field for another answer, **Answer** | |
 | The end of a turn | a thin line ("turn done", "turn interrupted") | |
 
@@ -325,7 +337,8 @@ keyboard's enter key makes a new line and sends nothing, and it decides no step.
 
 The transcript begins with what the running session still holds, and above it the earlier
 turns of the conversation as calu recorded them (without thinking and diffs). It follows the
-session while you are at its end; after you scrolled up, a button returns to the end. While
+session while you are at its end; after you scrolled up, a button returns to the end, and so does
+sending a message. While
 the card of a waiting step is on screen, the list holds still, so that no other step's
 **Allow** moves under your finger; the same button shows that more arrived. When you have
 decided the step and another one waits further down, the list goes to that one. A chat that
@@ -362,20 +375,28 @@ stays in the field.
 
 A change stays as it was when you opened it, also while Claude goes on working, so that the line you
 tap is the line you read. **Reload** reads it again. Files git ignores are not shown. A very long diff
-is cut and offers its rest, and a file above 2 MB is only named. The server's calu has to be new
+is cut and offers its rest, and a file above 2 MB is only named. While steps wait, a line at the top says
+so, and **Show** opens the oldest. The server's calu has to be new
 enough; with an older one the button is missing.
 
 ## Notifications
 
 While the app is connected, a new step that waits gets a notification with where the session
-runs, the step and the reason; a tap opens the app. It is removed when the step is decided,
-here or elsewhere. Nothing is notified while the app's screen is visible (the list shows the
-step) or while the mute holds; a step that came during a mute stays silent afterwards.
+runs, the step and the reason; a tap opens that step. It is removed when the step is decided,
+here or elsewhere. A step gets none if you see it arrive: in the list of waiting steps, or in the
+open chat with its session. Everywhere else in the app, such as in the settings, the changes or
+the web interface, it is notified as well. Nothing is notified while the mute holds, and a
+step that came during a mute stays silent afterwards.
 
 To be connected while it is not on screen, the app runs a foreground service with a silent
 notification ("Connected. 2 steps wait for you."). It ends with **Disconnect**. A lost
-connection is restored after 5, 15 and then every 60 seconds; a server that does not answer a
-sign-of-life request within 15 seconds counts as lost.
+connection is restored after 5, 15 and then every 60 seconds, and at once when Android has a
+network again; a server that does not answer a sign-of-life request within 15 seconds counts as
+lost.
+
+If the app cannot restore the connection without you (the server refuses the password, shows
+another host key or refuses the app's key), one notification with a sound says so, because you hear of
+no step until then. While the mute holds, it comes without the sound.
 
 There is no push service: the app learns of a step only through its own SSH connection. If
 Android ends the app's process, the notifications stop until you open the app again.
@@ -440,6 +461,7 @@ in the file change with a new recording, and the test names two of them.
 | `web/LocalWebProxy.kt`, `web/WebIdentity.kt` | the web interface's proxy on the phone, and the certificate both of its ends show |
 | `data/Settings.kt` | what the app remembers; the encryption of the remembered password |
 | `app/Controller.kt`, `app/Connector.kt` | the app's state and everything that changes it |
+| `app/Drafts.kt` | what was typed and not sent, kept in memory |
 | `notify/` | the notifications and the foreground service |
 | `ui/` | the screens (Jetpack Compose); the chat is `ChatScreen.kt`, `ChatRows.kt`, `DiffView.kt` and `EscalationCard.kt`, and `Markdown.kt` draws Claude's text; the review is `ReviewScreen.kt`, the web interface `WebScreen.kt` |
 
@@ -463,7 +485,7 @@ kotlinx-serialization, kotlinx-coroutines, Jetpack Compose with Material 3.
   Doze suspends network access of idle phones; if notifications come late, set the app's
   battery use to "Unrestricted" in Android's settings.
 - A change of network (Wi-Fi to mobile data) on a device. The reconnect is tested with a
-  scripted connection that ends, not with a real network.
+  scripted connection that ends and with the emulator's airplane mode.
 - Android 12 to 15. The app is built for them (`minSdk 31`), and only Android 16 ran.
 - The chat with a real Claude Code session. It ran against the sessions of calu's scripted
   test server, through the real bridge. Their events have the real shapes: a streamed answer,

@@ -25,13 +25,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kadeng.calu.logic.neutraliseBidi
+import io.github.kadeng.calu.mobile.app.Drafts
 import io.github.kadeng.calu.state.AnswerChoice
 import io.github.kadeng.calu.state.EscalationStatus
 import io.github.kadeng.calu.state.EscalationView
@@ -73,13 +73,15 @@ fun literalInput(escalation: EscalationView): String {
  * While it is open the card shows why calu asks and the step as calu rendered it, a line
  * that opens the tool's input as Claude sent it, with long strings cut (see [literalInput]),
  * a note field, and Deny and Allow. For questions Claude asked, it shows each question with its
- * options and a field for another answer, and "Answer". Once the escalation is closed the
- * card is one line that says how.
+ * options and a field for another answer, and "Answer". Once the escalation is closed, or its
+ * session has ended, the card is one line that says so.
  *
  * Neither field decides on the keyboard's enter key: only a tap on a button does.
  *
  * @param escalation The escalation.
  * @param canDecide False disables the buttons: the session cannot take a decision now.
+ * @param ended True if the session has ended, so that its open steps wait no longer.
+ * @param drafts Keeps what is typed until it is sent.
  * @param onDecide Takes the key, the decision and the note.
  * @param onAnswer Takes the key and the answer to Claude's questions.
  */
@@ -87,12 +89,18 @@ fun literalInput(escalation: EscalationView): String {
 fun EscalationCard(
     escalation: EscalationView,
     canDecide: Boolean,
+    ended: Boolean,
+    drafts: Drafts,
     onDecide: (String, Boolean, String) -> Unit,
     onAnswer: (String, String) -> Unit,
 ) {
-    if (escalation.status != EscalationStatus.OPEN) {
+    if (escalation.status != EscalationStatus.OPEN || ended) {
         Text(
-            neutraliseBidi(closedText(escalation)),
+            if (ended && escalation.status == EscalationStatus.OPEN) {
+                "This step no longer waits: its session has ended."
+            } else {
+                neutraliseBidi(closedText(escalation))
+            },
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.testTag(Tags.ESCALATION_CLOSED),
@@ -131,9 +139,13 @@ fun EscalationCard(
                         )
                     }
                 }
-                Decision(escalation.key, canDecide && !sending, onDecide)
+                NoteAndDecision(escalation.escalationId, canDecide && !sending, drafts) { allow, note ->
+                    onDecide(escalation.key, allow, note)
+                }
             } else {
-                Questions(escalation, canDecide && !sending, onAnswer)
+                Questions(escalation.escalationId, escalation.questions, canDecide && !sending, drafts) {
+                    onAnswer(escalation.key, it)
+                }
             }
             if (sending) Text("Sending…", style = MaterialTheme.typography.labelMedium)
         }
@@ -141,13 +153,19 @@ fun EscalationCard(
 }
 
 /**
- * The note field with Deny and Allow below it. While the note is written, the list keeps the
- * buttons on screen above the keyboard, so that the decision needs no scrolling.
+ * The note field with Deny and Allow below it. While the note is written, the list or column
+ * around it keeps the buttons on screen above the keyboard, so that the decision needs no
+ * scrolling.
+ *
+ * @param id The escalation's id, under which [drafts] keeps the note.
+ * @param enabled False disables the buttons.
+ * @param drafts Keeps the note until the step is decided.
+ * @param onDecide Takes the decision, true to allow, and the note.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Decision(key: String, enabled: Boolean, onDecide: (String, Boolean, String) -> Unit) {
-    var note by rememberSaveable(key) { mutableStateOf("") }
+internal fun NoteAndDecision(id: String, enabled: Boolean, drafts: Drafts, onDecide: (Boolean, String) -> Unit) {
+    var note by remember(id) { mutableStateOf(drafts.notes[id].orEmpty()) }
     var writing by remember { mutableStateOf(false) }
     val whole = remember { BringIntoViewRequester() }
     // The keyboard takes its room after the field has the focus, and the note grows by lines.
@@ -157,19 +175,23 @@ private fun Decision(key: String, enabled: Boolean, onDecide: (String, Boolean, 
     }
     Column(Modifier.bringIntoViewRequester(whole), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
-            note, { note = it },
+            note,
+            {
+                note = it
+                drafts.notes[id] = it
+            },
             label = { Text("Note for Claude (optional)") },
             maxLines = 4,
             modifier = Modifier.fillMaxWidth().onFocusChanged { writing = it.isFocused }.testTag(Tags.NOTE),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(
-                onClick = { onDecide(key, false, note) },
+                onClick = { onDecide(false, note) },
                 enabled = enabled,
                 modifier = Modifier.weight(1f).testTag(Tags.DENY),
             ) { Text("Deny") }
             Button(
-                onClick = { onDecide(key, true, note) },
+                onClick = { onDecide(true, note) },
                 enabled = enabled,
                 modifier = Modifier.weight(1f).testTag(Tags.ALLOW),
             ) { Text("Allow") }
@@ -181,29 +203,45 @@ private fun Decision(key: String, enabled: Boolean, onDecide: (String, Boolean, 
  * Claude's questions: per question its options as chips (one or several can be chosen, as the
  * question says) and a field for another answer. "Answer" sends what was chosen and written
  * for all questions; it is disabled while nothing is.
+ *
+ * @param id The escalation's id, under which [drafts] keeps what was chosen and written.
+ * @param enabled False disables "Answer".
+ * @param drafts Keeps the answers until they are sent.
+ * @param onAnswer Takes the text Claude receives as the answer.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Questions(escalation: EscalationView, enabled: Boolean, onAnswer: (String, String) -> Unit) {
-    val questions = escalation.questions
-    // Saved: what was chosen and written stays when the card leaves the screen in the list,
-    // and when the screen is turned.
-    var chosen by rememberSaveable(escalation.key) { mutableStateOf(List(questions.size) { listOf<String>() }) }
-    var written by rememberSaveable(escalation.key) { mutableStateOf(List(questions.size) { "" }) }
+internal fun Questions(
+    id: String,
+    questions: List<QuestionView>,
+    enabled: Boolean,
+    drafts: Drafts,
+    onAnswer: (String) -> Unit,
+) {
+    var choices by remember(id) {
+        mutableStateOf(drafts.answers[id] ?: List(questions.size) { AnswerChoice(emptyList(), "") })
+    }
+
+    /** Replace what is chosen and written for the question at [index]. */
+    fun choose(index: Int, choice: AnswerChoice) {
+        choices = choices.mapIndexed { at, before -> if (at == index) choice else before }
+        drafts.answers[id] = choices
+    }
     for ((index, question) in questions.withIndex()) {
+        val choice = choices[index]
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(neutraliseBidi(question.question), style = MaterialTheme.typography.bodyMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (option in question.options) {
                     FilterChip(
-                        selected = option.label in chosen[index],
-                        onClick = { chosen = ArrayList(chosen).also { it[index] = afterTap(question, it[index], option.label) } },
+                        selected = option.label in choice.labels,
+                        onClick = { choose(index, AnswerChoice(afterTap(question, choice.labels, option.label), choice.text)) },
                         label = { Text(neutraliseBidi(option.label)) },
                         modifier = Modifier.testTag(Tags.option(option.label)),
                     )
                 }
             }
-            for (option in question.options.filter { it.label in chosen[index] && it.description.isNotBlank() }) {
+            for (option in question.options.filter { it.label in choice.labels && it.description.isNotBlank() }) {
                 Text(
                     neutraliseBidi(option.description),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -211,16 +249,16 @@ private fun Questions(escalation: EscalationView, enabled: Boolean, onAnswer: (S
                 )
             }
             OutlinedTextField(
-                written[index], { text -> written = ArrayList(written).also { it[index] = text } },
+                choice.text, { choose(index, AnswerChoice(choice.labels, it)) },
                 label = { Text("Another answer") },
                 maxLines = 4,
                 modifier = Modifier.fillMaxWidth().testTag(Tags.ANSWER_TEXT),
             )
         }
     }
-    val answer = formatAnswer(questions, questions.indices.map { AnswerChoice(chosen[it], written[it]) })
+    val answer = formatAnswer(questions, choices)
     Button(
-        onClick = { onAnswer(escalation.key, answer) },
+        onClick = { onAnswer(answer) },
         enabled = enabled && answer.isNotEmpty(),
         modifier = Modifier.fillMaxWidth().testTag(Tags.ANSWER),
     ) { Text("Answer") }

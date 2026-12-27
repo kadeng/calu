@@ -3,7 +3,9 @@ package io.github.kadeng.calu.mobile
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.UiAutomation
 import android.content.Context
+import android.os.ParcelFileDescriptor
 import android.service.notification.StatusBarNotification
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -22,9 +24,12 @@ import io.github.kadeng.calu.mobile.notify.CHANNEL_CONNECTION
 import io.github.kadeng.calu.mobile.notify.CHANNEL_ESCALATIONS
 import io.github.kadeng.calu.mobile.notify.CONNECTION_NOTIFICATION
 import io.github.kadeng.calu.mobile.notify.EscalationNotifier
+import io.github.kadeng.calu.mobile.notify.NEEDS_USER_NOTIFICATION
+import io.github.kadeng.calu.mobile.ssh.ChangedHostKey
 import io.github.kadeng.calu.mobile.testing.FakeConnector
 import io.github.kadeng.calu.mobile.testing.FakeHerd
 import io.github.kadeng.calu.mobile.testing.FakeVault
+import io.github.kadeng.calu.mobile.testing.FakeWeb
 import io.github.kadeng.calu.mobile.testing.escalation
 import io.github.kadeng.calu.mobile.ui.Tags
 import kotlinx.coroutines.CoroutineScope
@@ -57,6 +62,7 @@ class NotificationsTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val settings = MemorySettings(ConnectionSettings("buildbox", 22, "kai"))
     private val herd = FakeHerd()
+    private val connector = FakeConnector(HOST_KEY, herd)
     private lateinit var controller: Controller
     private lateinit var activity: ActivityScenario<MainActivity>
 
@@ -69,7 +75,7 @@ class NotificationsTest {
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
         manager.cancelAll()
         settings.trustHostKey("buildbox", 22, HOST_KEY)
-        controller = Controller(settings, FakeVault(), FakeConnector(HOST_KEY, herd), EscalationNotifier(app), scope)
+        controller = Controller(settings, FakeVault(), connector, EscalationNotifier(app), scope)
         app.replaced = controller
         activity = ActivityScenario.launch(MainActivity::class.java)
         compose.onNodeWithTag(Tags.CONNECT).performScrollTo().performClick()
@@ -156,6 +162,85 @@ class NotificationsTest {
         eventually("the notification of a decided step is removed") {
             manager.activeNotifications.none { it.id == 1_002 }
         }
+    }
+
+    @Test
+    fun aTapOnANotificationOpensItsStep() {
+        activity.moveToState(Lifecycle.State.CREATED)
+        instrumentation.runOnMainSync {
+            herd.add(escalation(1, about = "git push origin main"))
+            herd.add(escalation(2, about = "./deploy.sh production"))
+        }
+        // The later one is there too when the earlier one is tapped: each opens its own step.
+        shown(1_002)!!
+        val tap = shown(1_001)!!.notification.contentIntent
+        instrumentation.uiAutomation.adoptShellPermissionIdentity()
+        try {
+            tap.send()
+        } finally {
+            instrumentation.uiAutomation.dropShellPermissionIdentity()
+        }
+        eventually("the step is open") { controller.state.value.step?.escalation?.id == 1 }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag(Tags.STEP_VIEW).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun aConnectionThatNeedsTheUserIsAnnouncedUntilTheAppIsOpened() {
+        activity.moveToState(Lifecycle.State.CREATED)
+        connector.failure = ChangedHostKey(HOST_KEY, "SHA256:other")
+        instrumentation.runOnMainSync {
+            herd.fail("the network changed")
+            controller.networkAvailable()
+        }
+        val posted = shown(NEEDS_USER_NOTIFICATION)!!
+        assertEquals("calu is not connected", posted.title())
+        assertEquals(
+            "The server's host key has to be confirmed.\nUntil then you hear of no step that waits.",
+            posted.text(),
+        )
+        val channel = manager.getNotificationChannel(posted.notification.channelId)
+        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channel.importance)
+
+        activity.moveToState(Lifecycle.State.RESUMED)
+        eventually("the notification is gone") { manager.activeNotifications.none { it.id == NEEDS_USER_NOTIFICATION } }
+    }
+
+    @Test
+    fun theWebInterfaceKeepsWhatWasTypedWhenThePhoneIsTurnedAndGetsDark() {
+        val page = "<!doctype html><meta name=viewport content='width=device-width'><title>page</title><textarea id=text></textarea>"
+        val dark = "matchMedia('(prefers-color-scheme: dark)').matches"
+        FakeWeb(page).use { web ->
+            herd.web = { web.dial() }
+            try {
+                instrumentation.runOnMainSync { controller.openWeb() }
+                compose.waitForPage("!!document.getElementById('text') && innerWidth < innerHeight && !$dark")
+                inPage("document.getElementById('text').value = 'half a rule'")
+
+                instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_90)
+                compose.waitForPage("innerWidth > innerHeight")
+                shell("cmd uimode night yes")
+                compose.waitForPage(dark)
+                assertEquals("\"half a rule\"", inPage("document.getElementById('text').value"))
+                assertEquals(1, web.requests.count { it.line.startsWith("GET / ") })
+
+                // A step that waits is said above the page and shown over it; the page is there again after it.
+                instrumentation.runOnMainSync { herd.add(escalation(1)) }
+                compose.waitUntil(5_000) { compose.onAllNodesWithTag(Tags.SHOW_WAITING).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag(Tags.SHOW_WAITING).performClick()
+                compose.waitUntil(5_000) { compose.onAllNodesWithTag(Tags.STEP_VIEW).fetchSemanticsNodes().isNotEmpty() }
+                pressBack()
+                compose.waitUntil(5_000) { compose.onAllNodesWithTag(Tags.STEP_VIEW).fetchSemanticsNodes().isEmpty() }
+                assertEquals("\"half a rule\"", inPage("document.getElementById('text').value"))
+            } finally {
+                shell("cmd uimode night no")
+                instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_UNFREEZE)
+            }
+        }
+    }
+
+    /** Run a command as `adb shell` does, and wait for its end. */
+    private fun shell(command: String) {
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
     }
 
     @Test

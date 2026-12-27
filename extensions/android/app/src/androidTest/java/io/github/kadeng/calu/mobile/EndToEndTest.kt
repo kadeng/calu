@@ -2,10 +2,6 @@ package io.github.kadeng.calu.mobile
 
 import android.content.Context
 import android.os.Bundle
-import android.view.View
-import android.view.ViewGroup
-import android.webkit.WebView
-import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
@@ -19,13 +15,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
-import androidx.test.runner.lifecycle.Stage
 import io.github.kadeng.calu.mobile.app.Link
 import io.github.kadeng.calu.mobile.app.SshConnector
 import io.github.kadeng.calu.mobile.chat.ChatPhase
@@ -55,8 +48,6 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.TimeUnit
 
 /** The note the bridge test records with its denial; `scripts/e2e.sh` looks for it in the database. */
 const val DENIAL_NOTE = "denied by the Android end-to-end test"
@@ -221,6 +212,7 @@ class EndToEndTest {
             compose.onNodeWithTag(Tags.PORT).performTextReplacement(port.toString())
             compose.onNodeWithTag(Tags.COMMAND).performTextReplacement(command)
             compose.onNodeWithTag(Tags.WEB_PORT).performScrollTo().performTextReplacement(webPort)
+            compose.awaitKeyboard()
             compose.onNodeWithTag(Tags.CONNECT).performScrollTo().performClick()
 
             compose.waitUntil(30_000) { compose.onAllNodesWithTag(Tags.FINGERPRINT).fetchSemanticsNodes().isNotEmpty() }
@@ -233,7 +225,7 @@ class EndToEndTest {
                 compose.waitUntil(30_000) {
                     compose.onAllNodesWithTag(Tags.PASSWORD).fetchSemanticsNodes().isNotEmpty()
                 }
-                compose.onNodeWithTag(Tags.PASSWORD).performTextInput(password)
+                compose.type(compose.onNodeWithTag(Tags.PASSWORD), password)
                 compose.onNodeWithTag(Tags.CONFIRM).performClick()
             }
 
@@ -259,7 +251,7 @@ class EndToEndTest {
         val step = app.controller.state.value.waiting.first { "deploy.sh" in it.about }
         compose.onNodeWithTag(Tags.escalation(step.id)).performClick()
         compose.onNodeWithTag(Tags.STEP).assertIsDisplayed()
-        compose.onNodeWithTag(Tags.NOTE).performTextInput(APPROVAL_NOTE)
+        compose.type(compose.onNodeWithTag(Tags.NOTE), APPROVAL_NOTE)
         compose.onNodeWithTag(Tags.ALLOW).performClick()
         compose.waitUntil(30_000) { app.controller.state.value.waiting.none { it.id == step.id } }
     }
@@ -300,14 +292,14 @@ class EndToEndTest {
             // Each step on its own card: the note field and the button below the card's tag.
             fun onCard(tag: String) = compose.onNode(hasTestTag(tag) and hasAnyAncestor(hasTestTag(Tags.step(key))))
             compose.onNodeWithTag(Tags.TRANSCRIPT).performScrollToNode(hasTestTag(Tags.step(key)))
-            onCard(Tags.NOTE).performScrollTo().performTextInput(CHAT_NOTE)
+            compose.type(onCard(Tags.NOTE).performScrollTo(), CHAT_NOTE)
             onCard(Tags.ALLOW).performScrollTo().performClick()
             compose.waitUntil(30_000) { open() == steps.size - done - 1 }
         }
 
         // With every step decided the scripted turn ends, and the session takes a message.
         compose.waitUntil(30_000) { chat()?.let(::chatStatus) == ChatStatus.Idle }
-        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput(CHAT_MESSAGE)
+        compose.type(compose.onNodeWithTag(Tags.CHAT_INPUT), CHAT_MESSAGE)
         compose.onNodeWithTag(Tags.CHAT_SEND).performClick()
         compose.waitUntil(30_000) { main().any { it is AssistantItem && it.text == "Echo: $CHAT_MESSAGE" } }
         assertTrue(main().any { it is UserItem && it.text == CHAT_MESSAGE })
@@ -325,7 +317,7 @@ class EndToEndTest {
         compose.waitUntil(30_000) { review()?.shown?.change != null }
         // A comment on the changed line goes to the agent, which answers it like any message.
         compose.onNodeWithText("print('hello, world')", substring = true, useUnmergedTree = true).performClick()
-        compose.onNodeWithTag(Tags.COMMENT_TEXT).performTextInput(REVIEW_COMMENT)
+        compose.type(compose.onNodeWithTag(Tags.COMMENT_TEXT), REVIEW_COMMENT)
         compose.onNodeWithTag(Tags.CONFIRM).performClick()
         compose.waitUntil(30_000) { review()?.shown?.comments?.size == 1 }
         compose.onNodeWithTag(Tags.BACK).performClick()
@@ -367,7 +359,7 @@ class EndToEndTest {
         compose.onNodeWithTag(Tags.NEW_SESSION).performClick()
         compose.onNodeWithTag(Tags.directory(START_DIRECTORY)).performClick()
         compose.onNodeWithTag(Tags.DIRECTORY_TAKEN).assertIsDisplayed()
-        compose.onNodeWithTag(Tags.NEW_MESSAGE).performTextInput(START_MESSAGE)
+        compose.type(compose.onNodeWithTag(Tags.NEW_MESSAGE), START_MESSAGE)
         compose.onNodeWithTag(Tags.CONFIRM).performClick()
 
         // The server starts the session; the bridge attaches it and the chat shows its first turn.
@@ -376,7 +368,7 @@ class EndToEndTest {
         val started = state().chat!!.view.session.sessionId!!
         assertFalse("the chat shows the session that ran before", started == replaced)
         compose.waitUntil(30_000) { state().chat?.let(::chatStatus) == ChatStatus.Idle }
-        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput(CHAT_MESSAGE)
+        compose.type(compose.onNodeWithTag(Tags.CHAT_INPUT), CHAT_MESSAGE)
         compose.onNodeWithTag(Tags.CHAT_SEND).performClick()
         compose.waitUntil(30_000) { main().any { it is AssistantItem && it.text == "Echo: $CHAT_MESSAGE" } }
 
@@ -416,17 +408,17 @@ class EndToEndTest {
         compose.waitUntil(30_000) { app.controller.state.value.web != null }
 
         if (password == null) signIn()
-        waitForPage("location.pathname === '/' && !!document.querySelector('a[href$=\"/live\"]')")
+        compose.waitForPage("location.pathname === '/' && !!document.querySelector('a[href$=\"/live\"]')")
         inPage("document.querySelector('a[href$=\"/live\"]').click()")
         // "Stop the session" is enabled only while the page's WebSocket is attached to the session.
-        waitForPage("location.pathname.endsWith('/live') && document.getElementById('stop').disabled === false")
+        compose.waitForPage("location.pathname.endsWith('/live') && document.getElementById('stop').disabled === false")
         inPage("location.pathname = location.pathname.replace(/\\/live$/, '')")
-        waitForPage("!!document.querySelector('form.rename [name=name]')")
+        compose.waitForPage("!!document.querySelector('form.rename [name=name]')")
         inPage(
             "document.querySelector('form.rename [name=name]').value = \"$WEB_NAME\"; " +
                 "document.querySelector('form.rename button').click()",
         )
-        waitForPage("location.search === '?renamed=1'")
+        compose.waitForPage("location.search === '?renamed=1'")
 
         compose.onNodeWithTag(Tags.BACK).performClick()
         compose.onNodeWithTag(Tags.TAB_SESSIONS).performClick()
@@ -438,8 +430,8 @@ class EndToEndTest {
         compose.waitUntil(30_000) { app.controller.state.value.chat?.phase == ChatPhase.Attached }
         compose.onNodeWithTag(Tags.OPEN_LIVE).performClick()
         if (password == null) signIn()
-        waitForPage("location.pathname === '/sessions/${named.id}/live' && document.getElementById('stop').disabled === false")
-        instrumentation.runOnMainSync { activity()!!.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForPage("location.pathname === '/sessions/${named.id}/live' && document.getElementById('stop').disabled === false")
+        pressBack()
         compose.waitUntil(30_000) { app.controller.state.value.web == null }
         compose.onNodeWithTag(Tags.CHAT_INPUT).assertIsDisplayed()
         compose.onNodeWithTag(Tags.BACK).performClick()
@@ -448,37 +440,7 @@ class EndToEndTest {
 
     /** Type `caluWebPassword` into the sign-in page of the web interface. */
     private fun signIn() {
-        waitForPage("!!document.getElementById('password')")
+        compose.waitForPage("!!document.getElementById('password')")
         inPage("document.getElementById('password').value = '$webPassword'; document.querySelector('form button').click()")
-    }
-
-    /** The activity on screen, or null. Called on the main thread. */
-    private fun activity(): ComponentActivity? =
-        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() as? ComponentActivity
-
-    /** Wait up to 30 seconds until [condition], a JavaScript expression, is true in the app's web view. */
-    private fun waitForPage(condition: String) {
-        try {
-            compose.waitUntil(30_000) { inPage(condition) == "true" }
-        } catch (late: Throwable) {
-            throw AssertionError("$condition is not true on ${inPage("location.href + ' ' + document.body.innerText.slice(0, 600)")}", late)
-        }
-    }
-
-    /** Run JavaScript in the app's web view and return its value as JSON; "null" while there is no web view. */
-    private fun inPage(script: String): String {
-        val value = CompletableFuture<String>()
-        instrumentation.runOnMainSync {
-            val view = activity()?.window?.decorView?.let(::webViewIn)
-            if (view == null) value.complete("null") else view.evaluateJavascript(script) { value.complete(it) }
-        }
-        return value.get(30, TimeUnit.SECONDS)
-    }
-
-    /** The first web view in a tree of views, or null. */
-    private fun webViewIn(view: View): WebView? = when (view) {
-        is WebView -> view
-        is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { webViewIn(view.getChildAt(it)) }
-        else -> null
     }
 }
