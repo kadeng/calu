@@ -16,20 +16,26 @@ is rewritten, never appended to, and it is no changelog. The text until 2026-12-
 The full round of tests is done (requirement 154, D391, `test-plan.md` CC), and so are the wishes for the Android app: checker instructions on the
 phone, a lock and a terminal (requirements 155 and 156, D392, `test-plan.md` CD). The owner wants a stable release soon.
 
-calu on this machine is still installed from `1d110eca`. The upgrade needs `sudo calu db migrate` (migration 0022) and the owner's word.
+Everything is on `main` on GitHub, whose checks pass (`d6b2d0a7`), and nothing is half done. The debug APK 0.5.0 is built from it. calu on this
+machine was upgraded to that commit on 2026-12-27, not by an agent. Not known: whether `sudo calu db migrate` ran after it. Migration 0022
+adds two indexes only, so calu works without it and is slower with many steps.
 
 ## Waiting for the owner
 
 1. Q38 (when `claude_session_id` is renamed); whether `src/calu/refindex/lsp.py` and most of `servers.py` can go; whether `/honesty` in the
    terminal client sets the conversation's mode as in the other clients.
 2. The key and the Antigravity login in the container `calu-uitest-4`: an agent was refused their removal. The owner removes them.
-3. Should a mere comment of the edit checker on a file that a command wrote start a new turn, with honesty off (`backlog.md`, E4)?
+3. Should a mere comment of the edit checker on a file that a command wrote start a new turn, with honesty off (`backlog.md`, E4)? Proposed: it
+   waits for the user's next message. And should a test get a mark because a function it calls now writes a file (E9; the rule as written)?
+4. The app's first SSH key is still in `authorized_keys` on this machine, beside the present one. Remove the old line? Restrict the new one to
+   `calu ide`? Then the app has no terminal. Change nothing there without an answer.
+5. GitHub's secret scanning reports a made-up AWS key of the tests (alert 1). The owner closes it, or says how.
 
 Not for this release: the ChatGPT login (Q37); the rest of the dev containers (requirement 148). On hold until the owner says so: folding "edits" and "units" (D359). No PyPI package (D380).
 
 ## Next steps
 
-1. The upgrade of this machine, then the new APK on the owner's phone: nobody has tried the app on a real phone yet.
+1. Ask whether the database was migrated. What the owner finds with the new APK on a real phone comes first: nobody had tried it there.
 2. Install from GitHub once more by the README, in both ways, with a database server that requires TLS (RI1, RI2).
 3. The release itself: a version number, a `v*` tag, the draft on GitHub. Only on the owner's word.
 
@@ -39,4 +45,6 @@ Not for this release: the ChatGPT login (Q37); the rest of the dev containers (r
 - A push to `main` needs the owner's word each time. No force push.
 - Desktops: `calu-uitest-3` runs the scripted server from `~/projects/calu3`. In both desktops bubblewrap can't mount `/proc`, so Claude Code's
   sandbox has to be off there. The root box with TLS and bubblewrap is `calu-rootbox-2`.
+- The worktrees `calu3-agybtw`, `-csharp`, `-cxx`, `-java` and `-release` are clean and merged; they can go. The containers `calu-android-3` and
+  `calu-sshbox-android-3` still run.
 - Not tried by anyone: AWS RDS, arm64, WSL2, the app on a real phone, a session of hours on Antigravity or calu's own agent.
