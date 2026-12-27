@@ -26,7 +26,9 @@
 #      session's steps. Then it starts a third session in ~/phone-project (created if
 #      missing), which is idle after one sentence. Starts `calu web` on port 8810 (8811 with
 #      --password), in place of one an earlier run left there.
-#   5. Runs EndToEndTest in the emulator against the box. The test denies one step of the
+#   5. Restricts the app's key in the box to `calu ide`, first with `restrict,command=...` and then with
+#      `command=...` alone, and runs the test that such a key gets no terminal. Takes that back.
+#      Then runs EndToEndTest in the emulator against the box. The test denies one step of the
 #      first session through the bridge and allows one through the app's list of waiting
 #      steps. In the chat with the second session it allows all three steps and sends a
 #      message, which the session answers. It reviews the changes in that session's directory
@@ -34,6 +36,7 @@
 #      ~/phone-project, writes to it, and reads the history of the session that ran there.
 #      In the web interface it attaches a session and renames it, and it opens the live view from that
 #      session's chat. With --password the app signs in by itself; otherwise the test types the password.
+#      In the Terminal tab it runs a login shell, turns the phone and back, and ends the shell.
 #   6. Reads the decisions back from the box's database.
 #   7. Checks there that the session in ~/phone-project is the one the test started.
 #
@@ -167,16 +170,37 @@ done
 docker exec "$BOX" grep '^calu web on' "/tmp/calu-web-$WEB_PORT.log" ||
     { echo "calu web did not start: $(docker exec "$BOX" cat "/tmp/calu-web-$WEB_PORT.log")" >&2; exit 1; }
 
-# 5. The test. The server's host keys go in as fingerprints, as ssh-keygen prints them.
+# 5. The tests. The server's host keys go in as fingerprints, as ssh-keygen prints them.
 HOSTKEYS="$(docker exec "$BOX" bash -c 'for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$f"; done' \
     | awk '{print $2}' | paste -sd, -)"
-ARGS=(-e class "$TEST" -e caluHost 10.0.2.2 -e caluPort "$PORT" -e caluUser dev
+ARGS=(-e caluHost 10.0.2.2 -e caluPort "$PORT" -e caluUser dev
     -e caluCommand "$COMMAND" -e caluHostKeys "$HOSTKEYS"
     -e caluWebPort "$WEB_PORT" -e caluWebPassword "$WEB_PASSWORD")
 [ -n "$PASSWORD" ] && ARGS+=(-e caluPassword "$PASSWORD")
-OUT="$("$DEV" adb shell am instrument -w "${ARGS[@]}" "$RUNNER" | tr -d '\r')"
-echo "$OUT" | tail -n 12
-grep -q '^OK (6 tests)' <<<"$OUT" || { echo "the end-to-end test failed" >&2; exit 1; }
+
+# Run the test class or method $1 with further options for `am instrument`; it has to report $2 tests.
+instrument() {
+    local class="$1" count="$2" out
+    shift 2
+    out="$("$DEV" adb shell am instrument -w -e class "$class" "${ARGS[@]}" "$@" "$RUNNER" | tr -d '\r')"
+    echo "$out" | tail -n 12
+    grep -qE "^OK \($count tests?\)" <<<"$out" || { echo "the end-to-end test failed" >&2; exit 1; }
+}
+
+#    First with the key restricted to calu in the two ways of authorized_keys, then without.
+options() {
+    docker exec -i -u dev "$BOX" bash -c '
+        key="$(cat)"
+        { grep -vF "$key" ~/.ssh/authorized_keys; printf "%s\n" "$1$key"; } >/tmp/authorized_keys
+        cat /tmp/authorized_keys >~/.ssh/authorized_keys' - "$1" <<<"$KEY"
+}
+trap 'options ""' EXIT
+for line in "restrict,command=\"$COMMAND ide\" " "command=\"$COMMAND ide\" "; do
+    options "$line"
+    instrument "$TEST#aRestrictedKeyGetsNoTerminal" 1 -e caluRestricted true
+done
+options ""
+instrument "$TEST" 8
 
 # 6. The decisions, as the server recorded them.
 DENIED="$(box_sql "SELECT state FROM escalations WHERE note = 'denied by the Android end-to-end test' ORDER BY id DESC LIMIT 1")"

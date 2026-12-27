@@ -1,7 +1,10 @@
 package io.github.kadeng.calu.mobile
 
+import android.app.UiAutomation
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -38,7 +41,9 @@ import io.github.kadeng.calu.mobile.ssh.ChangedHostKey
 import io.github.kadeng.calu.mobile.ssh.SshTarget
 import io.github.kadeng.calu.mobile.ssh.UnknownHostKey
 import io.github.kadeng.calu.mobile.ssh.authorizedKeysLine
+import io.github.kadeng.calu.mobile.terminal.ShellPhase
 import io.github.kadeng.calu.mobile.ui.Tags
+import io.github.kadeng.calu.mobile.ui.TerminalTags
 import io.github.kadeng.calu.state.AssistantItem
 import io.github.kadeng.calu.state.EscalationStatus
 import io.github.kadeng.calu.state.MAIN
@@ -51,6 +56,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -95,7 +101,8 @@ const val START_ANSWER = "Hello from the scripted session."
  * `caluPassword` (the calu user password, for a server that asks for one), `caluWebPort` and
  * `caluWebPassword` (the port and the password of its `calu web`) and `caluHostKeys`
  * (the fingerprints `ssh-keygen -l` prints for the server's host keys, separated by commas;
- * the key the server shows has to be one of them).
+ * the key the server shows has to be one of them), `caluRestricted` ("true" if the server restricts the
+ * app's key to calu; then [aRestrictedKeyGetsNoTerminal] runs instead of [aLoginShellRunsInTheTerminalTab]).
  *
  * The tests use the app's own key in the phone's key store. [reportThePublicKey] writes its
  * public half to the instrumentation's status, where the script reads it to install it on
@@ -116,6 +123,8 @@ const val START_ANSWER = "Hello from the scripted session."
  *   session that ran there.
  * - [theWebInterfaceSignsInAttachesASessionAndNamesIt] names the first session of the web interface's list
  *   [WEB_NAME].
+ * - [aLoginShellRunsInTheTerminalTab] turns the phone and back, replaces the content of its clipboard, and
+ *   runs programs on the server that change nothing there.
  * - The tests of the screens first end the app's connection and delete the app's saved
  *   settings: the server, the trusted host keys, the mute, the remembered password. The
  *   settings they enter stay afterwards.
@@ -134,6 +143,7 @@ class EndToEndTest {
     private val webPort: String = arguments.getString("caluWebPort") ?: ""
     private val webPassword: String = arguments.getString("caluWebPassword") ?: ""
     private val password: String? = arguments.getString("caluPassword")
+    private val restricted: Boolean = arguments.getString("caluRestricted") == "true"
     private val hostKeys: List<String>? = arguments.getString("caluHostKeys")?.split(',')
 
     /** Write the app's public key line to the instrumentation's status; the first call creates the key. */
@@ -444,6 +454,138 @@ class EndToEndTest {
         compose.onNodeWithTag(Tags.CHAT_INPUT).assertIsDisplayed()
         compose.onNodeWithTag(Tags.BACK).performClick()
         compose.waitUntil(30_000) { compose.onAllNodesWithTag(Tags.TAB_SETTINGS).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /**
+     * The Terminal tab with a real login shell of the SSH user: the size of the terminal before, during
+     * and after a turn of the phone, umlauts and wide characters, a full-screen program (`less`), Ctrl-C,
+     * `exit` and a new shell. The shell starts with the tab and not before.
+     */
+    @Test
+    fun aLoginShellRunsInTheTerminalTab() {
+        assumeFalse("the key is restricted", restricted)
+        connected { app ->
+            fun phase() = app.controller.terminal.state.value.phase
+            fun text() = terminalText(app.controller)
+            fun waitFor(what: Regex) = try {
+                compose.waitUntil(20_000) { what.containsMatchIn(text()) }
+            } catch (late: Throwable) {
+                throw AssertionError("$what is not in the terminal:\n${text().takeLast(2_000)}", late)
+            }
+            fun type(line: String) {
+                instrumentation.sendStringSync(line)
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
+            }
+            fun tap(key: String) {
+                compose.onNodeWithTag(TerminalTags.key(key)).performScrollTo().performClick()
+            }
+            /** What `stty size` says, as rows and columns; [name] marks this call's answer. */
+            fun size(name: String): Pair<Int, Int> {
+                type("echo $name $(stty size)")
+                val answer = Regex("""(?m)^$name (\d+) (\d+)""")
+                waitFor(answer)
+                val (rows, columns) = answer.find(text())!!.destructured
+                return rows.toInt() to columns.toInt()
+            }
+
+            assertEquals(ShellPhase.NotStarted, phase())
+            compose.onNodeWithTag(Tags.TAB_TERMINAL).performClick()
+            compose.waitUntil(30_000) { phase() == ShellPhase.Running }
+            waitFor(Regex("""\$ ?$"""))
+
+            val (rows, columns) = size("upright")
+            instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_90)
+            try {
+                compose.waitUntil(20_000) { orientation() == Configuration.ORIENTATION_LANDSCAPE }
+                compose.waitUntil(20_000) { compose.onAllNodesWithTag(TerminalTags.KEYS).fetchSemanticsNodes().isNotEmpty() }
+                Thread.sleep(1_000) // the new size is on its way to the server
+                val (flatRows, wideColumns) = size("turned")
+                assertTrue("$rows x $columns upright, $flatRows x $wideColumns turned", flatRows < rows && wideColumns > columns)
+            } finally {
+                instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
+            }
+            compose.waitUntil(20_000) { orientation() == Configuration.ORIENTATION_PORTRAIT }
+            compose.waitUntil(20_000) { compose.onAllNodesWithTag(TerminalTags.KEYS).fetchSemanticsNodes().isNotEmpty() }
+            Thread.sleep(1_000)
+            assertEquals(rows to columns, size("back"))
+
+            // The box sets no locale for a login through SSH, and a shell without one counts bytes for characters.
+            type("export LC_ALL=C.UTF-8")
+            // Pasted, because a hardware keyboard has no key for these.
+            instrumentation.runOnMainSync { app.controller.terminal.paste("echo 'Grüße, 你好 🙂' | wc -m") }
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
+            waitFor(Regex("""Grüße, 你好 🙂' \| wc -m\s+12\s"""))
+
+            // A full-screen program: the next page, and the shell's screen is back after it.
+            type("seq 1 500 | less")
+            waitFor(Regex("""(?m)^${rows - 1}$"""))
+            tap("PgDn")
+            waitFor(Regex("""(?m)^${2 * (rows - 1)}$"""))
+            instrumentation.sendStringSync("q")
+            waitFor(Regex("""(?m)^back $rows $columns"""))
+
+            // Ctrl-C ends a program that would run for longer than the test waits.
+            type("sleep 300; echo not reached")
+            tap("Ctrl")
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_C)
+            type("echo $((40+2)) after")
+            waitFor(Regex("""(?m)^42 after"""))
+            assertFalse(Regex("(?m)^not reached").containsMatchIn(text()))
+
+            // What is no text can switch the terminal into any mode and make it answer. `reset` ends that; Ctrl-C
+            // takes the answers off the shell's line.
+            type("head -c 300000 /dev/urandom; sleep 1; reset")
+            Thread.sleep(8_000)
+            tap("Ctrl")
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_C)
+            type("reset; echo $((40+3)) readable")
+            // Not at the start of a line: a long line before the reset can go on in the first line after it.
+            waitFor(Regex("43 readable"))
+
+            type("exit")
+            compose.waitUntil(20_000) { phase() is ShellPhase.Ended }
+            compose.onNodeWithTag(TerminalTags.STATUS).assertTextEquals("The shell has ended.")
+            assertTrue("43 readable" in text())
+            compose.onNodeWithTag(TerminalTags.NEW_SHELL).performClick()
+            compose.waitUntil(30_000) { phase() == ShellPhase.Running }
+            type("echo $((50+5)) again")
+            waitFor(Regex("""(?m)^55 again"""))
+        }
+    }
+
+    /**
+     * A key that the server restricts to calu, as the README recommends as an option (`caluRestricted`): the
+     * Terminal tab says so, and the rest of the app goes on. If the key's line has a `command` only, the
+     * server does open a terminal, with calu's bridge in it; the app sees that after the first line.
+     */
+    @Test
+    fun aRestrictedKeyGetsNoTerminal() {
+        assumeTrue("the key is not restricted (caluRestricted)", restricted)
+        connected { app ->
+            fun phase() = app.controller.terminal.state.value.phase
+            compose.onNodeWithTag(Tags.TAB_TERMINAL).performClick()
+            compose.waitUntil(30_000) { phase() == ShellPhase.Running || phase() == ShellPhase.Restricted }
+            if (phase() == ShellPhase.Running) {
+                instrumentation.sendStringSync("ls")
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
+            }
+            compose.waitUntil(30_000) { phase() == ShellPhase.Restricted }
+            compose.onNodeWithTag(TerminalTags.STATUS).assertIsDisplayed()
+
+            // The lists come over the same connection.
+            val message = app.controller.state.value.message
+            compose.onNodeWithTag(Tags.TAB_SESSIONS).performClick()
+            compose.waitUntil(30_000) { !app.controller.state.value.busy }
+            assertTrue(app.controller.state.value.link is Link.Online)
+            assertEquals(message, app.controller.state.value.message)
+        }
+    }
+
+    /** How the phone is held, as `Configuration.orientation` says it. */
+    private fun orientation(): Int {
+        var orientation = Configuration.ORIENTATION_UNDEFINED
+        instrumentation.runOnMainSync { activity()?.let { orientation = it.resources.configuration.orientation } }
+        return orientation
     }
 
     /** Type `caluWebPassword` into the sign-in page of the web interface. */
