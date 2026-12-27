@@ -932,7 +932,10 @@ async def test_a_value_changed_on_both_sides_is_refused_and_a_second_save_stores
                 "honesty.mode": ["track"],
             }
             refused = await client.post("/settings", data=mine)
-            assert refused.text.count("changed by someone else meanwhile") == 2
+            # Each reason stands at its field and once more in the message at the top.
+            top, fields = refused.text.split("Nothing you typed is lost:")[1].split("</div>", 1)
+            assert top.count("changed by someone else meanwhile") == 2
+            assert fields.count("changed by someone else meanwhile") == 2
             stored = await admin.settings(db)
             assert stored["arc"] == {"backlog": 50}, "the other person's value stands"
             assert stored["traces"]["redactor_instructions"] == "# Somebody else's\n"
