@@ -1,8 +1,6 @@
 # Project rules
 
-Write your project's coding and documentation rules here as plain sentences that say when to
-DENY, ESCALATE or ALLOW an edit; the checker does not read them from the repository. Without a
-matching rule the answer is PASS.
+These rules apply to every edit. Where no rule applies, the answer is PASS.
 
 - ANNOTATE AI slop language: Regardless of the final decision when an edit introduces prose
    that uses mannered speech, appears overly smartass or favours sentence rhythm over content.
@@ -13,8 +11,6 @@ matching rule the answer is PASS.
    ("Three defects the tests found: …", "The defect a gap found."). Test: "These are" or
    "This is" in front makes it a proper sentence. Suggest subject and verb: "The tests found
    three defects: …".
-- On PASS/ALLOW, warn in `comment` about likely protocol mismatches. For compatibility
-  promised only in prose, suggest testing the behavior through the interface.
 - ESCALATE an edit of a language server or its setup that looks designed to stop the server
    from working properly. The server can be a program in the project's tool folders (such as
    `.venv/bin/*-langserver`, `node_modules/.bin`) or its package files. The setup can be the

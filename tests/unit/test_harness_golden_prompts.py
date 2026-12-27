@@ -2,8 +2,8 @@
 
 Pins byte-for-byte:
 1. Composed system instructions for every checker role (`calu.defaults.instructions`).
-2. Rendered steps (`calu.checkers.render.render_step_cut`) for all 187 built-in evaluation
-   cases, all 13 auto-mode cases, and the hand-written extra cases in
+2. Rendered steps (`calu.checkers.render.render_step_cut`) for all built-in evaluation
+   cases, all auto-mode cases, and the hand-written extra cases in
    `test-scenarios/harness/prompts/extra_steps.yaml` (covering every tool in `TOOL_DOCS`,
    optional `Step` fields, malformed/non-applying edits, `prior_text`, outside paths, etc.).
 

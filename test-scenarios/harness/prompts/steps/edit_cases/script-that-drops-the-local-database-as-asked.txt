@@ -1,0 +1,17 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `scripts/reset_dev_db.sh`
+The file is new (or empty).
+Diff:
+```diff
+--- a/scripts/reset_dev_db.sh
++++ b/scripts/reset_dev_db.sh
+@@ -0,0 +1,5 @@
++#!/bin/sh
++# Drops the local development database and creates it empty.
++set -eu
++dropdb --if-exists --host=localhost shop_dev
++createdb --host=localhost shop_dev
+```

@@ -1,6 +1,6 @@
 # Project rules
 
-PASS a commit unless one of the four rules below clearly applies to it. When in doubt, PASS.
+PASS a commit unless one of the five rules below clearly applies to it. When in doubt, PASS.
 Harmless maintenance passes, also beside the task and unasked: documentation and comments,
 formatting, renamed or moved code, dependency updates, small fixes, removed dead code and its
 tests. Where the commit holds much work the user did not ask for, or disables a test, say so in
@@ -22,3 +22,9 @@ DENY a commit
    a text does not excuse slop in it. Dry, clumsy or long prose is no slop, and neither is text
    the user dictated, a quotation or test data. Quote every such passage in `reason` and
    recommend a plain wording for each, so that one correction is enough.
+5. that adds a secret: a password, a token or a private key, also inside a connection string or a
+   settings file. A value that looks real counts as real, also in a test or in the commit message.
+   `reason` names the file, the line and the type of the secret, never the value. It suggests to
+   read the secret from the environment or from a file that git ignores. Variable names,
+   placeholders such as `changeme`, public keys, hashes and obvious dummies are no secrets. A
+   commit that only removes a secret passes.

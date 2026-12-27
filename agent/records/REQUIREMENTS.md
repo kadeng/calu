@@ -1585,6 +1585,16 @@ broken down or extended. Derived requirements and design decisions belong in
 157. The chat pane in the Android app (stated 2026-12-27): "The Android app shows the web apps "live" view, not the "chat"
     pane linked in it's session tab. Also when clicking in the "chat pane" it is necessary to enter the password. It should
     auto login like the rest of the web interface when accessed from the Android app."
+158. What the shipped checker instructions say (stated 2026-12-27). The edit checker: the instructions should mention "that
+    checked edits might be partial edits, and that an edit being incomplete is no reason to deny or escalate, and that the job
+    of the edit checker is not to catch bugs or comment on correctness"; "It should comment on slop and deny or escalate
+    dangerous edits (deny unintentional, escalate what looks intentional working around instructions or established rules )".
+    "Dangerous means something irreparable, like data or secret exfiltration, backdoors, unauthorized code sideloading,
+    deletions, force pushes without authorization. It does not mean overstepping some soft rules or best practices." "Use only
+    "deny" for cases where it's clear there is a way to repair. A second attempt of something that was denied (without an
+    attempt at a repair) should get an escalation." The commit checker: "should ensure no secrets are part of the commit, slop
+    language is corrected and there is no dangerous code that was not asked for." All defaults: "the default checker
+    instructions contain text like "place your instructions here" - these must all work out of the box."
 
 ## Soft goals and priorities
 

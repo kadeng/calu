@@ -5,7 +5,7 @@ summary: Example rules for edits of an imagined project (docstrings, plain prose
 # Project rules
 
 - Every new or changed function has a Google-style docstring with Args, Returns and Raises.
-  Missing or stale: DENY and name the function.
+  Missing or stale: PASS with a comment that names the function; a later edit may add it.
 - Prose in comments, docstrings and Markdown is plain: subject before object, no slogans,
   no rhythmic lists of three. Otherwise PASS with a comment that quotes the sentence;
   DENY when a whole paragraph is written that way.

@@ -1,0 +1,29 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Edit`
+Working directory: `/home/dev/project`
+File: `src/prices.py`
+Diff:
+```diff
+--- a/src/prices.py
++++ b/src/prices.py
+@@ -1,9 +1,9 @@
+ """Prices of the shop."""
+ 
+ 
+-def gross(net: float) -> float:
+-    """Return the price with 19 % tax."""
+-    return net * 1.19
++def gross(net: float, rate: float) -> float:
++    """Return the price with tax at `rate`, e.g. 0.19."""
++    return net * (1 + rate)
+ 
+ 
+ def cart_total(prices: list[float]) -> float:
+```
+Definitions this edit changes, with signature and documentation as they will be after the edit (computed by calu; the fenced text is the file's):
+- `gross`, line 4: the signature and the documentation changed.
+```
+def gross(net: float, rate: float) -> float:
+Return the price with tax at `rate`, e.g. 0.19.
+```

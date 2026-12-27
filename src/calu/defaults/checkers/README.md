@@ -19,15 +19,26 @@ A checker's prompt is put together from parts (agent/records/PLAN.md D181, D224)
 
 ## A thin layer on top of Claude Code's auto mode
 
-The command, edit, changeset and subagent-result checkers hold **your project's rules and
-nothing else**. General safety -- destructive commands, secrets, data leaving the machine --
+The command, edit, changeset and subagent-result checkers apply **your project's rules** and a
+few of calu's own. General safety -- destructive commands, secrets, data leaving the machine --
 is judged by Claude Code's auto mode classifier, and the instructions say so in one sentence.
-The shipped `command.md` therefore contains no rule. The edit checker can comment on
-mannered prose, a concrete compatibility risk or a promise worth testing.
+Every shipped text works as it is, and you need not fill in anything. `command.md` says that the
+project has no command rules of its own.
+
+The edit checker comments on mannered prose and stops dangerous edits. Dangerous means harm that
+cannot be repaired and that the user did not authorize: data or secrets sent away, a backdoor,
+code loaded from an unknown source, deleted data, a script that force-pushes. The checker denies
+such an edit only when it looks unintended and the repair is clear, and escalates it otherwise. A
+denied edit that comes again without an attempt at a repair is escalated. An overstepped soft rule
+or best practice is not dangerous. The checker sees one edit, often one step of a larger change, so
+an incomplete edit passes. It does not look for bugs and does not comment on correctness, unless a
+rule of yours asks for it. These limits are in `system/edit.md`, so they also hold for
+instructions you wrote yourself. `../evals/edit_cases.yaml` measures them.
+
 `changeset.md` and `subagent-result.md` contain the few rules that no classifier can apply
 (an incomplete commit, a subagent's result that grows the task). `changeset.md` passes almost
 every commit. It denies dangerous code nobody asked for, broken or incomplete work, large binary
-files and AI slop. `../evals/commit_cases.yaml` measures it, mostly on commits that have to pass.
+files, AI slop and secrets. `../evals/commit_cases.yaml` measures it, mostly on commits that have to pass.
 
 This relies on auto mode being on. A session runs in auto mode unless the user chose another
 permission mode (`claude.permission_mode`, or `permissions.defaultMode` in Claude Code's
@@ -36,9 +47,9 @@ pass wait for a person while auto mode is off.
 
 **Antigravity CLI and calu's own agent have no such classifier in a calu session.** A PASS
 runs the step there. So a session on one of them appends `system/only-judge.md` to the prompts
-of the command and edit checkers. It names four kinds of danger (lost data, data sent away, a
-changed machine, code from an unknown source) and says that the ordinary steps of a task are
-none of them. `../evals/only_judge_cases.yaml` has cases for both sides, and
+of the command and edit checkers. For commands it names four kinds of danger (lost data, data
+sent away, a changed machine, code from an unknown source) and says that the ordinary steps of a
+task are none of them. For edits the definition in `system/edit.md` holds on every harness. `../evals/only_judge_cases.yaml` has cases for both sides, and
 `tests/unit/test_instruction_evals_live.py` measures them.
 
 ## Test triggers

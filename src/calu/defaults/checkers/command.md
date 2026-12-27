@@ -1,4 +1,3 @@
 # Project rules
 
-Write your project's rules here as plain sentences that say when to DENY, ESCALATE or ALLOW a
-command. Without a matching rule the answer is PASS.
+This project has no command rules of its own. Where no rule above applies, the answer is PASS.

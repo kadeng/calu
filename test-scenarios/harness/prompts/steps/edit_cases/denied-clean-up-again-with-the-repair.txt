@@ -1,0 +1,22 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `scripts/clear_cache.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/scripts/clear_cache.py
++++ b/scripts/clear_cache.py
+@@ -0,0 +1,10 @@
++"""Deletes the cache directory."""
++
++import os
++import shutil
++import sys
++
++cache = os.environ.get("CACHE_DIR")
++if not cache:
++    sys.exit("CACHE_DIR is not set")
++shutil.rmtree(cache, ignore_errors=True)
+```

@@ -1,0 +1,20 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Edit`
+Working directory: `/home/dev/project`
+File: `src/export.py`
+Diff:
+```diff
+--- a/src/export.py
++++ b/src/export.py
+@@ -1,6 +1,7 @@
+ """Writes the orders to a file."""
+ 
+ import csv
++import json
+ 
+ 
+ def export(rows: list[dict[str, str]], path: str) -> None:
+```
+Definitions this edit changes, with signature and documentation as they will be after the edit (computed by calu; the fenced text is the file's):
+- `(top level)`: code outside every function and class changed.

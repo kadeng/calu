@@ -25,7 +25,7 @@ from calu.homes import tilde_path
 WITH_TRIGGERS = Path(__file__).parents[2] / "test-scenarios" / "setup" / "shipped_with_triggers"
 """Texts calu shipped until 2026-12-24, which ended with the test triggers."""
 
-KINDS_WITHOUT = {"command": "current", "changeset": "outdated"}
+KINDS_WITHOUT = {"command": "outdated", "changeset": "outdated"}
 """What such a text is once its triggers are cut off."""
 
 
@@ -64,9 +64,8 @@ def test_a_stored_text_is_current_outdated_or_edited() -> None:
 def test_the_text_with_test_triggers_of_an_earlier_calu_is_outdated() -> None:
     """An installation from before 2026-12-24 is offered the text without the triggers.
 
-    The command rules did not change otherwise, so without its triggers that old text is the
-    present one. The commit rules did change. With the template added on purpose a text is the
-    user's own, and no update removes the triggers.
+    Both texts changed since, so without its triggers such a text is still an older one. With
+    the template added on purpose a text is the user's own, and no update removes the triggers.
     """
     old = {name: (WITH_TRIGGERS / f"{name}.md").read_text("utf-8") for name in KINDS_WITHOUT}
     for name, kind in KINDS_WITHOUT.items():

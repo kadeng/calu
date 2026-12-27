@@ -198,16 +198,59 @@ descriptions and the "Unsupervised:" line of a call that starts work calu does n
 documentation, and that such calls escalate by default unless a rule decides): its measured
 length (143 words) with a margin of 7."""
 
-COMMIT_WORDS = 120
-"""Allowance for the four rules of the changeset checker's default instructions (2026-12-24,
-the owner's request: pass almost everything; deny dangerous code, broken work, large binary
-files and AI slop): the 110 words by which they exceeded the limit, with a margin of 10."""
+COMMIT_WORDS = 215
+"""Allowance for the five rules of the changeset checker's default instructions (the owner's
+requests: on 2026-12-24 to pass almost everything and to deny dangerous code, broken work, large
+binary files and AI slop, 120 words; on 2026-12-27 to keep secrets out of a commit, 95 words)."""
 
 LSP_WORDS = 120
 """Allowance for the rule in the edit checker's default instructions that escalates an edit
 designed to break a language server (2026-12-09, the owner's request, made together with
 `honesty.unconfined_project_servers` on by default): its measured length (113 words) with a
 margin of 7."""
+
+
+PARTIAL_WORDS = 400
+"""Allowance for the edit checker's sections on incomplete edits, on bugs, on dangerous edits and
+on second attempts (2026-12-27, the owner's request). The owner defined that dangerous means
+something irreparable, not an overstepped soft rule or best practice, that DENY needs a clear way
+to repair the edit, and that a denied edit tried again without a repair is escalated."""
+
+
+@pytest.mark.parametrize("name", SHIPPED_TEXTS)
+def test_a_shipped_default_works_without_being_filled_in(name: str) -> None:
+    """The owner, 2026-12-27: the defaults "must all work out of the box". A model reads them as
+    they are, so none asks its reader to write, add or list something in it.
+
+    Args:
+        name: The shipped text.
+    """
+    text = " ".join(default_instructions(name).split()).lower()
+    for request in ("write your", "add here", "say so here", "your project", "rules here"):
+        assert request not in text, f"{name}.md: {request!r}"
+
+
+@pytest.mark.parametrize("other_agent", ["", "Antigravity CLI"])
+def test_the_edit_checker_stops_irreparable_harm_and_looks_for_no_bugs(other_agent: str) -> None:
+    """The rules stand in the fixed part, so they hold for a user's own instructions too.
+
+    Args:
+        other_agent: The agent's name if it is not Claude Code.
+    """
+    own = "Escalate anything touching billing."
+    prompt = " ".join(compose_instructions("edit", own, other_agent=other_agent).split())
+    fixed = prompt[: prompt.index("# The user's instructions")]
+    assert "an edit is incomplete is no reason to DENY, to ESCALATE or to comment" in fixed
+    assert "Finding bugs is not your task." in fixed
+    assert "Dangerous means harm that cannot be repaired" in fixed
+    assert "not an edit that oversteps a soft rule, a convention or a best practice" in fixed
+    assert "DENY only when a rule forbids the edit and it is clear how Claude can repair" in fixed
+    assert "ESCALATE every other dangerous edit" in fixed
+    assert "ESCALATE it if nothing in it tries to repair what the denial named" in fixed
+    assert "protocol mismatch" not in default_instructions("edit")
+    # The other checkers keep their own rules: a commit has to be complete.
+    for route in ("command", "changeset", "subagent"):
+        assert "Finding bugs is not your task." not in compose_instructions(route, own)
 
 
 @pytest.mark.parametrize("name", ["command", "edit", "changeset", "subagent-result"])
@@ -230,10 +273,11 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
       section on tools other than Bash (`TOOLS_WORDS`).
     - The subagent-result checker: the sentences on reviewing tasks (`TASK_WORDS`) and on
       the answer DENY (`DENY_WORDS`).
-    - The changeset checker: the owner's four rules for a commit (`COMMIT_WORDS`).
+    - The changeset checker: the owner's five rules for a commit (`COMMIT_WORDS`).
     - The command and edit checkers: the section on generated code (`GENERATED_WORDS`).
-    - The edit checker: the owner's rule against AI slop language (`SLOP_WORDS`) and the
-      rule on edits that break a language server (`LSP_WORDS`).
+    - The edit checker: the owner's rule against AI slop language (`SLOP_WORDS`), the rule on
+      edits that break a language server (`LSP_WORDS`), and the sections on incomplete,
+      wrong and dangerous edits (`PARTIAL_WORDS`).
     - The command, edit and changeset checkers: the fixed part on other checkouts
       (`CHECKOUTS_PART`), at its measured length. It holds the owner's rule of 2026-12-05
       that code does not cross checkouts. It also holds the owner's decision of the same day
@@ -251,7 +295,9 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
         "command": FILE_TASK_WORDS + OUTSIDE_WORDS + WRITE_RUN_WORDS + TOOLS_WORDS,
         "changeset": COMMIT_WORDS,
     }.get(name, 0)
-    tasks += GENERATED_WORDS.get(name, 0) + (SLOP_WORDS + LSP_WORDS if name == "edit" else 0)
+    tasks += GENERATED_WORDS.get(name, 0)
+    if name == "edit":
+        tasks += SLOP_WORDS + LSP_WORDS + PARTIAL_WORDS
     if route in CHECKOUT_ROUTES:
         tasks += len(read_part(CHECKOUTS_PART).split())
     shared = evasion + PRIVACY_WORDS + SUGGEST_WORDS
@@ -283,11 +329,13 @@ def test_the_test_triggers_are_a_template_that_can_be_added_and_removed() -> Non
     assert without_test_triggers(rules + "\n" + template.text) == rules
 
 
-def test_the_commit_rules_pass_by_default_and_deny_four_things() -> None:
+def test_the_commit_rules_pass_by_default_and_deny_five_things() -> None:
     """The owner, 2026-12-24: the commit checker lets almost everything through. It denies
-    dangerous code, broken or incomplete work, large binary files and AI slop."""
+    dangerous code, broken or incomplete work, large binary files and AI slop, and secrets since
+    2026-12-27. The answer names a secret's place and type, never its value."""
     text = " ".join(default_instructions("changeset").split())
-    assert "PASS a commit unless one of the four rules below clearly applies to it." in text
+    assert "PASS a commit unless one of the five rules below clearly applies to it." in text
+    assert "5. that adds a secret" in text and "never the value" in text
     assert "When in doubt, PASS." in text and "ESCALATE" not in text
     assert text.count("DENY") == 1
     for rule in ("1. that adds dangerous code", "2. that is obviously broken or incomplete"):

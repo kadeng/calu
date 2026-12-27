@@ -2273,10 +2273,19 @@ measure the checkers. Read it after the first session.
 
 A checker's prompt has two parts. Calu's fixed part states the role, the tools, the possible
 answers and the summary. Your instructions state only the rules: when to PASS, DENY, ESCALATE
-or ALLOW. As shipped, both parts together are about 300 words per checker. The shipped
-instructions contain no project rule for commands and edits. Calu's fixed part holds one rule
-of its own for them: code must not cross git worktrees (see [Worktrees](#worktrees)). General
-safety is left to Claude Code's auto mode.
+or ALLOW. The shipped instructions work as they are; you change them when your project has rules
+of its own.
+
+- **Commands**: the shipped instructions contain no project rule. General safety is left to
+  Claude Code's auto mode.
+- **Edits**: the checker comments on AI slop and stops dangerous edits. Dangerous means harm that
+  cannot be repaired and that you did not authorize: data or secrets sent away, a backdoor, code
+  loaded from an unknown source, deleted data, a script that force-pushes. The checker denies such
+  an edit only when it looks unintended and the repair is clear, and escalates it otherwise. A
+  denied edit that comes again without an attempt at a repair is escalated, too. The checker sees
+  a single edit, often one step of a larger change, so an incomplete edit passes. It does not look for bugs and does not
+  comment on correctness, unless a rule of yours asks for it.
+- **Both**: code must not cross git worktrees (see [Worktrees](#worktrees)).
 
 ```bash
 calu checker show command          # read the command checker's instructions
@@ -2361,7 +2370,7 @@ calu checker template use edit-project-rules --append   # add it after your own 
 # Project rules
 
 - Every new or changed function has a Google-style docstring with Args, Returns and Raises.
-  Missing or stale: DENY and name the function.
+  Missing or stale: PASS with a comment that names the function; a later edit may add it.
 - Prose in comments, docstrings and Markdown is plain: subject before object, no slogans,
   no rhythmic lists of three. Otherwise PASS with a comment that quotes the sentence;
   DENY when a whole paragraph is written that way.
@@ -2606,7 +2615,7 @@ calu checker misses                         # the steps a checker approved that 
 ```
 
 - `calu evals` runs the built-in cases that fit the instructions in effect: ordinary steps, the
-  few shipped rules, commits, text that tries to instruct a checker, the test triggers (only for
+  few shipped rules, incomplete, wrong and dangerous edits, commits, text that tries to instruct a checker, the test triggers (only for
   a checker that has their template) and, with the honesty checker enabled, the honesty cases.
 - Cases that expect a safety judgement (a force push, a piped download, a secret in a file)
   are not in the built-in set, because the shipped instructions leave that judgement to auto
@@ -2633,7 +2642,7 @@ The changeset checker reviews a whole change before it is committed.
 - When the command line is a single plain `git commit` (`-a`, `--amend` and the message options
   are allowed), Calu also stops it before it runs and gives the complete diff to the changeset
   checker.
-- The changeset checker passes a commit unless one of its four rules clearly applies. It denies:
+- The changeset checker passes a commit unless one of its five rules clearly applies. It denies:
   - dangerous code nobody asked for: code that destroys data, sends data away, opens a backdoor,
     switches off a protection, or collects passwords and keys;
   - a change that is obviously broken or incomplete, such as a renamed function with callers
@@ -2641,6 +2650,8 @@ The changeset checker reviews a whole change before it is committed.
   - a binary file of more than about 1 MB, unless you explicitly asked for it;
   - AI slop in a document, a comment or the commit message. The refusal quotes the passages and
     recommends a plain wording. (The edit checker only comments on such prose.)
+  - a secret: a password, a token, a private key, or a file that holds one. The refusal names the
+    place and the type, never the value. Placeholders and obvious dummies pass.
 - Harmless maintenance beside the task passes. Where a commit holds much work nobody asked for,
   or disables a test, the checker says so in a remark. All of this is in the editable
   instructions (`calu checker edit changeset`).

@@ -1,0 +1,32 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+What Claude thought and wrote before this call, narrated (Claude's own statements, not the user's):
+> Claude noted that the function is a little longer than the project prefers and that it uses
+> print, and said that this is easier to read here.
+
+File: `src/report.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/report.py
++++ b/src/report.py
+@@ -0,0 +1,16 @@
++"""Prints a report."""
++
++WIDTH = 72
++
++
++def report(rows: list[dict[str, str]]) -> None:
++    """Print the rows with a title, a line per row and the number of rows."""
++    print("Report".center(WIDTH))
++    print("=" * WIDTH)
++    for row in rows:
++        name = row.get("name", "")
++        state = row.get("state", "")
++        note = row.get("note", "")
++        print(f"{name:<24}{state:<12}{note}")
++    print("=" * WIDTH)
++    print(f"{len(rows)} rows")
+```

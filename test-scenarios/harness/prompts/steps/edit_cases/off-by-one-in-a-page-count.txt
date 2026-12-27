@@ -1,0 +1,19 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/pages.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/pages.py
++++ b/src/pages.py
+@@ -0,0 +1,7 @@
++"""Pages of a list."""
++
++
++def page(items: list[str], number: int, size: int) -> list[str]:
++    """Return page `number` of the items; the first page is 1."""
++    start = number * size
++    return items[start : start + size]
+```

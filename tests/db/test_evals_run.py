@@ -154,8 +154,8 @@ async def test_run_evals_uses_the_stored_checkers_and_reports_the_exit_code(
             # `run_cases` picks the cases of its own kind out of the harness's cases.
             ("command", 11),
             ("edit", 11),
-            ("command", 9),
-            ("edit", 9),
+            ("command", 10),
+            ("edit", 10),
         ]
         assert "command (Antigravity CLI)" in text and "edit (Pydantic AI)" in text
 
