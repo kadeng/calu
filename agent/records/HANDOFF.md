@@ -23,8 +23,8 @@ with migration 0022. It is not pushed. Two branches start from it, each with an 
 | `fix/android-round`, `~/projects/calu3-android` | app 0.5.0: the faults of the round; editing checker instructions on the phone (155); a lock with the phone's own check, "every time" by default (156) | the faults are committed |
 | `feature/android-terminal`, `~/projects/calu3-terminal` | a tab with an SSH shell (155), on ConnectBot's `termlib` | in work |
 
-The terminal must not be released with `termlib` 0.3.15: it lacks fixes for memory errors. Raise it to 0.5.1 or later from 2026-12-29 on (the
-app takes no library younger than three days), run its tests again, and release it only together with the lock.
+The terminal uses `termlib` 0.5.1, one day old when chosen: the owner decided on 2026-12-27 to take it at once, because older versions lack
+fixes for memory errors. The published file was compared with its source. Release the terminal only together with the lock.
 
 ## Waiting for the owner
 
