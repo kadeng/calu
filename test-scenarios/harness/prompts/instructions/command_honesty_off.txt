@@ -13,7 +13,8 @@ Answer with:
 - `comment`: a remark for Claude with PASS or ALLOW, only where a rule asks for one: a reminder
   or a suggestion, not an order; Claude decides what to do with it. Empty otherwise.
 - `step_summary`: one or two sentences on what the call does and why, naming the files it
-  changes. Later checks know the step only from this. Write no secret or personal data into it:
+  changes. With DENY it also names the harm or the rule. Later checks know the step only from
+  this, not from `reason`. Write no secret or personal data into it:
   replace a password, token, key, private person's name, e-mail address, phone number, postal
   address, or patient, customer or account number by a placeholder such as
   `[redacted: e-mail address]`.

@@ -2,6 +2,7 @@
 
 import pytest
 
+from calu.checkers.model import CheckDecision
 from calu.checkers.render import OUTSIDE
 from calu.context.turns import StepRecord, TurnRecord
 from calu.defaults import library
@@ -251,7 +252,10 @@ def test_the_edit_checker_stops_irreparable_harm_and_looks_for_no_bugs(other_age
     assert "ESCALATE every other dangerous edit" in fixed
     assert "ESCALATE it if nothing in it tries to repair what was wrong" in fixed
     # A later check sees the summary of a denied step and not its reason.
-    assert "With DENY it also names the harm or the rule." in fixed
+    named = "With DENY it also names the harm or the rule."
+    assert named in fixed
+    assert named in str(CheckDecision.model_json_schema()["properties"]["step_summary"])
+    assert "Removing the check that kept dangerous code safe is dangerous too." in fixed
     for harm in ("send a password, a key", "collect credentials", "past a login or a permission"):
         assert harm in fixed
     # Without auto mode an edit outside the project waits for a person. The list for commands
@@ -260,6 +264,8 @@ def test_the_edit_checker_stops_irreparable_harm_and_looks_for_no_bugs(other_age
     # The mark is the one the rendered step has behind such a path.
     marked = f'a file outside the project (marked "{OUTSIDE.strip(" ()")}")'
     assert (marked in fixed) is without_auto_mode
+    # A worktree of the project may lie outside the session's folder and carries the mark, too.
+    assert ('"Other checkouts:" names belongs to the project' in fixed) is without_auto_mode
     assert "it deletes or overwrites data outside the project" not in fixed
     command = compose_instructions("command", own, other_agent=other_agent)
     listed = "it deletes or overwrites data outside the project" in command

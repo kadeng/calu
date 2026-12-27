@@ -27,7 +27,7 @@ The shipped checker instructions are measured against the shipped evaluation cas
 `tests/unit/test_instruction_evals_live.py` (marker `live`; it calls the model for
 every case): the honesty checker on 53 labelled edits, the honesty reviewer on 14
 batches of files, the four short checkers on their rules and on the template of test triggers, the
-edit checker on 21 incomplete, wrong and dangerous edits, with and without auto mode behind it,
+edit checker on 22 incomplete, wrong and dangerous edits, with and without auto mode behind it,
 three times each, and the command and edit checkers of a harness without a safety judge of its own
 on 23 steps, three times each. The limits of the edit checker's test allow one wrong answer in ten.
 They are a choice until a run has measured them. Run it after a change to a file of `src/calu/defaults/checkers/`, with the model

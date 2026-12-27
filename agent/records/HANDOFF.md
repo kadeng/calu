@@ -22,7 +22,9 @@ without a user password. A restart of `calu web` under the open pane was tried i
 
 The shipped instructions of the edit and commit checkers changed (requirement 158, D394), not pushed either. Their evaluation with a real model
 (`tests/unit/test_instruction_evals_live.py`) has not run: the owner gets an estimate of the cost first. calu2, an agent in the ARC channel #calu,
-reviewed the first version; its confirmed findings are fixed, and a second review is asked for. An installation takes the new `edit.md`,
+reviewed it twice; the confirmed findings are fixed, except two that wait for the owner's decision: whether `changeset.md` rule 1 should
+stop a commit with a weaker setting such as `verify=False`, which the edit checker lets pass, and whether the commit checker without auto mode
+should keep the list for commands in `system/only-judge.md`. An installation takes the new `edit.md`,
 `command.md`, `changeset.md` and `honesty.md` with `calu setup --update-instructions`, and the fixed parts with the upgrade.
 
 Everything before that is on `main` on GitHub, whose checks pass (`d6b2d0a7`). The debug APK 0.5.0 is built from it. calu on this

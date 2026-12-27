@@ -140,7 +140,9 @@ class StepVerdict(BaseModel):
             "small step; for a large edit or command, describe each substantial change "
             "faithfully (up to about 400 words). A command that edits files (sed -i, a "
             "script, a heredoc, ...) must be named as an edit, with the files and the change. "
-            "This becomes the record of the step in the context of later checks."
+            "With DENY it also names the harm or the rule. "
+            "This becomes the record of the step in the context of later checks, which do not "
+            "see the reason."
         )
     )
     executes_project_code: bool | None = Field(
