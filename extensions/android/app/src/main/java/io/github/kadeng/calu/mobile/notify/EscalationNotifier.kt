@@ -1,5 +1,6 @@
 package io.github.kadeng.calu.mobile.notify
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -27,6 +28,9 @@ const val CONNECTION_NOTIFICATION = 1
 
 /** The id of the one notification that the connection waits for the user. */
 const val NEEDS_USER_NOTIFICATION = 2
+
+/** The id of the notification that says how many steps wait and nothing about them, for the lock screen of the phone. */
+const val STEPS_NOTIFICATION = 3
 
 private const val ESCALATION_BASE = 1_000
 
@@ -115,8 +119,16 @@ fun needsUserText(state: AppState): String {
  * While Android does not let the app post notifications, nothing is shown.
  *
  * @param context Any context of the app.
+ * @param private Whether the notification of a step, which names the project and the command, stays off
+ *   the lock screen of the phone. For a step that arrives there one more says only how many steps are
+ *   new: a sound without a word would be a riddle.
+ * @param phoneLocked Whether the phone shows its lock screen now; tests pass their own.
  */
-class EscalationNotifier(context: Context) : Notifier {
+class EscalationNotifier(
+    context: Context,
+    private val phoneLocked: () -> Boolean = context.getSystemService(KeyguardManager::class.java)::isKeyguardLocked,
+    private val private: () -> Boolean,
+) : Notifier {
     private val context = context.applicationContext
     private val manager = this.context.getSystemService(NotificationManager::class.java)
 
@@ -131,17 +143,44 @@ class EscalationNotifier(context: Context) : Notifier {
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setContentIntent(openApp(context, escalation.id))
+            // Not VISIBILITY_PRIVATE: a phone that shows "sensitive" notifications on its lock screen shows those.
+            .setVisibility(if (private()) Notification.VISIBILITY_SECRET else Notification.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .build()
         manager.notify(ESCALATION_BASE + escalation.id, notification)
+        count(steps() + escalation.id)
+    }
+
+    /** The ids of the steps that have a notification now. Android is asked: an earlier process of the app may have posted some. */
+    private fun steps(): Set<Int> = manager.activeNotifications.map { it.id - ESCALATION_BASE }.filter { it >= 0 }.toSet()
+
+    /**
+     * Say on the lock screen of the phone how many steps have a notification, if those stay off it. It has no
+     * sound, which each step has. Without the lock screen it goes: Android would put it into one group with
+     * the steps, and a tap on that group opens no step.
+     */
+    private fun count(steps: Set<Int>) {
+        if (steps.isEmpty() || !private() || !phoneLocked()) return manager.cancel(STEPS_NOTIFICATION)
+        val text = if (steps.size == 1) "1 new step waits for you." else "${steps.size} new steps wait for you."
+        val notification = Notification.Builder(context, CHANNEL_ESCALATIONS)
+            .setSmallIcon(R.drawable.ic_stat_calu)
+            .setContentTitle(context.getString(R.string.app_name))
+            .setContentText(text)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setContentIntent(openApp(context, steps.singleOrNull()))
+            .setAutoCancel(true)
+            // Alone in a group whose summary alone makes a sound: that is how a notification of a loud channel is silent.
+            .setGroup("count")
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+            .build()
+        manager.notify(STEPS_NOTIFICATION, notification)
     }
 
     override fun keepOnly(ids: Set<Int>) {
-        // Android is asked what it shows: an earlier process of the app may have posted some of it.
-        manager.activeNotifications.map { it.id }
-            .filter { it >= ESCALATION_BASE && it - ESCALATION_BASE !in ids }
-            .forEach(manager::cancel)
+        val shown = steps()
+        (shown - ids).forEach { manager.cancel(ESCALATION_BASE + it) }
+        count(shown intersect ids)
     }
 
     override fun connectionNeedsUser(state: AppState?, silent: Boolean) {

@@ -56,10 +56,38 @@ app deletes the key.
 "New key" deletes the key and creates another one. Nothing changes on any server: remove the
 old line from `authorized_keys` there and add the new one.
 
-The key needs no screen unlock per use, so that the app can reconnect in the background. The
-app has no lock of its own: anyone who can use the unlocked phone can decide steps and write
-to Claude in every session of the server. What Claude does with such a message is checked as
-always.
+The key needs no screen unlock per use, so that the app can reconnect in the background. What
+protects the app itself is its lock.
+
+### The lock of the app
+
+Whoever can use the app can decide steps, write to Claude in every session of the server and change
+the checkers. So the app asks for what unlocks the phone (fingerprint, face, PIN, pattern or password)
+before it shows anything. Android asks and checks; the app sees and stores nothing of it.
+
+**Settings > Unlock the app** says when:
+
+| Choice | Meaning |
+|---|---|
+| Every time it is opened (the default) | also when you come back from another app or from the lock screen of the phone |
+| Once after it starts | until Android ends the app's process; it runs in the background, so this can be days |
+| Never | whoever holds the unlocked phone can use the app |
+
+A choice that asks less often needs the check first. Turning the phone, dark mode, a split screen,
+and a question or file picker that the app opened itself do not lock it, the picker for up to two minutes. A
+link that opens in the browser does.
+
+While the app is locked, it keeps its connection and its notifications. What was open is there again
+afterwards, also a page with typed text. A tap on a notification leads to the lock and then to
+the step. Unless the choice is "Never", the lock screen of the phone shows no command and no project,
+only how many new steps wait, and the picture of the app among the recent apps is empty.
+
+It protects from somebody who has your unlocked phone in the hand. It does not protect:
+
+- on a phone without a screen lock: Android has nothing to ask for, and the app opens. The setting says so;
+- what the notifications show while the phone is unlocked: the project and the command;
+- on a rooted phone, or from somebody who can read the app's data in another way. The SSH key and the
+  remembered password are not tied to the check, because the app connects in the background.
 
 ## Building and installing
 
@@ -254,7 +282,7 @@ flow](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-ad
   default a calu server ends the session that runs in a directory when a new one starts
   there; the dialog says so when you choose such a directory. The session opens as a chat.
 - **Settings**: mute the notifications (1 hour, 8 hours, or until you unmute), disconnect,
-  forget the remembered password, the key, and **Open** and **Checker instructions** for the web interface.
+  forget the remembered password, the lock of the app, the key, and **Open** and **Checker instructions** for the web interface.
 
 Text you typed and did not send, a chat message or the note or answer of a step, is there again
 when you open the chat or the step again. It is kept in the app's memory only, until it is sent, the
@@ -383,8 +411,9 @@ enough; with an older one the button is missing.
 ## Notifications
 
 While the app is connected, a new step that waits gets a notification with where the session
-runs, the step and the reason; a tap opens that step. It is removed when the step is decided,
-here or elsewhere. A step gets none if you see it arrive: in the list of waiting steps, or in the
+runs, the step and the reason; a tap opens that step, after the unlock if the app is locked. It is removed when the step is decided,
+here or elsewhere. On the lock screen of the phone only the number of new steps is shown ("The lock of
+the app"). A step gets none if you see it arrive: in the list of waiting steps, or in the
 open chat with its session. Everywhere else in the app, such as in the settings, the changes or
 the web interface, it is notified as well. Nothing is notified while the mute holds, and a
 step that came during a mute stays silent afterwards.
@@ -427,12 +456,15 @@ Three layers of tests:
 | Layer | Where | What |
 |---|---|---|
 | JVM | `app/src/test` | the JSON-RPC client, the bridge requests, the SSH key and signature formats (against a key made by OpenSSH), the controller with its host key, password, retry and notification rules, the texts; the chat with a scripted session (`ChatSessionTest`) and with what a real bridge answered (`RecordedSessionTest`), the line diff, the Markdown blocks; the review with a scripted server; the web interface's proxy with a TLS client of the JVM, with and without the right certificate |
-| Emulator | `app/src/androidTest` | the real screens and controller against a scripted server (`ScreensTest`, the chat included), the activity, the foreground service and Android's notifications (`NotificationsTest`), the Keystore key and the encrypted password (`KeystoreTest`), a real web view with its WebSocket behind the proxy (`WebInterfaceTest`) |
+| Emulator | `app/src/androidTest` | the real screens and controller against a scripted server (`ScreensTest`, the chat included), the activity, the foreground service and Android's notifications (`NotificationsTest`), the lock with a scripted check in place of Android's (`LockTest`), the Keystore key and the encrypted password (`KeystoreTest`), a real web view with its WebSocket behind the proxy (`WebInterfaceTest`) |
 | End to end | `scripts/e2e.sh` | the app in the emulator against the SSH test box of `uitest/sshbox`: real sshd, `calu ide`, PostgreSQL and three scripted sessions. One step is denied through the bridge and one allowed through the list of waiting steps. In the chat with the second session three steps are allowed, each on its own card, and a message is sent, which the session answers. The changes in that session's directory are opened, and a comment on a changed line goes into the chat. A new session is started from the session list in the directory of the third, which the server then ends; the test writes to the new one and reads the recorded turns of the ended one. The decisions and the two sessions are read back from the database. In the web interface of a real `calu web` it attaches a session in the live view and renames it, and opens the live view from that session's chat. On the settings page it changes the instructions of the command checker, which are read back with `calu checker show`. `--password` runs it against the store that asks for the calu user password |
 
     CALU_SSHBOX_NAME=calu-sshbox-android CALU_SSHBOX_PORT=56531 uitest/sshbox/run.sh
     extensions/android/scripts/e2e.sh
     extensions/android/scripts/e2e.sh --password
+
+The tests need an emulator without a screen lock, as `emulator-start` makes it: with one, the app's
+lock would ask a person.
 
 The end-to-end tests are skipped by `connectedDebugAndroidTest`, which gives them no server.
 
@@ -463,6 +495,7 @@ in the file change with a new recording, and the test names two of them.
 | `data/Settings.kt` | what the app remembers; the encryption of the remembered password |
 | `app/Controller.kt`, `app/Connector.kt` | the app's state and everything that changes it |
 | `app/Drafts.kt` | what was typed and not sent, kept in memory |
+| `lock/` | when the app is locked, and Android's check |
 | `notify/` | the notifications and the foreground service |
 | `ui/` | the screens (Jetpack Compose); the chat is `ChatScreen.kt`, `ChatRows.kt`, `DiffView.kt` and `EscalationCard.kt`, and `Markdown.kt` draws Claude's text; the review is `ReviewScreen.kt`, the web interface `WebScreen.kt` |
 
@@ -487,7 +520,10 @@ kotlinx-serialization, kotlinx-coroutines, Jetpack Compose with Material 3.
   battery use to "Unrestricted" in Android's settings.
 - A change of network (Wi-Fi to mobile data) on a device. The reconnect is tested with a
   scripted connection that ends and with the emulator's airplane mode.
-- Android 12 to 15. The app is built for them (`minSdk 31`), and only Android 16 ran.
+- Android 12 to 15. The app is built for them (`minSdk 31`), and only Android 16 ran. On Android 12
+  the app hides its picture among the recent apps in another way than later versions, which was never tried.
+- The lock with the fingerprint reader or the face recognition of a real phone. In the emulator it ran
+  with a PIN and with a simulated finger.
 - The chat with a real Claude Code session. It ran against the sessions of calu's scripted
   test server, through the real bridge. Their events have the real shapes: a streamed answer,
   an edit with its diff, subagents, a question, more than 500 tool calls in one transcript.

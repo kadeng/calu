@@ -7,6 +7,7 @@
                                    the app also listens on a port of the phone's loopback
                                    interface, which only its own web view can use
                                    (web/LocalWebProxy.kt).
+  USE_BIOMETRIC                    Android's own check before the app opens (lock/AppLock.kt).
   ACCESS_NETWORK_STATE             to restore a lost connection as soon as there is a network.
   POST_NOTIFICATIONS               notifications about escalations that wait for a decision, and
                                    about a connection that waits for the user.
@@ -19,6 +20,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

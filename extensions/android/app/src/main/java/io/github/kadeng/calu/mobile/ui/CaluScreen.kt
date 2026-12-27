@@ -78,9 +78,15 @@ private enum class TabButton(val tab: Tab, val label: String, val icon: Int, val
  * @param notificationsAllowed False if Android does not let the app post notifications.
  * @param onAllowNotifications Asks Android for that permission, or opens the app's notification
  *   settings where Android has no such permission (Android 12).
+ * @param lock Draws the card of the settings with the lock of the app.
  */
 @Composable
-fun CaluScreen(controller: Controller, notificationsAllowed: Boolean = true, onAllowNotifications: () -> Unit = {}) {
+fun CaluScreen(
+    controller: Controller,
+    notificationsAllowed: Boolean = true,
+    onAllowNotifications: () -> Unit = {},
+    lock: @Composable () -> Unit = {},
+) {
     val state by controller.state.collectAsStateWithLifecycle()
     CaluTheme {
         val chat = state.chat
@@ -126,7 +132,7 @@ fun CaluScreen(controller: Controller, notificationsAllowed: Boolean = true, onA
                 ChatScreen(chat, state.link, messages, controller, state.canReview)
             }
             else -> covered.SaveableStateProvider("tabs") {
-                MainScreen(state, controller, messages, notificationsAllowed, onAllowNotifications)
+                MainScreen(state, controller, messages, notificationsAllowed, onAllowNotifications, lock)
             }
         }
         LinkQuestions(state.link, controller)
@@ -190,6 +196,7 @@ private fun MainScreen(
     messages: SnackbarHostState,
     notificationsAllowed: Boolean,
     onAllowNotifications: () -> Unit,
+    lock: @Composable () -> Unit,
 ) {
     val now = tickingNow()
     Scaffold(
@@ -234,7 +241,7 @@ private fun MainScreen(
                     onChat = controller::openChat,
                     onStart = controller::startChat,
                 )
-                Tab.SETTINGS -> SettingsScreen(state, controller, now, notificationsAllowed, onAllowNotifications)
+                Tab.SETTINGS -> SettingsScreen(state, controller, now, notificationsAllowed, onAllowNotifications, lock)
             }
         }
     }

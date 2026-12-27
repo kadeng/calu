@@ -25,6 +25,7 @@ import io.github.kadeng.calu.mobile.notify.CHANNEL_ESCALATIONS
 import io.github.kadeng.calu.mobile.notify.CONNECTION_NOTIFICATION
 import io.github.kadeng.calu.mobile.notify.EscalationNotifier
 import io.github.kadeng.calu.mobile.notify.NEEDS_USER_NOTIFICATION
+import io.github.kadeng.calu.mobile.notify.STEPS_NOTIFICATION
 import io.github.kadeng.calu.mobile.ssh.ChangedHostKey
 import io.github.kadeng.calu.mobile.testing.FakeConnector
 import io.github.kadeng.calu.mobile.testing.FakeHerd
@@ -62,6 +63,7 @@ class NotificationsTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val settings = MemorySettings(ConnectionSettings("buildbox", 22, "kai"))
     private val herd = FakeHerd()
+    private var phoneLocked = false
     private val connector = FakeConnector(HOST_KEY, herd)
     private lateinit var controller: Controller
     private lateinit var activity: ActivityScenario<MainActivity>
@@ -75,7 +77,7 @@ class NotificationsTest {
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
         manager.cancelAll()
         settings.trustHostKey("buildbox", 22, HOST_KEY)
-        controller = Controller(settings, FakeVault(), connector, EscalationNotifier(app), scope)
+        controller = Controller(settings, FakeVault(), connector, EscalationNotifier(app, { phoneLocked }) { true }, scope)
         app.replaced = controller
         activity = ActivityScenario.launch(MainActivity::class.java)
         compose.onNodeWithTag(Tags.CONNECT).performScrollTo().performClick()
@@ -142,6 +144,7 @@ class NotificationsTest {
         assertTrue(manager.activeNotifications.none { it.id == 1_001 })
 
         activity.moveToState(Lifecycle.State.CREATED)
+        phoneLocked = true
         instrumentation.runOnMainSync {
             herd.add(
                 escalation(
@@ -157,10 +160,16 @@ class NotificationsTest {
         assertEquals("buildbox:/srv/shop", posted.title())
         assertEquals("./deploy.sh production\nIt changes production.", posted.text())
 
+        // The phone's lock screen shows how many steps wait, and no command or project.
+        assertEquals(Notification.VISIBILITY_SECRET, posted.notification.visibility)
+        val head = shown(STEPS_NOTIFICATION)!!
+        assertEquals(Notification.VISIBILITY_PUBLIC, head.notification.visibility)
+        assertEquals("calu" to "1 new step waits for you.", head.title() to head.text())
+
         // Decided elsewhere: its notification goes away.
         instrumentation.runOnMainSync { herd.remove(2) }
         eventually("the notification of a decided step is removed") {
-            manager.activeNotifications.none { it.id == 1_002 }
+            manager.activeNotifications.none { it.id == 1_002 || it.id == STEPS_NOTIFICATION }
         }
     }
 
@@ -268,7 +277,7 @@ class NotificationsTest {
         instrumentation.waitForIdleSync()
         activity.moveToState(Lifecycle.State.CREATED)
         // Another notifier posts them, so the app's own one does not know of them.
-        val earlier = EscalationNotifier(app)
+        val earlier = EscalationNotifier(app) { true }
         earlier.escalation(escalation(7))
         earlier.escalation(escalation(8))
         shown(1_007)!!

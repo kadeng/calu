@@ -37,6 +37,7 @@ private const val CHECKER_INSTRUCTIONS = "/settings#checker-command"
  * @param notificationsAllowed False if Android does not let the app post notifications.
  * @param onAllowNotifications Asks Android for that permission, or opens the app's notification
  *   settings where Android has no such permission (Android 12).
+ * @param lock Draws the card with the lock of the app ([LockCard]).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -46,6 +47,7 @@ fun SettingsScreen(
     now: Long,
     notificationsAllowed: Boolean,
     onAllowNotifications: () -> Unit,
+    lock: @Composable () -> Unit,
 ) {
     Column(
         Modifier
@@ -134,6 +136,7 @@ fun SettingsScreen(
                 }
             }
         }
+        lock()
         KeyCard(state, controller::regenerateKey)
     }
 }

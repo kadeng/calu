@@ -63,8 +63,8 @@ a phone. A later step can listen instead without a change of the protocol.
   P-256 is in every Keystore, and it is hardware-backed where a phone has secure hardware.
   OpenSSH accepts both.
 - No user authentication per use (`setUserAuthenticationRequired` is not set): the app
-  reconnects in the background, where nobody can show a fingerprint. An app lock is in
-  section 8.
+  reconnects in the background, where nobody can show a fingerprint. The lock of the app
+  (section 11) protects its screens, not the key.
 - The public key line, the blob and the fingerprint are computed by the app's own code
   (`SshKeys.kt`, 130 lines) and tested against a key pair of OpenSSH; the end-to-end test
   logs in to a real sshd with it.
@@ -145,12 +145,6 @@ in their place; the warning is suppressed in `SshBridge.kt` with that reason.
 
 ## 8. Left out
 
-- **An app lock** (fingerprint or PIN before a decision). The key would need user
-  authentication per use, which stops reconnects in the background; a lock of the decision
-  buttons alone would not. Not asked for.
-- **Answering Claude's questions in the list of waiting steps** (`decision: answer`). The
-  list shows such an escalation with Deny and Allow only. The chat (section 10) shows the
-  question's options and sends the answer.
 - **Push without a connection.** A notification needs the app's process and its SSH
   connection. A push service would need a server that Google's or Samsung's cloud can reach.
 - **A signed release build**, a store listing, an icon made by a designer.
@@ -352,3 +346,25 @@ directory the user's calu server serves, and with the default setting that ends 
 running there. Such a key could already attach every session of the host and decide every
 waiting step of the database, so the bridge was no boundary between a user's projects
 before either. A boundary of that kind would be a setting of the bridge, and none exists.
+
+## 11. The lock of the app (0.5.0, 2026-12-27)
+
+The owner asked for an unlock step with what the phone has configured, to be asked for on each
+switch, on the first start or never. The user's description is in the README. The parts:
+
+    MainActivity ── shown / hidden / picking ──► AppLock ── LockState ──► MainActivity.follow
+                 ── ask ──► UnlockPrompt (Android's BiometricPrompt)       │ the screens or the lock screen
+                 ◄── passed ──                                             ▼
+                                                              controller.setVisible(not locked)
+
+| Rule | Why |
+|---|---|
+| `AppLock` decides without an Android type; the prompt is an interface | JVM tests for the rules, and tests of the activity without a person at a prompt |
+| The app's screens stay composed below the lock screen, in a view of their own that is `INVISIBLE` | Taken out, the web view would lose its page and what was typed there. An invisible view is not drawn, gets no input and no focus, and a screen reader does not know it |
+| That view has a lifecycle of its own, which is at most "created" while the app is locked | As in the background, the screens then follow no state (no new dialog opens over the lock) and their handlers of "back" are off |
+| The other windows of the process are hidden with it (`WindowInspector`) | A dialog is a window of its own and would stand above the lock screen |
+| `onStop` counts as leaving, not `onPause` | Android's own prompt, the permission question and a split screen only pause the activity |
+| `startActivityForResult` tells of a picker; coming back from it within two minutes does not lock | Everything the app opens for an answer passes there. The limit is for a picker that somebody left |
+| While locked the controller counts as not visible | A step that arrives is announced, as nobody sees the list |
+| Notifications of steps are `VISIBILITY_SECRET`, not `PRIVATE` | A phone that shows sensitive notifications on its lock screen shows the private ones in full. A step that arrives there gets a second notification with the number only; it is not there otherwise, because Android 16 would put both into one group, and a tap on a group opens no step |
+| No picture among the recent apps: `setRecentsScreenshotEnabled(false)`; on Android 12, `FLAG_SECURE` from `onPause` to `onResume` | `FLAG_SECURE` for good would forbid screenshots. The way for Android 12 was never tried: the toolchain has Android 16 only |
