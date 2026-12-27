@@ -4101,3 +4101,30 @@ only the rule for the decoy folder uses it now (D391).
 
 Runs on the state with the fixes of the second look: unit 6,418, database 413, browser 95, VSCode 753 and its type check. Root 30 and load 10
 ran before the second look. What stayed open is in `backlog.md`.
+
+## CD. The Android app: repairs, lock and terminal (2026-12-27, requirements 154 to 156, D392)
+
+Version 0.5.0. The cases of area D in CC are fixed; checker instructions were edited on an emulated phone, in portrait and landscape, with the
+keyboard open; the lock was tried with a real PIN prompt and a simulated finger, the terminal with real programs in the SSH box.
+
+| Layer, on the final state | Result |
+|---|---|
+| JVM tests, `lintDebug` | passed |
+| Emulator | 104 passed |
+| End to end, without and with the calu user password | passed, with two runs each for a key restricted to calu |
+| Unit, with codalu built / load / database / browser / root | 6,419 / 10 / 413, and 1 adapted / 103, and 31 with the database / 30 (root on `af67d9de`) |
+
+The database test that failed counted one place for the reason of a refused setting; it now stands at the field and at the top of the page.
+
+**Review by Gemini Neon** of the lock and the terminal. Fixed: a dialog opened above the lock screen when Android made the activity anew (the
+paste question of the terminal could be confirmed there); "Unlock" was dead after a check that Android dropped; the web interface signed in
+with the old password after a changed host key was trusted; the lock was looked at too late; the terminal's memory was freed while a hidden
+screen held it; a failed second sign-in was never repeated; two texts that got lost. With the faults put back, the new tests caught five of the
+seven; the late look at the lock and the freed memory do not show in the emulator. Not true: that the changes of the server have no tests. Left
+in the backlog: two minutes without the lock after a file picker.
+
+**Two things that look like faults and are none.** In a fresh emulator Android's window "System UI isn't responding" lies over the app for the first
+minutes, and tests that need the focus fail (8 of 97). The end-to-end script needs three steps that wait at the same time; one that comes later
+is held for `HOLD_BUDGET_S` (300 s) by design, and the script then starts the session again.
+
+Not tried: a real phone, Samsung's keyboard, a real finger, TalkBack, Android 12 to 15.

@@ -364,8 +364,11 @@ switch, on the first start or never. The user's description is in the README. Th
 | The app's screens stay composed below the lock screen, in a view of their own that is `INVISIBLE` | Taken out, the web view would lose its page and what was typed there. An invisible view is not drawn, gets no input and no focus, and a screen reader does not know it |
 | That view has a lifecycle of its own, which is at most "created" while the app is locked | As in the background, the screens then follow no state (no new dialog opens over the lock) and their handlers of "back" are off |
 | The other windows of the process are hidden with it (`WindowInspector`) | A dialog is a window of its own and would stand above the lock screen |
+| An activity builds the app's screens only after the first unlock | Android can end the activity and make it anew while the app is locked. A dialog that was open would then open its window above the lock screen |
+| A tap on "Unlock" takes the place of a check that is open; coming back to the app does not | Android could drop a check without an answer, and "Unlock" would wait for good. On some phones the PIN is entered on a screen that hides the app |
 | `onStop` counts as leaving, not `onPause` | Android's own prompt, the permission question and a split screen only pause the activity |
 | `startActivityForResult` tells of a picker; coming back from it within two minutes does not lock | Everything the app opens for an answer passes there. The limit is for a picker that somebody left |
+| `AppLock.shown` is called in `onStart`, before the screens are drawn, and again in `onResume` | Beside another app the activity can be visible without `onResume`. The second call is for a question of Android's that only paused it. Neither case was seen in the emulator |
 | While locked the controller counts as not visible | A step that arrives is announced, as nobody sees the list |
 | Notifications of steps are `VISIBILITY_SECRET`, not `PRIVATE` | A phone that shows sensitive notifications on its lock screen shows the private ones in full. A step that arrives there gets a second notification with the number only; it is not there otherwise, because Android 16 would put both into one group, and a tap on a group opens no step |
 | No picture among the recent apps: `setRecentsScreenshotEnabled(false)`; on Android 12, `FLAG_SECURE` from `onPause` to `onResume` | `FLAG_SECURE` for good would forbid screenshots. The way for Android 12 was never tried: the toolchain has Android 16 only |
@@ -377,8 +380,8 @@ The owner: "Please add an SSH Terminal tab to the Android app." The user's descr
 
 **The version of termlib.** 0.5.1 was one day old when it was chosen, by the owner's decision of 2026-12-27
 and against the rule of three days. Older versions lack the fixes for reads and writes outside of libvterm's
-memory (termlib commit 395d9dc1, 26 December 2026), which output of the server can reach. The author marks
-0.4.0 to 0.5.1 as "Untested build"; ConnectBot itself uses 0.5.1.
+memory (termlib commit 395d9dc1, 26 December 2026), which output of the server can reach. ConnectBot itself uses
+0.5.1. "Untested build" in its release notes is a fixed text of the script that makes every release.
 
 What it brought with it is older than three days: the Compose BOM 2026.12.00, `androidx.core` 1.20.0 and the
 Kotlin standard library 2.5.0. The app's Kotlin compiler (2.4.21), `compileSdk` (37.1, the least the
@@ -413,8 +416,8 @@ library.
 - **A paste** goes through the library, in the order of the typed keys. The library says nowhere
   whether the program asked for bracketed paste, so `PasteMode` reads that from the output for the question
   before several lines.
-- **The display is closed one second after the app gave it up**: the screen uses it until its next frame, and
-  a closed one throws.
+- **The library's memory is freed when the shell's display was given up and no screen draws it any more**, because
+  a freed one throws. In the background or behind the lock the screen lets go of it only when the app comes back.
 - **Disconnect** gives up the last screen, unlike a lost connection: the next server may be another one.
 - **When the app is left, the terminal gives up the focus and its soft keyboard** and takes neither back before a
   tap, also after an unlock. The tab learns of the lock as of the background: the lifecycle of the app's screens

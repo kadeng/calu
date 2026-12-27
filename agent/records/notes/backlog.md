@@ -101,6 +101,11 @@ From `test-plan.md` CC; none of them blocks anything. The ids are those of the t
   narrow view (A11). "Waiting for you" counts on after the server has stopped (A13).
 - **Web**: after a refused ARC line the lines behind it come back joined (B33). "Trust HEAD" shows nothing in the live view (B20). Pages
   other than the chat give dates without the time zone.
+- **Android**: the lock is not tried with TalkBack, and the hidden picture in the recent apps not on Android 12 to 15. Colours of the scrollback stay
+  after a change of the theme. Back leads to the first tab from the terminal only. `WebInterfaceTest.theSettingsOpenTheWebInterfaceAndBackReturnsToThem`
+  failed once in a full run ("no request came"); the cause is not known.
+  From a file picker the app comes back unlocked for up to two minutes, also if it was left from there. The count of waiting steps for the
+  lock screen of the phone stays in the list after an unlock until the next change.
 - **Reviews**: a honesty review can start while the agent is still editing (E7). A unit with an open mark is judged again although it did
   not change (E8). The line client does not notice that its session was resumed elsewhere (E11).
 

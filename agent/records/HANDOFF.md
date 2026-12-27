@@ -11,20 +11,12 @@ is rewritten, never appended to, and it is no changelog. The text until 2026-12-
 | Rules for the work and this machine | `notes/working-here.md` |
 | Wishes and leftovers without a date | `notes/backlog.md` |
 
-## In flight (2026-12-27): a full round of tests, and the Android app
+## State (2026-12-27)
 
-`main` on GitHub is at `1d110eca`; calu on this machine is installed from it. The owner wants a stable release soon.
+The full round of tests is done (requirement 154, D391, `test-plan.md` CC), and so are the wishes for the Android app: checker instructions on the
+phone, a lock and a terminal (requirements 155 and 156, D392, `test-plan.md` CD). The owner wants a stable release soon.
 
-The branch `test/full-round` (worktree `~/projects/calu3-release`) holds the fixes of the test round (requirement 154, D391, `test-plan.md` CC),
-with migration 0022. It is not pushed. Two branches start from it, each with an agent of its own at work:
-
-| Branch, worktree | What | State |
-|---|---|---|
-| `fix/android-round`, `~/projects/calu3-android` | app 0.5.0: the faults of the round; editing checker instructions on the phone (155); a lock with the phone's own check, "every time" by default (156) | the faults are committed |
-| `feature/android-terminal`, `~/projects/calu3-terminal` | a tab with an SSH shell (155), on ConnectBot's `termlib` | in work |
-
-The terminal uses `termlib` 0.5.1, one day old when chosen: the owner decided on 2026-12-27 to take it at once, because older versions lack
-fixes for memory errors. The published file was compared with its source. Release the terminal only together with the lock.
+calu on this machine is still installed from `1d110eca`. The upgrade needs `sudo calu db migrate` (migration 0022) and the owner's word.
 
 ## Waiting for the owner
 
@@ -37,7 +29,7 @@ Not for this release: the ChatGPT login (Q37); the rest of the dev containers (r
 
 ## Next steps
 
-1. Merge the two Android branches, run all layers, check for leaks, then ask the owner for the push. The upgrade here needs `sudo calu db migrate`.
+1. The upgrade of this machine, then the new APK on the owner's phone: nobody has tried the app on a real phone yet.
 2. Install from GitHub once more by the README, in both ways, with a database server that requires TLS (RI1, RI2).
 3. The release itself: a version number, a `v*` tag, the draft on GitHub. Only on the owner's word.
 
