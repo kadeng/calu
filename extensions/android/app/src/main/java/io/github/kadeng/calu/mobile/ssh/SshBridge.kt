@@ -9,6 +9,8 @@ import com.trilead.ssh2.ServerHostKeyVerifier
 import com.trilead.ssh2.Session
 import com.trilead.ssh2.auth.SignatureProxy
 import io.github.kadeng.calu.mobile.rpc.RpcClient
+import io.github.kadeng.calu.mobile.terminal.Shell
+import io.github.kadeng.calu.mobile.terminal.TerminalSize
 import io.github.kadeng.calu.mobile.web.Tunnel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -150,8 +152,11 @@ class SshBridge private constructor(
         }
     }
 
+    /** Open the user's login shell on one more channel of this SSH connection; see [openShell]. */
+    suspend fun shell(size: TerminalSize): Shell = withContext(Dispatchers.IO) { openShell(connection, size) }
+
     /**
-     * End the bridge and the SSH connection. Requests that wait on [rpc] fail at once.
+     * End the bridge and the SSH connection, and with it a shell. Requests that wait on [rpc] fail at once.
      *
      * It returns without waiting for the network: the channel and the connection are closed
      * on a thread of their own, because closing sends a message to the server and Android

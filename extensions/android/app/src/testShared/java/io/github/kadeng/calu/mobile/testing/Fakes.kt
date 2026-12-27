@@ -123,6 +123,9 @@ class FakeHerd(private val password: String? = null) : Herd {
     /** The way to `calu web`; a server without one refuses every port. */
     var web: (Int) -> Tunnel = { port -> throw IOException("nothing listens on port $port") }
 
+    /** Opens the shells of this connection. */
+    val shells = FakeShells()
+
     /** The commits and diffs of this connection; null plays a server whose calu does not have them. */
     var review: FakeReview? = FakeReview()
 
@@ -468,7 +471,9 @@ class FakeConnector(private val hostKey: String = "SHA256:serverkey", vararg her
         }
         if (trustedHostKey != hostKey) throw UnknownHostKey(hostKey)
         val herd = herds.removeFirst()
-        return Connected(herd, "1.2.3", herd.chat, herd.web, herd.canStart, host = "buildbox", review = herd.review)
+        return Connected(
+            herd, "1.2.3", herd.chat, herd.web, herd.shells::open, herd.canStart, host = "buildbox", review = herd.review,
+        )
     }
 }
 

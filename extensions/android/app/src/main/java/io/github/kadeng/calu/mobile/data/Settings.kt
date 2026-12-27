@@ -14,6 +14,12 @@ import javax.crypto.spec.GCMParameterSpec
 /** The port of calu's web interface where none is chosen. */
 const val WEB_PORT = 8800
 
+/** The sizes the text of the terminal can have, in sp. */
+val TERMINAL_TEXT_SIZES = 6..30
+
+/** The size it has until the user changes it. */
+const val TERMINAL_TEXT_SIZE = 12
+
 /** The value of [SettingsStore.muteUntil] for "muted until I say otherwise". */
 const val MUTED_FOREVER = Long.MAX_VALUE
 
@@ -54,6 +60,9 @@ interface SettingsStore {
      */
     var password: String?
 
+    /** The size of the terminal's text in sp, one of [TERMINAL_TEXT_SIZES]. */
+    var terminalTextSize: Int
+
     /** The fingerprint of the host key the user accepted for a server; null for none. */
     fun trustedHostKey(host: String, port: Int): String?
 
@@ -74,6 +83,7 @@ class MemorySettings(
     override var connection: ConnectionSettings = ConnectionSettings(),
     override var muteUntil: Long = 0,
     override var password: String? = null,
+    override var terminalTextSize: Int = TERMINAL_TEXT_SIZE,
 ) : SettingsStore {
     private val hostKeys = mutableMapOf<String, String>()
 
@@ -188,6 +198,12 @@ class PrefsSettings(context: Context, private val box: SecretBox, name: String =
             val edit = prefs.edit()
             if (value == null) edit.remove("password") else edit.putString("password", box.seal(value))
             edit.apply()
+        }
+
+    override var terminalTextSize: Int
+        get() = prefs.getInt("terminal_text_size", TERMINAL_TEXT_SIZE)
+        set(value) {
+            prefs.edit().putInt("terminal_text_size", value).apply()
         }
 
     override fun trustedHostKey(host: String, port: Int): String? = prefs.getString("hostkey:$host:$port", null)

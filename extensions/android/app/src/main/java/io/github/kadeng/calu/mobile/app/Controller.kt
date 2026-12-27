@@ -25,6 +25,10 @@ import io.github.kadeng.calu.mobile.ssh.UnknownHostKey
 import io.github.kadeng.calu.mobile.ssh.authorizedKeysLine
 import io.github.kadeng.calu.mobile.ssh.fingerprint
 import io.github.kadeng.calu.mobile.ssh.publicKeyBlob
+import io.github.kadeng.calu.mobile.terminal.TerminalDisplay
+import io.github.kadeng.calu.mobile.terminal.TerminalSession
+import io.github.kadeng.calu.mobile.terminal.TerminalSize
+import io.github.kadeng.calu.mobile.terminal.TermlibDisplay
 import io.github.kadeng.calu.mobile.web.LocalWebProxy
 import io.github.kadeng.calu.mobile.web.WebIdentity
 import io.github.kadeng.calu.mobile.web.keystoreWebIdentity
@@ -175,6 +179,7 @@ data class AppState(
  *   connection; the last one repeats.
  * @param pingEveryMs How often the server is asked for a sign of life.
  * @param pingTimeoutMs How long that answer may take before the connection counts as lost.
+ * @param newDisplay Makes the picture of a terminal, see [TerminalSession].
  */
 class Controller(
     val settings: SettingsStore,
@@ -189,6 +194,7 @@ class Controller(
     private val retryDelaysMs: List<Long> = listOf(5_000, 15_000, 60_000),
     private val pingEveryMs: Long = 30_000,
     private val pingTimeoutMs: Long = 15_000,
+    newDisplay: ((ByteArray) -> Unit, (TerminalSize) -> Unit) -> TerminalDisplay = ::TermlibDisplay,
 ) {
     private val current = MutableStateFlow(
         AppState(muteUntil = settings.muteUntil, passwordRemembered = settings.password != null),
@@ -200,6 +206,9 @@ class Controller(
     /** The open connection. The threads of [web] read it, too. */
     @Volatile
     private var opened: Connected? = null
+
+    /** The shell of the Terminal tab. It ends with the connection. */
+    val terminal = TerminalSession(scope, io, newDisplay) { opened?.takeIf { current.value.link is Link.Online }?.shell }
 
     /** The password that unlocked the database on the open connection; null if none was needed. */
     private var password: String? = null
@@ -251,12 +260,13 @@ class Controller(
         start()
     }
 
-    /** End the connection, forget the lists and the open chat, and remove the notifications about steps. */
+    /** End the connection and the shell, forget the lists and the open chat, and remove the notifications about steps. */
     fun disconnect() {
         wanted = false
         connection?.cancel()
         forgetChat()
         closeWeb()
+        terminal.leave()
         drop()
         told.clear()
         notifier.keepOnly(emptySet())
@@ -550,6 +560,7 @@ class Controller(
     /** Close the open connection, if there is one, and forget its password. An open chat stays, without a connection. */
     private fun drop() {
         if (opened != null) chat?.offline()
+        terminal.connectionEnded()
         opened?.herd?.close()
         opened = null
         password = null
@@ -701,6 +712,7 @@ class Controller(
         wanted = false
         forgetChat()
         closeWeb()
+        terminal.leave()
         drop()
         current.update { it.copy(link = Link.Failed(message, retrying = false), loaded = false, chat = null) }
     }

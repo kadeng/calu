@@ -3,8 +3,9 @@
 // minSdk 31 (Android 12) and targetSdk 36 (Android 16): a Samsung Galaxy A36 shipped with
 // Android 15 and runs 16 after its first system update.
 //
-// Libraries, all pinned and none younger than three days when chosen:
+// Libraries, all pinned and none but termlib younger than three days when chosen:
 //   org.connectbot:sshlib      the SSH client of ConnectBot (Apache-2.0)
+//   org.connectbot:termlib     ConnectBot's terminal, with libvterm (Apache-2.0, libvterm MIT)
 //   kotlinx-serialization-json the JSON of the bridge protocol
 //   Jetpack Compose            the user interface (versions from the Compose BOM)
 plugins {
@@ -44,6 +45,8 @@ android {
             // Licence and version files that several libraries ship under the same name.
             excludes += setOf("META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/OSGI-INF/MANIFEST.MF")
         }
+        // Compressed in the APK: the terminal's libvterm is there for four kinds of processors.
+        jniLibs.useLegacyPackaging = true
     }
 
     testOptions {
@@ -58,7 +61,7 @@ android {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(project(":sessionview"))
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
@@ -68,6 +71,14 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.12.0")
     implementation("org.connectbot:sshlib:2.2.52")
+    // One day old when chosen, by the owner's decision of 2026-12-27: older versions lack the fixes for reads
+    // and writes outside of libvterm's memory, which the output of a program on the server can reach.
+    // Only terminal/Termlib.kt uses the library.
+    implementation("org.connectbot:termlib:0.5.1") {
+        // It names these two and uses neither.
+        exclude(group = "androidx.appcompat")
+        exclude(group = "com.google.android.material")
+    }
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")

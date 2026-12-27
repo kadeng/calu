@@ -12,6 +12,8 @@ import io.github.kadeng.calu.mobile.review.Review
 import io.github.kadeng.calu.mobile.ssh.KeyVault
 import io.github.kadeng.calu.mobile.ssh.SshBridge
 import io.github.kadeng.calu.mobile.ssh.SshTarget
+import io.github.kadeng.calu.mobile.terminal.Shell
+import io.github.kadeng.calu.mobile.terminal.TerminalSize
 import io.github.kadeng.calu.mobile.web.Tunnel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -30,12 +32,16 @@ import kotlinx.coroutines.withContext
  *   server's bridge does not have them.
  * @property web Opens a connection to a port of the server's loopback interface, where `calu web`
  *   listens. It blocks, and throws a [java.io.IOException] if the port cannot be reached.
+ * @property shell Opens a login shell of the SSH user for the Terminal tab. It throws a
+ *   [io.github.kadeng.calu.mobile.terminal.TerminalRefused] for a key that gets none, and a
+ *   [java.io.IOException] for other failures.
  */
 data class Connected(
     val herd: Herd,
     val version: String,
     val chat: SessionLink,
     val web: (port: Int) -> Tunnel,
+    val shell: suspend (TerminalSize) -> Shell,
     val canStart: Boolean = false,
     val host: String = "",
     val review: Review? = null,
@@ -84,6 +90,7 @@ class SshConnector(private val vault: KeyVault) : Connector {
                     version,
                     BridgeSessionLink(bridge.rpc),
                     web = bridge::dial,
+                    shell = bridge::shell,
                     canStart = START_DIRECTORY in herd.capabilities,
                     host = herd.hostname,
                     review = if (GIT in herd.capabilities) BridgeReview(bridge.rpc) else null,

@@ -28,6 +28,7 @@ object Tags {
     const val LINK_STATUS = "link-status"
     const val TAB_WAITING = "tab-waiting"
     const val TAB_SESSIONS = "tab-sessions"
+    const val TAB_TERMINAL = "tab-terminal"
     const val TAB_SETTINGS = "tab-settings"
     const val OPEN_WEB = "open-web"
     const val WEB = "web"

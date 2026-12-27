@@ -5,10 +5,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -17,6 +19,7 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -52,10 +55,11 @@ import io.github.kadeng.calu.mobile.app.Controller
 import io.github.kadeng.calu.mobile.app.Link
 import kotlinx.coroutines.delay
 
-/** The three parts of the app once it is connected. */
+/** The four parts of the app once it is connected. */
 private enum class Tab(val label: String, val icon: Int, val tag: String) {
     WAITING("Waiting", R.drawable.ic_tab_waiting, Tags.TAB_WAITING),
     SESSIONS("Sessions", R.drawable.ic_tab_sessions, Tags.TAB_SESSIONS),
+    TERMINAL("Terminal", R.drawable.ic_tab_terminal, Tags.TAB_TERMINAL),
     SETTINGS("Settings", R.drawable.ic_tab_settings, Tags.TAB_SETTINGS),
 }
 
@@ -179,13 +183,21 @@ private fun MainScreen(
                         selected = tab == entry,
                         onClick = {
                             onTab(entry)
-                            if (entry != Tab.SETTINGS && state.link is Link.Online) controller.refresh()
+                            val lists = entry == Tab.WAITING || entry == Tab.SESSIONS
+                            if (lists && state.link is Link.Online) controller.refresh()
                         },
                         label = {
                             // A screen reader skips the badge on the icon, so the label says the number.
                             val count = if (entry == Tab.WAITING) state.waiting.size else 0
                             val spoken = tabDescription(entry.label, count)
-                            Text(entry.label, Modifier.semantics { contentDescription = spoken })
+                            // With a large font of the system a label is made smaller, not broken into two lines.
+                            val size = LocalTextStyle.current.fontSize
+                            Text(
+                                entry.label,
+                                Modifier.semantics { contentDescription = spoken },
+                                maxLines = 1,
+                                autoSize = TextAutoSize.StepBased(minFontSize = size * 0.4f, maxFontSize = size),
+                            )
                         },
                         icon = {
                             BadgedBox(
@@ -202,7 +214,7 @@ private fun MainScreen(
             }
         },
     ) { inner ->
-        Column(Modifier.fillMaxSize().padding(inner)) {
+        Column(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner)) {
             if (state.link !is Link.Online) OfflineLine(state.link, controller)
             when (tab) {
                 Tab.WAITING -> WaitingScreen(state, now, controller::resolve)
@@ -215,6 +227,8 @@ private fun MainScreen(
                     onChat = controller::openChat,
                     onStart = controller::startChat,
                 )
+                Tab.TERMINAL ->
+                    TerminalTab(controller.terminal, controller.settings, state.link is Link.Online) { onTab(Tab.WAITING) }
                 Tab.SETTINGS -> SettingsScreen(state, controller, now, notificationsAllowed, onAllowNotifications)
             }
         }
