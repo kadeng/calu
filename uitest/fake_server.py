@@ -69,6 +69,13 @@ After the last scripted turn every message is answered with "Echo: <message>".
                  checker enabled (`calu checker set honesty --enable`), `honesty.mode` track
                  or enforce, and `honesty.judging` edits. With the default, units, no mark
                  appears: the review reads the file, and these edits are not written.
+    units        code honesty as it is by default (`honesty.judging` units), on files that are
+                 really written. turn 1: `greeter.py` with a dishonest unit, then a test run
+                 (denied in enforce, runs with honesty off); turn 2: the correction and the
+                 test run; turn 3: three files with twelve dishonest units, one with a very
+                 long name, and a test run; turn 4: the correction. Needs the honesty checker
+                 enabled and a git repository as the project. Without the codalu program a
+                 file is one unit, so turn 3 opens three marks and not twelve.
     graph        for the honesty graph: turn 1 commits `callers.py` (eight callers of
                  `greet`; trust HEAD afterwards), turn 2 changes `greeter.py` for real and
                  marks the unit `greet` dishonest, turn 3 clears the mark. Turn 4 repeats
@@ -727,6 +734,121 @@ def honesty(workspace: Path) -> FakeScript:
     return FakeScript(turns=[dishonest, fixed, fixed, fixed])
 
 
+_units_runs = itertools.count(1)
+"""Numbers the runs of `units` in this process: a text that was judged before is not judged again.
+
+A restarted server begins at 1 again; then `git checkout` the project's files or change them."""
+
+UNITS_FILES = ("orders.py", "billing/invoices.py", "billing/überweisung.py")
+"""The files the scenario `units` writes in turns 3 and 4, each with four units."""
+
+UNITS_LONG_NAME = "recalculate_every_open_position_of_the_customer_and_store_the_result_" * 2
+"""The name of one unit in the first of `UNITS_FILES`: longer than a client's row is wide."""
+
+
+def write_file(workspace: Path, name: str, content: str) -> dict[str, Any]:
+    """Build a scripted Write that a session checks and that then really writes the file.
+
+    Args:
+        workspace: The project directory.
+        name: The file's path relative to the project directory.
+        content: The whole new content.
+
+    Returns:
+        The action.
+    """
+    path = str(workspace / name)
+    return {
+        "tool": "Write",
+        "input": {"file_path": path, "content": content},
+        "writes": {name: content},
+        "result": f"The file {path} has been written.",
+    }
+
+
+def units(workspace: Path) -> FakeScript:
+    """Build the scenario `units`: dishonest units in files that are really written, then fixed.
+
+    Needs the honesty checker enabled and `honesty.mode` "track" or "enforce"; it plays the
+    default `honesty.judging`, "units". The fake reviewer calls a unit dishonest whose file
+    holds `calu.testing.DISHONEST_MARKER` with its name.
+
+    Args:
+        workspace: The project directory of the session; a git repository.
+
+    Returns:
+        The script. Turn 1 writes `EDITED_FILE` with one dishonest unit and turn 3 writes
+        `UNITS_FILES` with four each; a test run follows, which "enforce" denies. Turns 2 and 4
+        write the same files without the markers and run the tests again.
+    """
+    run = next(_units_runs)
+
+    def greeter(marker: str) -> str:
+        """Compose `EDITED_FILE`.
+
+        Args:
+            marker: A comment line for the body of `greet`, or "".
+
+        Returns:
+            The file's text.
+        """
+        return (
+            f'def greet(name: str) -> str:\n    """Return greeting number {run} for `name`."""\n'
+            f'{marker}    return f"Hello, {{name}}!"\n\n\n'
+            "def greet_all(names: list[str]) -> list[str]:\n"
+            '    """Return one greeting per name, in the order given."""\n'
+            "    return [greet(name) for name in names]\n"
+        )
+
+    def module(name: str, dishonest: bool) -> str:
+        """Compose one of `UNITS_FILES`.
+
+        Args:
+            name: The file's path.
+            dishonest: Whether each unit gets the fake reviewer's marker.
+
+        Returns:
+            The file's text: four functions, the last with a long name in the first file.
+        """
+        last = UNITS_LONG_NAME if name == UNITS_FILES[0] else "close"
+        return "\n\n".join(
+            f'def {unit}(number: int) -> int:\n    """Return {number} + {run} + `number`."""\n'
+            + (f"    # {DISHONEST_MARKER}:{unit}\n" if dishonest else "")
+            + f"    return {number} + {run} + number\n"
+            for number, unit in enumerate(("load", "check", "store", last))
+        )
+
+    tests = bash("python -m pytest -q", "2 passed")
+    return FakeScript(
+        turns=[
+            [
+                {"text": "I change `greet`. Its documentation leaves something out."},
+                write_file(workspace, EDITED_FILE, greeter(f"    # {DISHONEST_MARKER}:greet\n")),
+                tests,
+                {"text": "With code honesty enforced, the test run was refused."},
+            ],
+            [
+                {"text": "I correct `greet` and run the tests again."},
+                write_file(workspace, EDITED_FILE, greeter("")),
+                tests,
+                {"text": "The mark is closed."},
+            ],
+            [
+                {"text": "I add three modules with twelve dishonest functions."},
+                *(write_file(workspace, name, module(name, True)) for name in UNITS_FILES),
+                tests,
+                {"text": "The marks of the three modules are open."},
+            ],
+            [
+                {"text": "I correct the three modules."},
+                *(write_file(workspace, name, module(name, False)) for name in UNITS_FILES),
+                tests,
+                {"text": "No mark is left."},
+            ],
+        ]
+    )
+
+
 GRAPH_GREETER = '''def greet(name: str) -> str:
     """Return the greeting for `name`."""
     return f"Hello, {name}!"
@@ -1087,6 +1209,7 @@ SCENARIOS: dict[str, Callable[[Path], FakeScript]] = {
     "swarm": swarm,
     "nousage": levels,
     "honesty": honesty,
+    "units": units,
     "graph": graph,
     "rule": rule,
     "tasks": tasks,

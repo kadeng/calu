@@ -11,9 +11,12 @@ from pathlib import Path
 import anyio
 import pytest
 
+from calu.checkers import Decision
+from calu.config import HonestyMode
 from calu.protocol.messages import ChatSendParams, TurnResult
-from tests.unit.test_honesty_session import git, logs, session_on
-from uitest.fake_server import EDITED_FILE, graph
+from calu.testing import fake_models
+from tests.unit.test_honesty_session import checks, git, logs, session_on
+from uitest.fake_server import EDITED_FILE, graph, units
 
 pytestmark = pytest.mark.anyio
 
@@ -80,3 +83,44 @@ async def test_the_graph_scenario_marks_greet_and_its_reviews_answer(demo: Path)
         assert await turn(4) == set()
         assert "review failed" not in logs(rec)
         await session.stop()
+
+
+@pytest.mark.parametrize("mode", ["off", "enforce"])
+async def test_the_units_scenario_opens_and_closes_marks_in_written_files(
+    demo: Path, mode: HonestyMode
+) -> None:
+    """`units` in "enforce": one mark, none, one for each of three files, none. In "off": none.
+
+    The session has no codalu here, so a file is one unit; with codalu turn 3 opens twelve.
+
+    The test run after a dishonest edit is refused only in "enforce".
+
+    Args:
+        demo: The demo project.
+        mode: `honesty.mode`.
+    """
+    session, rec, _store = await session_on(
+        demo,
+        units(demo).turns,
+        mode=mode,
+        judging="units",
+        settle_s=0.02,
+        models={"command": fake_models()["command"]},
+    )
+    marks: list[int] = []
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        for number in range(1, 5):
+            await session.send_chat(ChatSendParams(text="next"))
+            await rec.wait_for(TurnResult, number)
+            with anyio.fail_after(20):
+                await session.changes_judged()
+            marks.append(len(session.honesty.open_marks))
+        await session.stop()
+    runs = [check.decision for check in checks(rec) if check.tool_name == "Bash"]
+    if mode == "off":
+        assert marks == [0, 0, 0, 0]
+        assert Decision.DENY not in runs
+    else:
+        assert marks == [1, 0, 3, 0]
+        assert runs.count(Decision.DENY) == 2
