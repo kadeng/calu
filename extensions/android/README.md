@@ -59,8 +59,8 @@ app deletes the key.
 old line from `authorized_keys` there and add the new one.
 
 What you type into the terminal and what it shows is in the app's memory only. It is not stored and not
-logged. On Android 13 and later the picture among the recent apps is always empty while the Terminal tab
-is open, because Android stores that picture.
+logged. The picture of the app that Android 13 and later store for the list of recent apps is empty while the
+Terminal tab is open, whatever the lock of the app is set to.
 
 The key needs no screen unlock per use, so that the app can reconnect in the background. What
 protects the app itself is its lock.
@@ -148,7 +148,7 @@ Nothing but Docker is needed on the development machine:
     extensions/android/scripts/dev.sh gradle assembleDebug
 
 The APK is `extensions/android/app/build/outputs/apk/debug/app-debug.apk` in the checkout
-(about 40 MB). It is a debug build, signed with the debug key that the toolchain made in the
+(about 45 MB). It is a debug build, signed with the debug key that the toolchain made in the
 Docker volume `calu-android-home`. There is no release build with a key of its own yet.
 
 Two things follow from the debug build:

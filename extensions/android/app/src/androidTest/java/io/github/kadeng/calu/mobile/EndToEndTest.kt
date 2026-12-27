@@ -477,8 +477,13 @@ class EndToEndTest {
             fun tap(key: String) {
                 compose.onNodeWithTag(TerminalTags.key(key)).performScrollTo().performClick()
             }
-            /** What `stty size` says, as rows and columns; [name] marks this call's answer. */
+            /** What `stty size` says after a change of the screen, as rows and columns; [name] marks this call's answer. */
             fun size(name: String): Pair<Int, Int> {
+                // The screens are laid out anew only while the test waits for them, and the size then travels.
+                repeat(10) {
+                    compose.waitForIdle()
+                    Thread.sleep(100)
+                }
                 type("echo $name $(stty size)")
                 val answer = Regex("""(?m)^$name (\d+) (\d+)""")
                 waitFor(answer)
@@ -496,7 +501,6 @@ class EndToEndTest {
             try {
                 compose.waitUntil(20_000) { orientation() == Configuration.ORIENTATION_LANDSCAPE }
                 compose.waitUntil(20_000) { compose.onAllNodesWithTag(TerminalTags.KEYS).fetchSemanticsNodes().isNotEmpty() }
-                Thread.sleep(1_000) // the new size is on its way to the server
                 val (flatRows, wideColumns) = size("turned")
                 assertTrue("$rows x $columns upright, $flatRows x $wideColumns turned", flatRows < rows && wideColumns > columns)
             } finally {
@@ -504,19 +508,16 @@ class EndToEndTest {
             }
             compose.waitUntil(20_000) { orientation() == Configuration.ORIENTATION_PORTRAIT }
             compose.waitUntil(20_000) { compose.onAllNodesWithTag(TerminalTags.KEYS).fetchSemanticsNodes().isNotEmpty() }
-            Thread.sleep(1_000)
             assertEquals(rows to columns, size("back"))
 
             // The soft keyboard takes rows and gives them back.
             compose.onNodeWithTag(TerminalTags.DISPLAY).performClick()
             compose.waitUntil(20_000) { keyboardIsOpen() }
-            Thread.sleep(1_000)
             val (above, asWide) = size("keyboard")
             assertTrue("$rows rows without the keyboard, $above above it", above in 5 until rows - 5)
             assertEquals(columns, asWide)
             instrumentation.uiAutomation.executeShellCommand("input keyevent KEYCODE_BACK").close()
             compose.waitUntil(20_000) { !keyboardIsOpen() }
-            Thread.sleep(1_000)
             assertEquals(rows to columns, size("closed"))
 
             // The box sets no locale for a login through SSH, and a shell without one counts bytes for characters.

@@ -120,6 +120,8 @@ class MainActivity : ComponentActivity() {
             },
         )
         lifecycle.addObserver(LifecycleEventObserver { _, _ -> follow() })
+        // Android may take the picture for the recent apps before it pauses the activity.
+        lifecycleScope.launch { controller.state.map { it.tab }.distinctUntilChanged().collect { follow() } }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 controller.state.map { it.link is Link.Online }.distinctUntilChanged().collect { online ->
