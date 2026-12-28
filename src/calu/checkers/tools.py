@@ -433,29 +433,9 @@ class CodeTools:
         names, payload, notes = await anyio.to_thread.run_sync(
             self._collect, pattern, self.own_name(path_glob), wanted
         )
-        try:
-            with anyio.fail_after(GREP_TIMEOUT_S):
-                # The pattern is compiled and matched in a child process: `re` can backtrack
-                # for hours and holds the interpreter lock meanwhile. `run_process` kills the
-                # child when the deadline (or the checker's own) cancels this call.
-                done = await anyio.run_process(
-                    [sys.executable, "-I", "-S", "-c", GREP_CHILD],
-                    input=payload,
-                    check=False,
-                    **asuser.child(),
-                )
-            answer = json.loads(done.stdout.decode("utf-8"))
-        except TimeoutError:
-            return (
-                f"the search was stopped after {GREP_TIMEOUT_S:g} s: the regular expression "
-                "takes too long on these files. Use a simpler pattern (no nested repetition) "
-                "or a narrower path_glob."
-            )
-        except (OSError, ValueError, anyio.BrokenResourceError) as exc:
-            log.warning("grep_files: the matching process failed: %s", exc)
-            return f"the search could not be run ({type(exc).__name__})"
-        if "error" in answer:
-            return f"not a valid regular expression: {answer['error']}"
+        answer = await match_in_child(GREP_CHILD, payload, " or a narrower path_glob")
+        if isinstance(answer, str):
+            return answer
         matches = [
             f"{names[index]}:{number}: {text}" for index, number, text in answer.get("matches", [])
         ]
@@ -895,6 +875,45 @@ class CodeTools:
         if large:
             notes.append(f"{large} files over {MAX_FILE_BYTES} bytes were not searched")
         return names, b"\n".join(records), notes
+
+
+async def match_in_child(program: str, payload: bytes, advice: str = "") -> dict[str, Any] | str:
+    """Run a program that matches a regular expression, in a child process with a time limit.
+
+    `re` can backtrack for hours and holds the interpreter lock meanwhile, so no pattern of a
+    model is matched in this process. The child is killed after `GREP_TIMEOUT_S`, and when the
+    caller is cancelled.
+
+    Args:
+        program: The Python program, e.g. `GREP_CHILD`. It prints one JSON object: its answer,
+            or `{"error": message}` for a pattern that does not compile.
+        payload: The program's standard input.
+        advice: What helps against a timeout besides a simpler pattern, e.g. " or a narrower
+            path_glob".
+
+    Returns:
+        The program's answer, or a message for the model that says why there is none.
+    """
+    try:
+        with anyio.fail_after(GREP_TIMEOUT_S):
+            done = await anyio.run_process(
+                [sys.executable, "-I", "-S", "-c", program],
+                input=payload,
+                check=False,
+                **asuser.child(),
+            )
+        answer = json.loads(done.stdout.decode("utf-8"))
+    except TimeoutError:
+        return (
+            f"the search was stopped after {GREP_TIMEOUT_S:g} s: the regular expression takes "
+            f"too long. Use a simpler pattern (no nested repetition){advice}."
+        )
+    except (OSError, ValueError, anyio.BrokenResourceError) as exc:
+        log.warning("the matching process of a checker's search failed: %s", exc)
+        return f"the search could not be run ({type(exc).__name__})"
+    if "error" in answer:
+        return f"not a valid regular expression: {answer['error']}"
+    return answer
 
 
 def _calu_config_dir() -> Path:

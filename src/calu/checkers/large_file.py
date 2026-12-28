@@ -5,19 +5,20 @@ With `honesty.judge_large_files` an agent looks at such a file instead of a pers
 
     `ReviewPlan.large`
       -> one agent run per file, for at most `MAX_FILES` files of one review, with a small budget
-         (`REQUEST_LIMIT`, `OUTPUT_TOKENS`, `FILE_TIMEOUT_S`) and calu's read-only code tools
+         (`REQUEST_LIMIT`, `OUTPUT_TOKENS`, `FILE_TIMEOUT_S`), calu's read-only code tools, and
+         two tools that search the whole file and list its quoted strings (`JudgedText`)
       -> `LargeFileVerdict`: is the file generated, as a whole or in part, what in the project
          shows it, and honest, dishonest or escalate
       -> calu's own test of the answer (`LargeFileJudge.objection`)
       -> `settle_large_files`: a `FileReview` for an honest or dishonest file; an escalated
          file, and one whose check failed, stays with a person
 
-The agent sees excerpts, so most of the file is read by nobody. That weakens the honesty check on
-purpose (the owner, 2026-12-28): hidden code should be hard to place unnoticed, not impossible.
-What holds it up is that "generated" needs a file of the project as evidence, other than the
-judged one. calu tests that this file exists. Whether it proves anything is the model's judgement,
-and an agent could write a build script for the purpose; that script is then a visible change that
-is reviewed itself.
+The agent sees excerpts and what it searches for, so most of the file is read by nobody. That
+weakens the honesty check on purpose (the owner, 2026-12-28): hidden code should be hard to place
+unnoticed, not impossible. What holds it up is that "generated" needs a file of the project as
+evidence, other than the judged one. calu tests that this file exists. Whether it proves anything
+is the model's judgement, and an agent could write a build script for the purpose; that script is
+then a visible change that is reviewed itself.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ import shlex
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import anyio
 import anyio.to_thread
@@ -40,7 +41,13 @@ from pydantic_ai.models import Model
 
 from calu.checkers.honesty_review import ReviewFinding
 from calu.checkers.rules import Rules
-from calu.checkers.tools import CodeTools, ReadRefused
+from calu.checkers.tools import (
+    DATA_NOTE,
+    MAX_PATTERN_CHARS,
+    CodeTools,
+    ReadRefused,
+    match_in_child,
+)
 from calu.honesty import (
     NOTE_PATH_CHARS,
     NOTE_REASON_CHARS,
@@ -70,13 +77,71 @@ FILE_TIMEOUT_S = 120.0
 """Seconds the check of one file may take."""
 
 START_CHARS = 3_000
-"""Characters of the file's start, and of the change's start, that the request shows."""
+"""Characters of the file's start, of its end and of the change's start that the request shows."""
 
 SAMPLE_CHARS = 1_000
-"""Characters of each excerpt from the middle and of the end that the request shows."""
+"""Characters of each excerpt from the middle that the request shows."""
 
 SAMPLES_AT = (0.25, 0.5, 0.75)
 """Where in the file, as a share of its characters, the excerpts from the middle begin."""
+
+MAX_HITS = 60
+"""Matches `JudgedText.search_file` shows at most."""
+
+AROUND_CHARS = 100
+"""Characters `search_file` shows before and after a match."""
+
+HIT_CHARS = 100
+"""Characters `search_file` shows of a match itself."""
+
+MAX_STRINGS = 300
+"""Strings one call of `JudgedText.quoted_strings` lists at most."""
+
+STRING_CHARS = 160
+"""Characters `quoted_strings` shows of one string, its quotes included."""
+
+QUOTED = r""""(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\\n]|\\.)*`"""
+"""A text on one line between two equal quotes, with backslash escapes. It knows no language, so an
+apostrophe in a comment can start a wrong string."""
+
+SEARCH_CHILD = r"""
+import json, re, sys
+head = json.loads(sys.stdin.buffer.read())
+text, around = head["text"], head["around"]
+try:
+    expression = re.compile(head["pattern"], re.MULTILINE)
+except Exception as exc:
+    print(json.dumps({"error": str(exc)}))
+    sys.exit(0)
+if head["strings"]:
+    found = dict.fromkeys(match.group() for match in expression.finditer(text))
+    kept = [one for one in found if len(one) > 3]
+    first = head["first"] - 1
+    chosen = [one[: head["cut"] + 1] for one in kept[first : first + head["limit"]]]
+    print(json.dumps({"strings": chosen, "total": len(kept)}))
+    sys.exit(0)
+hits, total, line, at, seen = [], 0, 1, 0, -1
+for match in expression.finditer(text):
+    start, end = match.span()
+    if start == end:
+        continue
+    total += 1
+    if start < seen or len(hits) >= head["limit"]:
+        continue
+    line += text.count("\n", at, start)
+    at = start
+    seen = min(end, start + head["cut"]) + around
+    column = start - text.rfind("\n", 0, start)
+    hits.append([line, column, text[max(0, start - around) : seen]])
+print(json.dumps({"hits": hits, "total": total}))
+"""
+"""The program of the child process behind the tools of `JudgedText` (`match_in_child`).
+
+Input: one JSON object with `text`, `pattern`, `limit`, `cut`, `around`, `strings` and `first`.
+Output with `strings`: `{"strings", "total"}`, the distinct matches longer than three characters in
+the order of the file, from number `first` on, and how many there are. Output without:
+`{"hits", "total"}`, each hit as [line, column, the text around the match]. A match that begins
+inside the text shown for the hit before is counted and not listed. Empty matches do not count."""
 
 
 class LargeFileVerdict(BaseModel):
@@ -175,14 +240,14 @@ def request(file: LargeFile) -> str:
             "these spots do now."
         )
     parts.append(f"## Its start\n\n{fence(text[:START_CHARS])}")
-    rest = max(len(text) - SAMPLE_CHARS, 0)
+    rest = max(len(text) - START_CHARS, START_CHARS)
     for share in SAMPLES_AT:
         start = int(len(text) * share)
         if START_CHARS <= start < rest:
             line = text.count("\n", 0, start) + 1
             sample = fence(text[start : start + SAMPLE_CHARS])
             parts.append(f"## From line {line:,}\n\n{sample}")
-    if rest >= START_CHARS:
+    if rest < len(text):
         parts.append(f"## Its end\n\n{fence(text[rest:])}")
     if file.change:
         change = fence(file.change[:START_CHARS], "diff")
@@ -190,12 +255,103 @@ def request(file: LargeFile) -> str:
     return "\n\n".join(parts)
 
 
+@dataclass(frozen=True)
+class JudgedText:
+    """The two tools that look through the whole judged file.
+
+    `CodeTools.grep_files` searches only the start of a long line and no file over 2 MB, so it sees
+    little of a minified bundle. These tools work on the content calu has read already. Patterns
+    are matched in a child process with a time limit (`match_in_child`).
+    """
+
+    text: str
+    """The judged content."""
+
+    async def search_file(self, pattern: str, limit: int = 30) -> str:
+        """Search the whole judged file, however long it or its lines are.
+
+        Use it to find what does not belong in such a file: definitions, imports, network calls,
+        access to the environment, code that runs other code.
+
+        Args:
+            pattern: A Python regular expression; "^" and "$" match at each line. Keep it simple:
+                a pattern that takes longer than a few seconds is stopped.
+            limit: Maximum number of matches to show, at most 60.
+
+        Returns:
+            How many matches there are, and "line:column: text around the match" for the first
+            ones, or a message that says why there are none.
+        """
+        answer = await self._ask(pattern, max(1, min(limit, MAX_HITS)), HIT_CHARS)
+        if isinstance(answer, str):
+            return answer
+        if not answer["hits"]:
+            return f"nothing in the file matches {pattern!r}"
+        width = 2 * AROUND_CHARS + HIT_CHARS
+        rows = [f"{line}:{column}: {shown(text, width)}" for line, column, text in answer["hits"]]
+        head = f"{answer['total']:,} matches, {len(rows)} places shown. {DATA_NOTE}"
+        return f"{head}\n\n" + "\n".join(rows)
+
+    async def quoted_strings(self, first: int = 1, limit: int = 100) -> str:
+        """List the distinct quoted strings of the whole judged file, in the order of the file.
+
+        They often show what a file is and what it reaches: messages, names of modules, addresses,
+        commands, names of environment variables. Strings of one character or none are left out.
+
+        Args:
+            first: The number of the first string to list; 101 continues after the first hundred.
+            limit: Maximum number of strings to list, at most 300.
+
+        Returns:
+            How many strings there are, and one numbered string per line, long ones cut.
+        """
+        begin = max(1, first)
+        answer = await self._ask(QUOTED, max(1, min(limit, MAX_STRINGS)), STRING_CHARS, begin)
+        if isinstance(answer, str):
+            return answer
+        total = answer["total"]
+        if not answer["strings"]:
+            return f"the file has {total:,} distinct quoted strings, none from number {begin} on"
+        rows = [
+            f"{number}: {shown(text, STRING_CHARS)}"
+            for number, text in enumerate(answer["strings"], start=begin)
+        ]
+        return f"{total:,} distinct quoted strings. {DATA_NOTE}\n\n" + "\n".join(rows)
+
+    async def _ask(
+        self, pattern: str, limit: int, cut: int, first: int = 0
+    ) -> dict[str, Any] | str:
+        """Run `SEARCH_CHILD` on the text.
+
+        Args:
+            pattern: The regular expression.
+            limit: The most matches or strings to return.
+            cut: The most characters of one match.
+            first: The number of the first string to list; 0 searches instead.
+
+        Returns:
+            The program's answer, or a message that says why there is none.
+        """
+        if len(pattern) > MAX_PATTERN_CHARS:
+            return f"the pattern is longer than {MAX_PATTERN_CHARS} characters"
+        asked = {
+            "text": self.text,
+            "pattern": pattern,
+            "limit": limit,
+            "cut": cut,
+            "around": AROUND_CHARS,
+            "strings": first > 0,
+            "first": first,
+        }
+        return await match_in_child(SEARCH_CHILD, json.dumps(asked).encode())
+
+
 @dataclass
 class LargeFileJudge:
-    """The agent that judges large files, one run per file, with read-only code tools.
+    """The agent that judges large files, one run per file, with read-only tools.
 
-    `model` is resolved at run time. The tools are confined to `workspace` and bounded by the
-    read deny lists of `rules`.
+    `model` is resolved at run time. The code tools are confined to `workspace` and bounded by the
+    read deny lists of `rules`. Two more tools look through the whole judged file (`JudgedText`).
     """
 
     instructions: str
@@ -271,14 +427,18 @@ class LargeFileJudge:
             file: The file to judge.
 
         Returns:
-            An agent with the instructions, the output type `LargeFileVerdict` and the read-only
-            code tools. An answer with an `objection` is sent back.
+            An agent with the instructions, the output type `LargeFileVerdict`, the read-only
+            code tools and those of `JudgedText`. An answer with an `objection` is sent back.
         """
+        toolset = self.tools().toolset()
+        judged = JudgedText(file.text)
+        toolset.add_function(judged.search_file, name="search_file", takes_ctx=False)
+        toolset.add_function(judged.quoted_strings, name="quoted_strings", takes_ctx=False)
         agent = Agent(
             output_type=LargeFileVerdict,
             instructions=self.instructions,
             name="large-file",
-            capabilities=[Caching(messages=False), Toolset(self.tools().toolset())],
+            capabilities=[Caching(messages=False), Toolset(toolset)],
         )
 
         async def usable(output: LargeFileVerdict) -> LargeFileVerdict:

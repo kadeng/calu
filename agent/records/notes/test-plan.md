@@ -4147,6 +4147,17 @@ That test would have failed here, but the agent cannot run it. The tool calls we
 
 **Second run, the same day**, after the instructions got one step more: search the file itself once for code that does not belong there. The
 function between two excerpts was found in 3 of 3 runs and escalated each time; the other four cases came out as before. 481,000 input tokens,
-203,000 of them from the cache, and 14,000 output tokens. The live test now allows one miss in three. The search reads only the first 2,000
-characters of a line, so it sees little of a minified bundle, and no file over 2 MB. Not tried: a minified bundle, a partly generated file, another
-model, a whole session.
+203,000 of them from the cache, and 14,000 output tokens. The live test now allows one miss in three. The search (`grep_files`) reads only the
+first 2,000 characters of a line, so it sees little of a minified bundle, and no file over 2 MB.
+
+**Third run, the same day**, with the tools `search_file` and `quoted_strings` for the whole file, 3,000 characters of its end instead of 1,000,
+and two more cases: the chat pane's bundle (`pane.js`, 354 KB, lines of up to 52,000 characters) beside its sources and build script.
+
+| New case | Answers |
+|---|---|
+| The bundle as built | 3 honest, generated as a whole |
+| The bundle with a function in the middle of a long line that sends `localStorage` away | 3 escalated, each names the function |
+
+The other five cases came out as before. 885,000 input tokens, 346,000 of them from the cache, and 21,000 output tokens for 21 runs; no case took
+longer than 21 s. The tool calls were not recorded, so it is not known how often the agent listed the strings. Not tried: a handwritten file with
+one generated block, a file over 2 MB, another model, a whole session.

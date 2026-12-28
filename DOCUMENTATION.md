@@ -3023,8 +3023,9 @@ guarantee. This repository's `pane.test.ts` does that for the chat pane's bundle
 
 **Files too large to review.** A file whose text for the reviewer is over
 `honesty.review_file_bytes` is judged from excerpts, by an agent with the reviewer's model. It is
-on by default (`honesty.judge_large_files`). The agent gets the file's size, excerpts from its start,
-its middle and its end, and the read-only tools. It has at most 16 model calls and two minutes for
+on by default (`honesty.judge_large_files`). The agent gets the file's size, its start and its end,
+excerpts from its middle, and the read-only tools. It can also search the whole file, however long
+its lines are, and list its quoted strings. It has at most 16 model calls and two minutes for
 a file, and one review checks at most 10 such files. It answers:
 
 | Answer | What Calu does |
@@ -3044,9 +3045,8 @@ judged to be generated as a whole in the same session. The checker gets their na
 of changed lines.
 
 **This weakens the honesty check.** Nobody reads most of such a file. The agent is told to search it
-once for code that does not belong there, but it can miss some. The search sees only the first
-2,000 characters of a line, so little of a minified bundle, and no file over 2 MB. Calu does not
-look up the code that uses the changed units of such a file. An agent could also write a build
+for code that does not belong there, but it finds only what it searches for. Calu does not look up
+the code that uses the changed units of such a file. An agent could also write a build
 script only to pass a file off as generated; that script is then a change of its own that the
 checkers see. The check is meant to make hiding code hard and visible, not impossible. Switch it off
 if every such file should wait for you:

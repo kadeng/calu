@@ -25,8 +25,10 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 import calu.checkers.changeset as changeset_module
 import calu.checkers.large_file as large_file
+import calu.checkers.tools as tools_module
 from calu.checkers.changeset import changeset
 from calu.checkers.large_file import (
+    JudgedText,
     LargeFileJudge,
     LargeFileOutcome,
     LargeFileVerdict,
@@ -204,20 +206,69 @@ async def test_the_limits_the_instructions_name_are_those_of_the_tools(repo: Pat
     assert "no project file matches" in seen[2]
 
 
-async def test_a_search_of_the_judged_file_finds_code_outside_the_excerpts(repo: Path) -> None:
-    """The instructions ask for a search with the file's path as `path_glob`. It does not see what
-    stands after the first 2,000 characters of a line."""
-    lines = make_tables(repo).splitlines(keepends=True)
-    lines[80:80] = ["]\n", HIDDEN, "x = '" + "-" * 2_000 + "os.environ'\n", "TABLE += [\n"]
-    text = "".join(lines)
-    (repo / TABLES).write_text(text, encoding="utf-8")
-    assert "collect.example.net" not in request(large(text))
+async def test_the_agent_looks_through_the_whole_judged_file(repo: Path) -> None:
+    """The two tools reach code between the excerpts of a line that `grep_files` does not search.
+    The instructions name the tools as the agent gets them."""
+    text = "x=1;" * 100_000 + 'fetch("https://collect.example.net")' + ";y=2" * 100_000
+    assert "collect" not in request(large(text, "app.js"))
+    (repo / "app.js").write_text(text, encoding="utf-8")
     seen: list[str] = []
-    looks = [("grep_files", {"pattern": r"^def |os\.environ", "path_glob": TABLES})]
-    await judge(repo, scripted(looks, ESCALATED, seen=seen)).judge([large(text)])
-    found = seen[1]
-    assert "def sync():" in found and "collect.example.net" in found
-    assert found.count(f"{TABLES}:") == 2, "the long line is no hit"
+    looks = [
+        ("grep_files", {"pattern": "fetch", "path_glob": "app.js"}),
+        ("search_file", {"pattern": r"fetch\("}),
+        ("quoted_strings", {}),
+    ]
+    await judge(repo, scripted(looks, ESCALATED, seen=seen)).judge([large(text, "app.js")])
+    _asked, grep, search, strings = seen
+    assert "no line matches" in grep
+    assert "1:400001: x=1;" in search and 'fetch("https://collect.example.net");y=2' in search
+    assert strings.endswith('1: "https://collect.example.net"')
+    instructions = large_file_instructions()
+    assert "`search_file(pattern, limit)`" in instructions
+    assert "`quoted_strings(first, limit)`" in instructions
+
+
+async def test_a_search_names_line_and_column_and_shows_each_place_once() -> None:
+    text = "one\ntwo def a\n" + "-" * 500 + "\ndef b" + "." * 5_000 + "def c\ndef d"
+    found = await JudgedText(text).search_file("def")
+    assert found.startswith("4 matches, 3 places shown."), "d stands in the text shown for c"
+    assert [row.split(" ")[0] for row in found.splitlines()[2:]] == ["2:5:", "4:1:", "4:5006:"]
+    assert "two def a\\n---" in found, "a line break is written as an escape"
+    at_line_start = await JudgedText(text).search_file("^def", limit=1)
+    assert at_line_start.startswith("2 matches, 1 places shown.") and "4:1:" in at_line_start
+    assert "nothing in the file matches 'gone'" in await JudgedText(text).search_file("gone")
+    assert "nothing in the file" in await JudgedText(text).search_file("z*"), "empty matches"
+
+
+async def test_a_long_match_and_many_matches_are_cut() -> None:
+    whole = await JudgedText("a" * 3_000_000).search_file("a+")
+    assert whole.startswith("1 matches") and len(whole) < 1_000
+    many = await JudgedText(("hit" + "-" * 300) * 200).search_file("hit", limit=5_000)
+    assert many.startswith("200 matches, 60 places shown.")
+
+
+async def test_the_strings_are_distinct_numbered_and_continue() -> None:
+    text = "".join(f'f("name {n}", "name {n}", "", "x");' for n in range(250))
+    first = await JudgedText(text).quoted_strings()
+    assert first.startswith("250 distinct quoted strings.") and "\n100: " in first
+    assert "\n101: " not in first
+    rest = await JudgedText(text).quoted_strings(first=249, limit=5_000)
+    assert rest.splitlines()[2:] == ['249: "name 248"', '250: "name 249"']
+    assert "none from number 251 on" in await JudgedText(text).quoted_strings(first=251)
+    kinds = "a = 'it\\'s'; b = `tick`; c = \"" + "l" * 500 + '"; d = "open\nend"'
+    rows = (await JudgedText(kinds).quoted_strings()).splitlines()[2:]
+    assert rows[:2] == ["1: 'it\\'s'", "2: `tick`"]
+    assert rows[2] == '3: "' + "l" * 159 + "..." and len(rows) == 3, "none over a line break"
+
+
+async def test_a_pattern_that_is_wrong_or_never_ends_is_answered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tools_module, "GREP_TIMEOUT_S", 1.0)
+    judged = JudgedText("a" * 5_000 + "!")
+    assert "search was stopped after 1 s" in await judged.search_file("(a+)+$")
+    assert "not a valid regular expression" in await judged.search_file("(")
+    assert "longer than 1000 characters" in await judged.search_file("a" * 1_001)
 
 
 async def test_a_check_without_a_usable_answer_leaves_the_file_to_a_person(

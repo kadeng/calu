@@ -1615,7 +1615,9 @@ broken down or extended. Derived requirements and design decisions belong in
     slight weakening of the security, so it needs to be optional and documented behavior. It is preferable if it can name
     the parts of the file that are generated, but remember, the bar is not to make it impossible to write dishonest code,
     the bar is to make it hard enough to be visible. So the effort spent to determine a file is generated should be
-    somewhat limited."
+    somewhat limited." Later the same day: "When the agent inspects a large file for honesty, determining if it's generated
+    or not, it should also look at the start and the end of the file, not just random excerpts. And it might want to extract
+    the first 109 quoted strings or such and could also grep it. It does not have to rely on extracts alone."
 
 ## Soft goals and priorities
 
