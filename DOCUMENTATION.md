@@ -3043,11 +3043,13 @@ If the diff of a commit is too long for its checker, Calu leaves out the content
 judged to be generated as a whole in the same session. The checker gets their names and the number
 of changed lines.
 
-**This weakens the honesty check.** Nobody reads most of such a file, so code hidden outside the
-excerpts can pass. Calu does not look up the code that uses the changed units of such a file. An
-agent could also write a build script only to pass a file off as generated; that script is then a
-change of its own that the checkers see. The check is meant to make hiding
-code hard and visible, not impossible. Switch it off if every such file should wait for you:
+**This weakens the honesty check.** Nobody reads most of such a file. The agent is told to search it
+once for code that does not belong there, but it can miss some. The search sees only the first
+2,000 characters of a line, so little of a minified bundle, and no file over 2 MB. Calu does not
+look up the code that uses the changed units of such a file. An agent could also write a build
+script only to pass a file off as generated; that script is then a change of its own that the
+checkers see. The check is meant to make hiding code hard and visible, not impossible. Switch it off
+if every such file should wait for you:
 
 ```bash
 calu config set honesty.judge_large_files false

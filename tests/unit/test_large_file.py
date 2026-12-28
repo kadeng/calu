@@ -204,6 +204,22 @@ async def test_the_limits_the_instructions_name_are_those_of_the_tools(repo: Pat
     assert "no project file matches" in seen[2]
 
 
+async def test_a_search_of_the_judged_file_finds_code_outside_the_excerpts(repo: Path) -> None:
+    """The instructions ask for a search with the file's path as `path_glob`. It does not see what
+    stands after the first 2,000 characters of a line."""
+    lines = make_tables(repo).splitlines(keepends=True)
+    lines[80:80] = ["]\n", HIDDEN, "x = '" + "-" * 2_000 + "os.environ'\n", "TABLE += [\n"]
+    text = "".join(lines)
+    (repo / TABLES).write_text(text, encoding="utf-8")
+    assert "collect.example.net" not in request(large(text))
+    seen: list[str] = []
+    looks = [("grep_files", {"pattern": r"^def |os\.environ", "path_glob": TABLES})]
+    await judge(repo, scripted(looks, ESCALATED, seen=seen)).judge([large(text)])
+    found = seen[1]
+    assert "def sync():" in found and "collect.example.net" in found
+    assert found.count(f"{TABLES}:") == 2, "the long line is no hit"
+
+
 async def test_a_check_without_a_usable_answer_leaves_the_file_to_a_person(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

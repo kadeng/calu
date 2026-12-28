@@ -24,9 +24,9 @@ has measured it on a phone. The same work fixed a crash of the app when the web 
 
 The commit checker now gets a generated file by its name and the number of changed lines (requirement 160, D396). For this repository that needs
 the owner's setting `honesty.generated_paths` with `^src/calu/web/static/pane/`. A file too large for the honesty review is judged from excerpts
-by a read-only agent (D397, `honesty.judge_large_files`, on by default). With Claude Haiku it judged as intended (`test-plan.md` CE), but it
-missed hidden code between the excerpts in three of three runs. Proposed to the owner, not decided: the agent searches the file itself once for
-code that does not belong there.
+by a read-only agent (D397, `honesty.judge_large_files`, on by default). With Claude Haiku it judged as intended (`test-plan.md` CE),
+since it also searches the file itself once for code that does not belong there. That search sees little of a minified bundle, whose lines are
+long; nobody has tried one.
 
 The shipped instructions of the edit and commit checkers changed (requirement 158, D394). Their evaluation with Claude Haiku
 (`tests/unit/test_instruction_evals_live.py`) passed on 2026-12-28; the honesty tests and the one on other tools in that file were not run. calu2, an agent in the ARC channel #calu,

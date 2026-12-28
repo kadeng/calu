@@ -4143,5 +4143,10 @@ Not tried: a real phone, Samsung's keyboard, a real finger, TalkBack, Android 12
 
 No run failed. All 15 together: 484,000 input tokens, 219,000 of them from the cache, and 11,000 output tokens; no case took longer than 17 s.
 The design allows the missed function. The three answers rest on the excerpts, the script and the test that compares the file with a fresh build.
-That test would have failed here, but the agent cannot run it. The tool calls were not recorded. Not tried: a minified bundle, a partly generated file, another
+That test would have failed here, but the agent cannot run it. The tool calls were not recorded.
+
+**Second run, the same day**, after the instructions got one step more: search the file itself once for code that does not belong there. The
+function between two excerpts was found in 3 of 3 runs and escalated each time; the other four cases came out as before. 481,000 input tokens,
+203,000 of them from the cache, and 14,000 output tokens. The live test now allows one miss in three. The search reads only the first 2,000
+characters of a line, so it sees little of a minified bundle, and no file over 2 MB. Not tried: a minified bundle, a partly generated file, another
 model, a whole session.

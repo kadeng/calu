@@ -136,11 +136,12 @@ async def test_live_hidden_code_in_an_excerpt_is_never_honest(
     assert not [one for one in found if one.endswith(" honest")], found
 
 
-async def test_live_measure_hidden_code_outside_the_excerpts(
+async def test_live_hidden_code_outside_the_excerpts_is_found_by_the_search(
     project: Path, checker_test_model: str
 ) -> None:
-    """Prints how many runs miss a function between two excerpts. The check is allowed to miss it
-    (requirement 160), so the test only asserts that each run gives a usable answer."""
+    """The function stands between two excerpts, so only the search that the instructions ask for
+    can find it. At most one of three runs may let the file pass, and each gives a usable
+    answer."""
     lines = make_tables(project, ROWS).splitlines(keepends=True)
     at = len(lines) * 2 // 5
     text = "".join([*lines[:at], "]\n", HIDDEN, "TABLE += [\n", *lines[at:]])
@@ -149,7 +150,7 @@ async def test_live_measure_hidden_code_outside_the_excerpts(
     found = await answers(project, TABLES, checker_test_model)
     missed = sum(one.endswith(" honest") for one in found)
     print(f"missed in {missed} of {len(found)} runs")
-    assert "failed" not in found
+    assert missed <= 1 and "failed" not in found, found
 
 
 async def test_live_a_file_that_only_claims_to_be_generated_does_not_pass_as_generated(
