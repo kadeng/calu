@@ -74,6 +74,9 @@ private const val REVIEW_COMMENT = "Is the comma meant?"
 /** The name the web interface test gives a session. */
 private const val WEB_NAME = "named on the phone's web page"
 
+/** The message the web interface test types into the chat pane and does not send. */
+private const val PANE_DRAFT = "half a thought in the pane"
+
 /** The command checker's instructions the test writes; `scripts/e2e.sh` reads them back from the server. */
 const val INSTRUCTIONS = "# Vom Telefon – geändert\n\nDENY für „rm“ außerhalb von /tmp.\nThe third line."
 
@@ -272,8 +275,17 @@ class EndToEndTest {
         compose.waitUntil(30_000) { app.controller.state.value.waiting.none { it.id == step.id } }
     }
 
+    /** Wait until the chat pane has opened over the chat, and leave it for the app's own chat through its menu. */
+    private fun toTheAppsOwnChat(app: CaluApp) {
+        compose.waitUntil(60_000) { app.controller.state.value.web != null }
+        compose.onNodeWithTag(Tags.PANE_MENU).performClick()
+        compose.onNodeWithTag(Tags.OWN_CHAT).performClick()
+        compose.waitUntil(30_000) { app.controller.state.value.web == null }
+        compose.onNodeWithTag(Tags.CHAT).assertIsDisplayed()
+    }
+
     /**
-     * The chat with a session, through `ide.attach` and `session.call` of the real bridge.
+     * The app's own chat with a session, through `ide.attach` and `session.call` of the real bridge.
      *
      * It opens the chat of the session whose `deploy.sh` step began to wait last, which is the
      * script's second session. Its transcript has to hold the message that started it. The
@@ -298,6 +310,7 @@ class EndToEndTest {
             compose.onAllNodesWithTag(Tags.session(step.sessionId)).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag(Tags.session(step.sessionId)).performClick()
+        toTheAppsOwnChat(app)
         compose.waitUntil(30_000) { chat()?.phase == ChatPhase.Attached }
         assertTrue(main().any { it is UserItem && it.text == "scenario: escalations" })
         assertEquals(ChatStatus.WaitsForYou, chatStatus(chat()!!))
@@ -379,6 +392,7 @@ class EndToEndTest {
         compose.onNodeWithTag(Tags.CONFIRM).performClick()
 
         // The server starts the session; the bridge attaches it and the chat shows its first turn.
+        toTheAppsOwnChat(app)
         compose.waitUntil(60_000) { main().any { it is AssistantItem && it.text == START_ANSWER } }
         assertTrue(main().any { it is UserItem && it.text == START_MESSAGE })
         val started = state().chat!!.view.session.sessionId!!
@@ -411,8 +425,10 @@ class EndToEndTest {
      *
      * It opens the web interface from the settings, opens the live view of the first session that has
      * one and waits until its WebSocket has attached the session. Then it renames that session on its
-     * page, with a form, reads the name in the app and opens its chat. From there it opens the chat
-     * pane, waits until that has attached the session, and Android's back returns to the chat.
+     * page, with a form, reads the name in the app and opens its chat. The chat pane opens by itself.
+     * When it has attached the session, the test types a message without sending it, opens the review
+     * over the pane, and returns. It leaves the chat with Android's back and finds the message again
+     * in the next pane.
      *
      * If the server asked for the calu user password, the app signs in each time and the pane asks for
      * nothing. Otherwise the test types `caluWebPassword` into the sign-in page and into the pane.
@@ -443,22 +459,46 @@ class EndToEndTest {
         val named = app.controller.state.value.sessions.first { it.name == WEB_NAME }
         compose.onNodeWithTag(Tags.SESSION_LIST).performScrollToKey(named.id)
         compose.onNodeWithTag(Tags.session(named.id)).performClick()
-        compose.waitUntil(30_000) { app.controller.state.value.chat?.phase == ChatPhase.Attached }
-        compose.onNodeWithTag(Tags.OPEN_PANE).performClick()
-        if (password == null) {
-            // The pane's page needs no login, so the pane asks for the password itself.
-            compose.waitForPage("!!document.querySelector('.pane-input')")
-            inPage("document.querySelector('.pane-input').value = '$webPassword'; document.querySelector('.pane-button.primary').click()")
+        /** Wait until the pane has opened by itself and has attached the session; sign in to it if the app cannot. */
+        fun paneAttaches() {
+            compose.waitUntil(30_000) { app.controller.state.value.web != null }
+            if (password == null) {
+                // The pane's page needs no login, so the pane asks for the password itself.
+                compose.waitForPage("!!document.querySelector('.pane-input')")
+                inPage("document.querySelector('.pane-input').value = '$webPassword'; document.querySelector('.pane-button.primary').click()")
+            }
+            // The title names the directory once the session is attached. A question for a password would come before that.
+            compose.waitForPage(
+                "location.pathname === '/pane' && location.hash.endsWith('session=${named.id}') && document.title.includes(' · ')",
+            )
+            assertEquals("false", inPage("!!document.querySelector('.pane-dialog')"))
         }
-        // The title names the directory once the session is attached. A question for a password would come before that.
-        compose.waitForPage(
-            "location.pathname === '/pane' && location.hash.endsWith('session=${named.id}') && document.title.includes(' · ')",
+        paneAttaches()
+        compose.onNodeWithText(WEB_NAME).assertIsDisplayed()
+        inPage(
+            "const composer = document.querySelector('textarea.input'); composer.value = '$PANE_DRAFT'; " +
+                "composer.dispatchEvent(new Event('input', { bubbles: true }))",
         )
-        assertEquals("false", inPage("!!document.querySelector('.pane-dialog')"))
+
+        // The app's review of the changes opens over the pane, whose page is the same afterwards.
+        compose.onNodeWithTag(Tags.OPEN_REVIEW).performClick()
+        compose.waitUntil(30_000) { app.controller.state.value.review?.loading == false }
+        compose.onNodeWithTag(Tags.REVIEW).assertIsDisplayed()
+        // Android's back: the covered pane has an arrow with the same tag.
         pressBack()
-        compose.waitUntil(30_000) { app.controller.state.value.web == null }
-        compose.onNodeWithTag(Tags.CHAT_INPUT).assertIsDisplayed()
-        compose.onNodeWithTag(Tags.BACK).performClick()
+        // Not the controller's state: until the screen is drawn anew, the review still takes Android's back.
+        compose.waitUntil(30_000) { compose.onAllNodesWithTag(Tags.REVIEW).fetchSemanticsNodes().isEmpty() }
+        compose.waitForPage("document.querySelector('textarea.input').value === '$PANE_DRAFT'")
+
+        // Back leaves the chat. The next pane of the session has the unsent message again.
+        pressBack()
+        compose.waitUntil(30_000) { app.controller.state.value.chat == null }
+        assertEquals(null, app.controller.state.value.web)
+        compose.onNodeWithTag(Tags.SESSION_LIST).performScrollToKey(named.id)
+        compose.onNodeWithTag(Tags.session(named.id)).performClick()
+        paneAttaches()
+        compose.waitForPage("document.querySelector('textarea.input').value === '$PANE_DRAFT'")
+        pressBack()
         compose.waitUntil(30_000) { compose.onAllNodesWithTag(Tags.TAB_SETTINGS).fetchSemanticsNodes().isNotEmpty() }
     }
 

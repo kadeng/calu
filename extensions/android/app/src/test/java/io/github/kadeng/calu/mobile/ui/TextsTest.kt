@@ -169,19 +169,6 @@ class TextsTest {
     }
 
     @Test
-    fun theChatPaneIsOpenedWithTheSessionsDirectoryAndTheIdItHasNow() {
-        val session = session("a", where = "buildbox:/home/kai/api")
-        assertEquals("/pane#dir=%2Fhome%2Fkai%2Fapi&session=a", chatPanePath(session, "a"))
-        // Continued by the server: the entry keeps the old id, the pane needs the new one.
-        assertEquals("/pane#dir=%2Fhome%2Fkai%2Fapi&session=b", chatPanePath(session, "b"))
-        // What would end the parameter, or the host's part, stays in the directory.
-        val odd = session("a", where = "buildbox:/srv/a b+&#:ä")
-        assertEquals("/pane#dir=%2Fsrv%2Fa+b%2B%26%23%3A%C3%A4&session=a", chatPanePath(odd, "a"))
-        // A session started here, on a server that does not say its name.
-        assertEquals("/pane#dir=%7E%2Fapi&session=a", chatPanePath(session("", where = "~/api"), "a"))
-    }
-
-    @Test
     fun connectionTextCoversEachState() {
         val online = AppState(link = Link.Online("1.2.3"))
         assertEquals("Connected. Nothing waits.", connectionText(online))

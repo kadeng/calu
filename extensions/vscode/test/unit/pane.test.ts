@@ -3,6 +3,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import * as esbuild from 'esbuild';
 import { describe, expect, it } from 'vitest';
+import { reportAttached, savedState } from '../../pane/androidApp';
+import type { IdeAttachResult } from '../../src/bridgeProtocol';
 import { base64url, keptFragment, loginKey, loginProtocols, readPaneConfig } from '../../pane/config';
 import { diffLineKind } from '../../pane/dialogs';
 import { unifiedDiff } from '../../pane/diff';
@@ -77,6 +79,30 @@ describe('unifiedDiff', () => {
     expect(diff).toContain('@@ -1,5 +1,5 @@');
     expect(diff).toContain('@@ -15,6 +15,6 @@');
     expect(diff).toContain('-l18\n+L18');
+  });
+});
+
+describe('the pane in the Android app', () => {
+  /** An app that notes what the pane tells it. */
+  const app = (kept: string) => {
+    const told: string[][] = [];
+    return { told, attached: (...said: string[]) => void told.push(said), keep: () => undefined, kept: () => kept };
+  };
+
+  it('tells the app the session it attached and where that works', () => {
+    const phone = app('');
+    reportAttached({ session_id: 's2', snapshot: { workspace: '/srv/api' } } as unknown as IdeAttachResult, phone);
+    expect(phone.told).toEqual([['s2', '/srv/api']]);
+    // A browser has no app.
+    expect(() => reportAttached({ session_id: 's2' } as unknown as IdeAttachResult)).not.toThrow();
+  });
+
+  it('takes the text the app kept only where the tab has none of its own', () => {
+    expect(savedState(null, app('{"ui":1}'))).toEqual({ ui: 1 });
+    expect(savedState('{"ui":2}', app('{"ui":1}'))).toEqual({ ui: 2 });
+    expect(savedState(null, app(''))).toBeNull();
+    expect(savedState(null, app('{broken'))).toBeNull();
+    expect(savedState(null, undefined)).toBeNull();
   });
 });
 

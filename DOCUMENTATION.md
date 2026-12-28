@@ -467,7 +467,8 @@ cd ~/projects/shop && calu project add . --name shop
 - **Android** (12 or newer): an app that lists the steps that wait, lets you allow or deny
   them, shows the sessions and their history, and notifies you about a new step. A session
   opens as a chat: you read what Claude does, with the diffs of its edits, write to it, decide
-  its steps and stop its turn. **Changes** shows the commits and the uncommitted changes of its
+  its steps and stop its turn. It is the chat pane of `calu web`, or a simpler chat of the app where
+  `calu web` can't be reached. **Changes** shows the commits and the uncommitted changes of its
   project, and a comment on a line of a diff goes into the chat. You can also start a new session
   in a directory on the server. It logs in to the server through SSH with a key of its own. **Settings >
   Web interface** shows all pages of `calu web`, through the same SSH connection. **Terminal** is a

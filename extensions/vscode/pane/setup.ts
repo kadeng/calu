@@ -6,7 +6,10 @@
  * read from the origin's local storage; the address keeps only the known parts of its fragment
  * (`history.replaceState`; an old `#token=` goes); the bridge connection is opened. The page
  * refreshes the session list when it becomes visible and disposes the bridge when it hides
- * (`pagehide`).
+ * (`pagehide`). `startPane` also starts the host's timer. It refreshes the session list while the
+ * page is visible. While the server is stopped, it asks `ide.status` for it, which starts a few
+ * programs where `calu web` runs (`claude --version`, a sandbox test). In calu's Android app, the
+ * app is told which session the pane attaches.
  */
 
 import { keptFragment, loginKey, readPaneConfig } from './config';

@@ -36,6 +36,7 @@ import { isSourceRef, linkTarget } from '../src/shared/sourceRefs';
 import { PROMPT_TITLE, promptText } from '../src/shared/unlock';
 import { applyEvent, initialViewState, isKnownFile, own, type ViewEvent, type ViewState } from '../src/shared/viewState';
 import { renderMarkdownHtml } from '../webview/markdown';
+import { androidApp, reportAttached, savedState } from './androidApp';
 import { loginProtocols, type PaneConfig } from './config';
 import * as dialogs from './dialogs';
 import { unifiedDiff } from './diff';
@@ -273,8 +274,8 @@ export class PaneView implements ChatView {
    *
    * @returns `postMessage` (validates the message, answers `ready` with the state and the
    *   settings, drops `stateReport`, and passes the rest to `onMessage`), `getState` /
-   *   `setState` (the tab's session storage), and `onHostMessage`, through which this view
-   *   delivers its messages.
+   *   `setState` (the tab's session storage, and the memory of the Android app around the
+   *   page), and `onHostMessage`, through which this view delivers its messages.
    */
   api(): {
     postMessage(message: unknown): void;
@@ -296,14 +297,16 @@ export class PaneView implements ChatView {
       },
       getState: () => {
         try {
-          return JSON.parse(sessionStorage.getItem(UI_STATE_KEY) ?? 'null') as unknown;
+          return savedState(sessionStorage.getItem(UI_STATE_KEY));
         } catch {
-          return null;
+          return savedState(null);
         }
       },
       setState: (state) => {
+        const text = JSON.stringify(state);
+        androidApp()?.keep(text);
         try {
-          sessionStorage.setItem(UI_STATE_KEY, JSON.stringify(state));
+          sessionStorage.setItem(UI_STATE_KEY, text);
         } catch {
           // Storage blocked or full: the drafts are then not kept over a reload.
         }
@@ -341,9 +344,12 @@ export function openWeb(path: string): void {
 
 /**
  * Start the pane: connect the bridge, start the host and create the view. The session list is
- * refreshed when the tab becomes visible, and the bridge is disposed when the page hides.
- * While the server is stopped, the host's timer also asks `ide.status` for it, which starts
- * a few programs (`claude --version`, a sandbox test).
+ * refreshed when the tab becomes visible, and by the host's timer while it is visible. The bridge
+ * is disposed when the page hides. While the server is stopped, that timer also asks `ide.status`
+ * for it, which starts a few programs (`claude --version`, a sandbox test).
+ *
+ * In calu's Android app, the app is told the id and the directory of each session the pane
+ * attaches (`reportAttached`).
  *
  * @param config What the pane was opened with (`readPaneConfig`).
  * @param readKey Reads the key of this browser's `calu web` login now, "" without one.
@@ -535,6 +541,7 @@ export function startPane(config: PaneConfig, readKey: () => string): { view: Pa
       if (method === 'edit.diff') keepDiff(params as unknown as EditDiff);
     },
     attached: (result) => {
+      reportAttached(result);
       for (const event of result.events ?? []) {
         if (event?.method === 'edit.diff') keepDiff(event.params as unknown as EditDiff);
       }

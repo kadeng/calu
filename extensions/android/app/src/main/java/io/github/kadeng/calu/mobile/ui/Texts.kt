@@ -3,7 +3,6 @@ package io.github.kadeng.calu.mobile.ui
 import io.github.kadeng.calu.logic.neutraliseBidi
 import io.github.kadeng.calu.mobile.data.MUTED_FOREVER
 import io.github.kadeng.calu.mobile.herd.SessionInfo
-import java.net.URLEncoder
 import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -39,6 +38,8 @@ object Tags {
     const val WEB = "web"
     const val WEB_VIEW = "web-view"
     const val OPEN_PANE = "open-pane"
+    const val PANE_MENU = "pane-menu"
+    const val OWN_CHAT = "own-chat"
     const val WEB_PORT = "web-port"
     const val WAITING_LIST = "waiting-list"
     const val STEP = "step"
@@ -218,19 +219,6 @@ fun isOnServer(session: SessionInfo, host: String): Boolean =
  */
 fun opensChat(session: SessionInfo, host: String): Boolean =
     session.endedAt == null && !session.stale && isOnServer(session, host)
-
-/**
- * The path of the chat pane of `calu web` for a session of the app's server, as the link "chat" in the
- * web interface's session list has it.
- *
- * @param session The session as the list names it; its directory is where the pane works.
- * @param id The id of the session to attach. It differs from that of [session] after the server
- *   continued the conversation in a new one.
- */
-fun chatPanePath(session: SessionInfo, id: String): String {
-    val directory = URLEncoder.encode(session.where.substringAfter(':'), "UTF-8")
-    return "/pane#dir=$directory&session=$id"
-}
 
 /**
  * The title of a session in the lists: its name, or else the last part of its directory, or its

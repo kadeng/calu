@@ -16,11 +16,13 @@ import io.github.kadeng.calu.mobile.testing.FakeConnector
 import io.github.kadeng.calu.mobile.testing.FakeHerd
 import io.github.kadeng.calu.mobile.testing.FakeReview
 import io.github.kadeng.calu.mobile.testing.FakeVault
+import io.github.kadeng.calu.mobile.testing.FakeWeb
 import io.github.kadeng.calu.mobile.testing.RecordingNotifier
 import io.github.kadeng.calu.mobile.testing.escalation
 import io.github.kadeng.calu.mobile.testing.reviewFile
 import io.github.kadeng.calu.mobile.testing.session
 import io.github.kadeng.calu.mobile.testing.sessionEvent
+import io.github.kadeng.calu.mobile.web.Tunnel
 import io.github.kadeng.calu.mobile.web.WebIdentity
 import io.github.kadeng.calu.mobile.web.ask
 import io.github.kadeng.calu.mobile.web.testKeys
@@ -1110,6 +1112,144 @@ class ControllerTest {
         assertEquals(mapOf("s1" to "Do it"), controller.drafts.messages)
         controller.disconnect()
         assertEquals("the next server may be another one", emptyMap<String, String>(), controller.drafts.messages)
+    }
+
+    @Test
+    fun aChatOpensItsPaneOnceTheSessionIsAttached() = runTest {
+        FakeWeb().use { server ->
+            val herd = FakeHerd().apply { web = { server.dial() } }
+            val (controller, _) = online(herd)
+            val slow = CompletableDeferred<Unit>().also { herd.chat.holdDetach = it }
+            controller.openChat(session("s1"))
+            runCurrent()
+            assertEquals(ChatPhase.Attaching, controller.state.value.chat?.phase)
+            assertNull("the session has no settled id yet", controller.state.value.web)
+            herd.chat.holdDetach = null
+            slow.complete(Unit)
+            runCurrent()
+            assertEquals("/pane#dir=%2Fhome%2Fkai%2Fproject&session=s1", controller.state.value.web?.path)
+
+            // The app's own chat stays below the pane and is there when only the pane is closed.
+            controller.closePane()
+            runCurrent()
+            assertNull(controller.state.value.web)
+            assertEquals(ChatPhase.Attached, controller.state.value.chat?.phase)
+
+            controller.openPane()
+            runCurrent()
+            assertNotNull(controller.state.value.web)
+            controller.closeChat()
+            runCurrent()
+            assertNull(controller.state.value.web)
+            assertNull(controller.state.value.chat)
+        }
+    }
+
+    @Test
+    fun withoutAPaneOnTheServerTheAppsOwnChatStaysAndNothingIsReported() = runTest {
+        FakeWeb(reply = { "404 Not Found" to "no such page" }).use { old ->
+            for (way in listOf<(Int) -> Tunnel>({ throw IOException("connection refused") }, { old.dial() })) {
+                val (controller, _) = online(FakeHerd().apply { web = way })
+                controller.openChat(session("s1"))
+                runCurrent()
+                assertEquals(ChatPhase.Attached, controller.state.value.chat?.phase)
+                assertNull(controller.state.value.web)
+                assertNull(controller.state.value.message)
+            }
+        }
+    }
+
+    @Test
+    fun aChatThatWasLeftOpensNoPane() = runTest {
+        FakeWeb().use { server ->
+            val herd = FakeHerd().apply { web = { server.dial() } }
+            val (controller, _) = online(herd)
+            val slow = CompletableDeferred<Unit>().also { herd.chat.holdDetach = it }
+            controller.openChat(session("s1"))
+            runCurrent()
+            controller.closeChat()
+            herd.chat.holdDetach = null
+            slow.complete(Unit)
+            runCurrent()
+            assertNull(controller.state.value.web)
+
+            // The user left while the pane's certificate was read.
+            controller.openChat(session("s1"))
+            runCurrent()
+            controller.closePane()
+            controller.openPane()
+            controller.closeChat()
+            runCurrent()
+            assertNull(controller.state.value.web)
+        }
+    }
+
+    @Test
+    fun theChatBelowThePaneFollowsTheSessionThePaneAttaches() = runTest {
+        FakeWeb().use { server ->
+            val herd = FakeHerd().apply { web = { server.dial() } }
+            herd.allSessions += listOf(session("s1"), session("s2", name = "Second"))
+            val (controller, _) = online(herd)
+            controller.paneAttached("s2", "/home/kai/project")
+            assertNull("no chat is open", controller.state.value.chat)
+            controller.openChat(session("s1"))
+            runCurrent()
+            val pane = controller.state.value.web
+            assertNotNull(pane)
+
+            controller.paneAttached("s1", "/home/kai/project")
+            runCurrent()
+            assertEquals("the chat shows it already", listOf("s1"), herd.chat.attached.map { it.first })
+
+            controller.openReview()
+            controller.paneAttached("s2", "/home/kai/project")
+            runCurrent()
+            assertEquals(listOf("s1", "s2"), herd.chat.attached.map { it.first })
+            assertEquals("the pane has attached it; nothing is continued", listOf(false, true), herd.chat.automatic)
+            assertEquals("Second", controller.state.value.chat?.session?.name)
+            assertNull("it showed the other session's directory", controller.state.value.review)
+            assertSame("the page stays", pane, controller.state.value.web)
+
+            // A session that is not in the list yet: the pane started or continued it.
+            controller.paneAttached("s3", "/srv/api")
+            runCurrent()
+            assertEquals("s3", controller.state.value.chat?.view?.session?.sessionId)
+            assertTrue(controller.state.value.chat!!.session.where.endsWith(":/srv/api"))
+            assertSame(pane, controller.state.value.web)
+        }
+    }
+
+    @Test
+    fun aStepOfThePanesSessionIsSeenAndOneUnderTheReviewIsNot() = runTest {
+        FakeWeb().use { server ->
+            val herd = FakeHerd().apply { web = { server.dial() } }
+            val (controller, _) = online(herd)
+            controller.setVisible(true)
+            controller.openChat(session("session-1"))
+            runCurrent()
+            assertNotNull(controller.state.value.web)
+            herd.add(escalation(1))
+            herd.add(escalation(2))
+            runCurrent()
+            assertEquals("another session's step", listOf(2), notifier.posted)
+            controller.openReview()
+            herd.add(escalation(1).copy(id = 3))
+            runCurrent()
+            assertEquals(listOf(2, 3), notifier.posted)
+        }
+    }
+
+    @Test
+    fun theStateOfThePaneIsKeptUntilTheDisconnectAndNotWrittenAfterIt() = runTest {
+        val (controller, _) = online(FakeHerd())
+        val open = controller.drafts.pane
+        open.json = "{}"
+        assertEquals("{}", controller.drafts.pane.json)
+        controller.disconnect()
+        assertEquals("", controller.drafts.pane.json)
+        // The page saves once more while it is closed. The next server may be another one.
+        open.json = "{\"late\":1}"
+        assertEquals("", controller.drafts.pane.json)
     }
 
     @Test

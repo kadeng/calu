@@ -167,6 +167,24 @@ the web's chat UI, so that the web is not made worse for the phone's sake. The c
 changes to both. So the app draws its own chat in Compose and shares nothing with the pane
 but the protocol.
 
+Since 2026-12-28 the owner wants the pane as the primary chat (requirement 159, D395). The app's own chat, which the rest
+of this section describes, stays below the pane. It keeps the session attached for the review, and it is the chat where
+`calu web` can't be reached:
+
+    openChat ─┬─► ChatSession.follow ── attached ─┐
+              └─► GET /pane through SSH ── 200 ───┴─► openPane: WebScreen over the chat
+                                          else ─────► the app's own chat stays
+
+    pane ── caluApp.attached(id, directory) ──► Controller.paneAttached: the chat below changes to that session
+    pane ── caluApp.keep(json) ──► Drafts.pane ── caluApp.kept() ──► the next pane
+
+| `AppState` | What is shown |
+|---|---|
+| `chat` | the app's own chat |
+| `chat`, `web` | the chat pane, with the session's name and "Changes" in the bar |
+| `chat`, `web`, `review` | the review over the pane, whose page stays |
+| `web` | the web interface, opened from the settings |
+
 ### 10.1 What is reused
 
     calu session ──events──► calu ide ──session.event──► RpcClient ──► BridgeSessionLink

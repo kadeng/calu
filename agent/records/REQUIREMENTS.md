@@ -1599,6 +1599,10 @@ broken down or extended. Derived requirements and design decisions belong in
     way. Clear cut rules are easier to adapt to. If we add rules that require tracing deep into the code (and this is what
     would be required here, unless we can trust the code honesty ) then checking can get as complicated as the halting
     problem."
+159. The chat of the Android app (stated 2026-12-28): "In the Andrpid app, can we make the "chat" pane that's both used in
+    the web UI and in the VSCode extension also be the primary chat UI in the sessions tab? I would still like to be able to
+    see the Changes (e.g. git diffs of last few commits and uncommitted changes ) that can currently be inspected in the
+    sessions tab." Agreed on the question: the app's present chat stays as the fallback.
 
 ## Soft goals and priorities
 

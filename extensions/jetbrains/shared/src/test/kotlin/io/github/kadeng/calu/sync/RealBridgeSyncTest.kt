@@ -149,9 +149,13 @@ class RealBridgeSyncTest {
      *     9  the bridge dies: saves are queued; after the new start the queue is replayed
      *     10 stop: ide.shutdown, the process ends
      *
+     * At its end, also after a failed step, it stops the driver and the bridge, cancels this class's
+     * [scope] and deletes the local folder. It deletes [remoteDir] too if the launcher is the local one;
+     * with another launcher the caller removes it.
+     *
      * @param launcher starts the bridge.
      * @param shell runs shell lines where the remote project is.
-     * @param remoteDir the remote project directory (exists, empty).
+     * @param remoteDir the remote project directory (exists, empty). The walk fills it.
      * @param label name of the variant, for the measurements this prints.
      * @param kill ends the bridge process from outside.
      */

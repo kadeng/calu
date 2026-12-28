@@ -62,6 +62,8 @@ import io.github.kadeng.calu.mobile.app.Controller
 import io.github.kadeng.calu.mobile.app.Link
 import io.github.kadeng.calu.mobile.app.OpenStep
 import io.github.kadeng.calu.mobile.app.Tab
+import io.github.kadeng.calu.mobile.chat.ChatPhase
+import io.github.kadeng.calu.mobile.chat.sessionId
 import kotlinx.coroutines.delay
 
 /** How the bar at the lower edge shows a tab. */
@@ -74,7 +76,8 @@ private enum class TabButton(val tab: Tab, val label: String, val icon: Int, val
 
 /**
  * The whole app: the connection screen until the first connection is online, then the four
- * tabs, the chat with a session while one is open, the server's web interface, or the view of one step.
+ * tabs, the chat with a session while one is open, the review of its changes, the server's web
+ * interface, or the view of one step. The chat is the chat pane of `calu web` or the app's own chat.
  * After a failure that needs the user, the connection screen comes back. Above all of them, the questions of the connection (host
  * key, password).
  *
@@ -120,22 +123,49 @@ fun CaluScreen(
                 offline,
             ) { decision, note -> controller.resolve(open.escalation.id, decision, note) }
         }
+        val reviewView = @Composable {
+            if (chat != null && review != null) {
+                controller.review?.let {
+                    covered.SaveableStateProvider("review ${chat.session.id}") {
+                        ReviewScreen(review, tickingNow(), messages, it, controller::closeReview, notices)
+                    }
+                }
+            }
+        }
         when {
             !state.loaded -> Box(Modifier.fillMaxSize()) {
                 ConnectScreen(state, controller)
                 SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
             }
-            // The web view stays below a step: it would lose its page and what was typed there.
+            // The web view stays below a step and the review: it would lose its page and what was typed there.
             web != null -> Box {
-                WebScreen(web, controller::closeWeb, notices)
-                step?.let { stepView(it) }
+                if (chat == null) {
+                    WebScreen(web, controller::closeWeb, notices = notices)
+                } else {
+                    // The review needs the attached session: it reads that session's directory.
+                    val canOpen = state.canReview && chat.phase == ChatPhase.Attached
+                    val bridge = remember(web) { ChatPaneBridge(controller.drafts.pane, controller::paneAttached) }
+                    WebScreen(
+                        web,
+                        onClose = controller::closeChat,
+                        chat = PaneChat(
+                            chat.session,
+                            bridge,
+                            messages,
+                            onChanges = if (canOpen) controller::openReview else null,
+                            onOwnChat = controller::closePane,
+                        ),
+                    ) {
+                        offline()
+                        // The pane shows the steps of its own session.
+                        val others = state.waiting.filter { it.sessionId != chat.sessionId }
+                        WaitingLine(others.size) { controller.openStep(others.first().id) }
+                    }
+                }
+                if (step != null) stepView(step) else reviewView()
             }
             step != null -> stepView(step)
-            chat != null && review != null -> controller.review?.let {
-                covered.SaveableStateProvider("review ${chat.session.id}") {
-                    ReviewScreen(review, tickingNow(), messages, it, controller::closeReview, notices)
-                }
-            }
+            chat != null && review != null -> reviewView()
             chat != null -> covered.SaveableStateProvider(chat.session.id) {
                 ChatScreen(chat, state.link, messages, controller, state.canReview)
             }

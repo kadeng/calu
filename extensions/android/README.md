@@ -307,10 +307,8 @@ step is decided, or you disconnect.
 **Settings > Web interface > Open** shows all pages of `calu web` on the server: the settings and
 rules, the checkers' instructions, the full history, ARC, the live view and the chat pane. It is
 there for what the app's own screens don't have. `calu serve` runs it by default; if yours uses
-another port (`--web-port`), enter it on the connection screen. **Web chat**, at the top of a chat,
-opens the chat pane of that session, the page behind "chat" in the web interface's session list. The
-button is off once the session has ended, because the pane would continue it. **Checker
-instructions**, beside **Open**, leads to the instructions of the command checker; the row above them
+another port (`--web-port`), enter it on the connection screen. The chat with a session is a page of
+it, too ("The chat"). **Checker instructions**, beside **Open**, leads to the instructions of the command checker; the row above them
 has the other checkers.
 
 The app signs in with the calu user password you gave it for the connection, so you don't type it
@@ -326,8 +324,8 @@ and what you typed in it stay when you turn the phone or it changes to dark mode
 the oldest one over the page. A link to another site opens in the phone's browser.
 
     web view ── TLS on 127.0.0.1 ──> the app's proxy ── SSH channel ──> calu web on the server
-              both ends show the         (a random port, only while
-              app's own certificate       the web interface is open)
+              both ends show the         (a random port, only while the web
+              app's own certificate       interface or a chat pane is open)
 
 Android gives a web view no other way than a port, and every app on the phone can connect to a port
 of the loopback interface. So the proxy asks for a client certificate. Its key was made in the
@@ -391,9 +389,35 @@ colours.
 
 ## The chat
 
+A tap on a running session opens the chat pane of `calu web`, the same chat as in the browser and in
+VSCode, under a bar of the app:
+
     ┌──────────────────────────────┐
-    │ ←  project Web chat  Changes │  the session and where it runs, its chat pane in the web
-    │    buildbox:/home/…          │  interface, and the changes in its directory
+    │ ←  project      Changes   ⋮  │  the session and where it runs, the changes in its directory,
+    │    buildbox:/home/…          │  and a menu: Reload, App's own chat
+    ├──────────────────────────────┤
+    │ the chat pane                │  see "The chat pane" in DOCUMENTATION.md
+    └──────────────────────────────┘
+
+**Changes** opens over the pane ("Reviewing changes"). The pane stays as it was, with what you typed in
+it. The bar, and with it **Changes**, follows the session you choose in the pane. That needs the calu
+of this version on the server. With an older one the bar and **Changes** stay with the session
+you tapped in the list.
+
+The pane opens once the app has attached the session, and until then you see the app's own chat. The app's own
+chat stays if `calu web` does not answer within five seconds: it doesn't run, it uses another port, or
+the server doesn't let the app's SSH key connect to it. **Web chat** at its top opens the pane, or a page that says
+why there is none. The button is off once the session has ended, because the pane would continue it. You
+can also choose **App's own chat** in the pane's menu.
+
+A message you typed in the pane and did not send is there again when you open the session's pane again. The
+app keeps it in its memory until you disconnect. The app's own chat has a separate unsent message.
+
+### The app's own chat
+
+    ┌──────────────────────────────┐
+    │ ←  project Web chat  Changes │  the session and where it runs, its chat pane, and the
+    │    buildbox:/home/…          │  changes in its directory
     ├──────────────────────────────┤
     │              Rename the flag │  your message
     │ I will rename it.            │  Claude's text
@@ -481,7 +505,7 @@ runs, the step and the reason; a tap opens that step, after the unlock if the ap
 here or elsewhere. On the lock screen of the phone only the number of new steps is shown ("The lock of
 the app"). A step gets none if you see it arrive: in the list of waiting steps, or in the
 open chat with its session. Everywhere else in the app, such as in the settings, the changes or
-the web interface, it is notified as well. Nothing is notified while the mute holds, and a
+the web interface from the settings, it is notified as well. Nothing is notified while the mute holds, and a
 step that came during a mute stays silent afterwards.
 
 To be connected while it is not on screen, the app runs a foreground service with a silent
@@ -562,12 +586,13 @@ in the file change with a new recording, and the test names two of them.
 | `terminal/Keys.kt`, `terminal/Paste.kt` | the held Ctrl and Alt keys; what is typed for a pasted text, and whether the program marks it |
 | `terminal/Termlib.kt` | the picture of the terminal; the only file that uses the terminal library |
 | `web/LocalWebProxy.kt`, `web/WebIdentity.kt` | the web interface's proxy on the phone, and the certificate both of its ends show |
+| `web/ChatPane.kt` | the address of a session's chat pane, and whether `calu web` has one |
 | `data/Settings.kt` | what the app remembers; the encryption of the remembered password |
 | `app/Controller.kt`, `app/Connector.kt` | the app's state and everything that changes it |
 | `app/Drafts.kt` | what was typed and not sent, kept in memory |
 | `lock/` | when the app is locked, and Android's check |
 | `notify/` | the notifications and the foreground service |
-| `ui/` | the screens (Jetpack Compose); the chat is `ChatScreen.kt`, `ChatRows.kt`, `DiffView.kt` and `EscalationCard.kt`, and `Markdown.kt` draws Claude's text; the review is `ReviewScreen.kt`, the web interface `WebScreen.kt`, the terminal with its row of keys `TerminalTab.kt` |
+| `ui/` | the screens (Jetpack Compose); the app's own chat is `ChatScreen.kt`, `ChatRows.kt`, `DiffView.kt` and `EscalationCard.kt`, and `Markdown.kt` draws Claude's text; the review is `ReviewScreen.kt`, the web interface and the chat pane `WebScreen.kt`, the terminal with its row of keys `TerminalTab.kt` |
 
 The view model of a session (the transcript, the tool calls with their decisions, the
 escalations, built from the session's events) is not the app's own code. The Gradle module

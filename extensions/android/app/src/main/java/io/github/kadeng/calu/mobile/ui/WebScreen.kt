@@ -6,12 +6,15 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.net.http.SslError
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.text.TextUtils
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.ClientCertRequest
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -24,6 +27,7 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
@@ -32,10 +36,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -50,9 +59,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.kadeng.calu.mobile.R
+import io.github.kadeng.calu.mobile.app.PaneState
 import io.github.kadeng.calu.mobile.app.WebAccess
+import io.github.kadeng.calu.mobile.herd.SessionInfo
 import io.github.kadeng.calu.mobile.web.WebIdentity
 
 /** Where the sign-in page of `calu web` sends its form (`calu.web.app.LOGIN_PATH`). */
@@ -69,8 +81,63 @@ private const val ICON_PATH = "/favicon.ico"
 /** The least time between two sign-ins the app makes by itself, in milliseconds. */
 private const val SIGN_IN_AGAIN_MS = 10_000L
 
+/** The name under which the chat pane finds [ChatPaneBridge] (`caluApp` in `extensions/vscode/pane/androidApp.ts`). */
+private const val PANE_BRIDGE = "caluApp"
+
 /**
- * The server's web interface in a web view, under a bar with "Back to the app" and "Reload".
+ * The object the chat pane tells what it does. The web view calls its methods on a thread of its own.
+ *
+ * @param state Holds what the pane saved last.
+ * @param onAttached Called on the main thread with the id and the directory of each session the pane
+ *   has attached.
+ */
+class ChatPaneBridge(private val state: PaneState, private val onAttached: (String, String) -> Unit) {
+    private val main = Handler(Looper.getMainLooper())
+
+    /** The pane has attached the session with this id, which works in this directory. */
+    @JavascriptInterface
+    fun attached(session: String, directory: String) {
+        main.post { onAttached(session, directory) }
+    }
+
+    /** Keep the pane's state, as JSON. */
+    @JavascriptInterface
+    fun keep(state: String) {
+        this.state.json = state
+    }
+
+    /** The state kept last, or "". */
+    @JavascriptInterface
+    fun kept(): String = state.json
+}
+
+/**
+ * What [WebScreen] needs to be the chat with a session.
+ *
+ * @property session The session, whose name and place the bar shows.
+ * @property bridge The object the pane reports to.
+ * @property messages Shows the app's one-off messages.
+ * @property onChanges Opens the review of the session's changes; null if it cannot be opened now,
+ *   and then the bar has no button for it.
+ * @property onOwnChat Called when the user has left the pane for the app's own chat.
+ */
+class PaneChat(
+    val session: SessionInfo,
+    val bridge: ChatPaneBridge,
+    val messages: SnackbarHostState,
+    val onChanges: (() -> Unit)?,
+    val onOwnChat: () -> Unit,
+)
+
+/**
+ * The server's web interface in a web view, under a bar with "Back to the app" and "Reload". With [chat]
+ * it is the chat pane of a session, and the bar belongs to that chat:
+ *
+ *     ┌──────────────────────────────┐
+ *     │ ←  project      Changes   ⋮  │  the session, where it runs, the way to the review, and a
+ *     ├──────────────────────────────┤  menu with "Reload" and "App's own chat"
+ *     │ the chat pane of calu web    │
+ *     └──────────────────────────────┘
  *
  * Android's back goes back in the pages, and from the first page to where the user came from. The
  * page that follows a sign-in is a first page: a web view cannot show the answer to a form again. A
@@ -84,11 +151,13 @@ private const val SIGN_IN_AGAIN_MS = 10_000L
  *
  * @param access The proxy's address and certificate, the first page and the password.
  * @param notices The lines above the page: about a lost connection, and about steps that wait.
+ * @param chat Set while this is the chat pane of a session. The page gets [PaneChat.bridge] when the
+ *   screen opens; another bridge in a later [PaneChat] has no effect.
  * @param onClose Called when the user leaves the web interface.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun WebScreen(access: WebAccess, onClose: () -> Unit, notices: @Composable () -> Unit = {}) {
+fun WebScreen(access: WebAccess, onClose: () -> Unit, chat: PaneChat? = null, notices: @Composable () -> Unit = {}) {
     val address = access.address
     // The page is loaded again if Android made the activity anew all the same (see MainActivity).
     var page by rememberSaveable(address) { mutableStateOf<String?>(null) }
@@ -99,17 +168,19 @@ fun WebScreen(access: WebAccess, onClose: () -> Unit, notices: @Composable () ->
         answer = null
     }
     // An empty page is opened to leave: the page on screen can ask first, and stays if the user says so.
-    var leaving by remember { mutableStateOf(false) }
-    val leave: () -> Unit = {
+    // It holds what to call once the page is left.
+    var leaving by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val leaveFor: (() -> Unit) -> Unit = { next ->
         if (page == null) {
             // Nothing was typed yet, and the first page may just be on its way over an empty one.
             signOut {}
-            onClose()
+            next()
         } else {
-            leaving = true
+            leaving = next
             view?.loadUrl(EMPTY_PAGE)
         }
     }
+    val leave = { leaveFor(onClose) }
     var signIn by remember { mutableStateOf<WebView?>(null) }
     var signedInAt by remember { mutableLongStateOf(-SIGN_IN_AGAIN_MS) }
 
@@ -151,10 +222,17 @@ fun WebScreen(access: WebAccess, onClose: () -> Unit, notices: @Composable () ->
                         Icon(painterResource(R.drawable.ic_back), contentDescription = "Back to the app")
                     }
                 },
-                title = { Text("Web interface") },
-                actions = { TextButton(onClick = { view?.reload() }) { Text("Reload") } },
+                title = { if (chat == null) Text("Web interface") else SessionHeading(chat.session) },
+                actions = {
+                    if (chat == null) {
+                        TextButton(onClick = { view?.reload() }) { Text("Reload") }
+                    } else {
+                        PaneActions(chat.onChanges, onReload = { view?.reload() }, onOwnChat = { leaveFor(chat.onOwnChat) })
+                    }
+                },
             )
         },
+        snackbarHost = { chat?.let { SnackbarHost(it.messages) } },
     ) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding()) {
             notices()
@@ -165,9 +243,11 @@ fun WebScreen(access: WebAccess, onClose: () -> Unit, notices: @Composable () ->
                         onPage = {
                             if (it != EMPTY_PAGE) {
                                 page = it
-                            } else if (leaving) {
-                                signOut {}
-                                onClose()
+                            } else {
+                                leaving?.let { next ->
+                                    signOut {}
+                                    next()
+                                }
                             }
                         },
                         onSignedOut = { signInAgain(context, reload = it) },
@@ -183,6 +263,8 @@ fun WebScreen(access: WebAccess, onClose: () -> Unit, notices: @Composable () ->
                         }
                     }.also {
                         view = it
+                        // Before the first page: a page only sees what was added before it was loaded.
+                        chat?.let { pane -> it.addJavascriptInterface(pane.bridge, PANE_BRIDGE) }
                         val shown = page
                         if (shown != null) {
                             it.loadUrl(shown)
@@ -200,6 +282,55 @@ fun WebScreen(access: WebAccess, onClose: () -> Unit, notices: @Composable () ->
                     signIn = null
                 },
                 modifier = Modifier.fillMaxSize().testTag(Tags.WEB_VIEW),
+            )
+        }
+    }
+}
+
+/** The name of a session above the place where it runs, for the bar of a chat. */
+@Composable
+fun SessionHeading(session: SessionInfo) = Column {
+    Text(
+        sessionTitle(session),
+        style = MaterialTheme.typography.titleMedium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+    Text(
+        session.where,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.StartEllipsis,
+    )
+}
+
+/** The buttons at the end of the bar of the chat pane: "Changes", unless [onChanges] is null, and the menu. */
+@Composable
+private fun PaneActions(onChanges: (() -> Unit)?, onReload: () -> Unit, onOwnChat: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    if (onChanges != null) {
+        TextButton(onClick = onChanges, modifier = Modifier.testTag(Tags.OPEN_REVIEW)) { Text("Changes") }
+    }
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.testTag(Tags.PANE_MENU)) {
+            Icon(painterResource(R.drawable.ic_more), contentDescription = "More")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text("Reload") },
+                onClick = {
+                    open = false
+                    onReload()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("App's own chat") },
+                onClick = {
+                    open = false
+                    onOwnChat()
+                },
+                modifier = Modifier.testTag(Tags.OWN_CHAT),
             )
         }
     }

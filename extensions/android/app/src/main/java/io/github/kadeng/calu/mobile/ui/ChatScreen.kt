@@ -82,7 +82,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 
 /**
- * The chat with one session, over the whole screen.
+ * The app's own chat with one session, over the whole screen. Usually the chat pane covers it
+ * ([WebScreen]). It is there until the pane opens, if `calu web` does not answer, and if the user
+ * chooses it in the pane's menu.
  *
  *     ┌──────────────────────────────┐
  *     │ ←  project Web chat  Changes │  the session, where it runs, its chat pane in the web
@@ -161,7 +163,7 @@ fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, control
                     // A new session has no id, and so no page, until the server has started it.
                     if (agent == MAIN && shown.isNotEmpty()) {
                         TextButton(
-                            onClick = { controller.openWeb(chatPanePath(chat.session, shown)) },
+                            onClick = controller::openPane,
                             // The pane would continue an ended session, which nobody asked for here.
                             enabled = link is Link.Online && !sessionOver(chat.view),
                             modifier = Modifier.testTag(Tags.OPEN_PANE),

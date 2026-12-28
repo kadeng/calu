@@ -11,14 +11,16 @@ is rewritten, never appended to, and it is no changelog. The text until 2026-12-
 | Rules for the work and this machine | `notes/working-here.md` |
 | Wishes and leftovers without a date | `notes/backlog.md` |
 
-## State (2026-12-27)
+## State (2026-12-28)
 
 The full round of tests is done (requirement 154, D391, `test-plan.md` CC), and so are the wishes for the Android app: checker instructions on the
 phone, a lock and a terminal (requirements 155 and 156, D392, `test-plan.md` CD). The owner wants a stable release soon.
 
-The app now opens a session's chat pane, and the pane asks for no second password (requirement 157, D393). That is committed and not pushed: the
-push needs the owner's word. The owner then needs the new APK and an upgraded calu on the server. The app's end-to-end test passed with and
-without a user password. A restart of `calu web` under the open pane was tried in a desktop browser only, not in the app.
+The chat pane is now the app's chat (requirement 159, D395): a tap on a session opens it, "Changes" lies over it, and the app's own chat is the
+fallback. The owner needs the new APK and an upgraded calu on the server; with an older `calu web` the pane works, but "Changes" does not follow
+a change of the session in the pane. In the emulator it took about 10 s from the tap to a usable pane, half of it the pane's own attach. Nobody
+has measured it on a phone. The same work fixed a crash of the app when the web view's proxy was closed. The pane asks for no second password
+(requirement 157, D393, on `main`). A restart of `calu web` under the open pane was tried in a desktop browser only, not in the app.
 
 The shipped instructions of the edit and commit checkers changed (requirement 158, D394). Their evaluation with Claude Haiku
 (`tests/unit/test_instruction_evals_live.py`) passed on 2026-12-28; the honesty tests and the one on other tools in that file were not run. calu2, an agent in the ARC channel #calu,

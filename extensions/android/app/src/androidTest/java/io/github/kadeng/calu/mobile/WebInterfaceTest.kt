@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -257,7 +258,11 @@ class WebInterfaceTest {
         }
     }
 
-    /** A page asks the server for something every few seconds, as those of `calu web` do. */
+    /**
+     * The server forgets its sign-ins, and the next request of the page is answered with 401. The app
+     * signs in again, a second request succeeds, and the text typed in the page is still there. The
+     * test makes both requests; a page of `calu web` makes such requests by itself every few seconds.
+     */
     @Test
     fun aRestartedServerIsSignedInToAgainBelowAPageThatKeepsItsText() {
         val identity = keystoreWebIdentity(ALIAS)
@@ -385,11 +390,69 @@ class WebInterfaceTest {
         }
     }
 
-    /** The server asked for no password, so the page is opened directly. */
+    /**
+     * A chat opens as the chat pane. The review of the changes lies over it and leaves its page as it
+     * was. The app's bar follows the session the pane attaches. The next pane gets the state that the
+     * last one saved. This server has no password, so no sign-in comes before the page.
+     */
     @Test
-    fun aChatOpensItsChatPaneAndHasItsUnsentTextAgainAfterwards() {
+    fun aChatIsItsPaneWithTheChangesOverItAndTheAppsOwnChatBelow() {
+        FakeWeb("<!doctype html><title>fake</title><script>const kept = caluApp.kept()</script>").use { web ->
+            val herd = FakeHerd().apply {
+                allSessions += listOf(session("a", name = "First"), session("b", name = "Second"))
+                this.web = { web.dial() }
+            }
+            val settings = MemorySettings(ConnectionSettings("buildbox", 22, "kai"))
+            settings.trustHostKey("buildbox", 22, "SHA256:serverkey")
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+            val controller = Controller(
+                settings, FakeVault(), FakeConnector("SHA256:serverkey", herd), RecordingNotifier(), scope,
+                webIdentity = { keystoreWebIdentity(ALIAS) },
+            )
+            fun state() = controller.state.value
+            compose.setContent { CaluScreen(controller) }
+            compose.runOnUiThread { controller.connect() }
+            compose.waitUntil(10_000) { state().link is Link.Online }
+            compose.runOnUiThread { controller.openChat(session("a", name = "First")) }
+            compose.waitUntil(10_000) { state().web != null }
+            compose.onNodeWithText("First").assertIsDisplayed()
+            compose.waitForPage("new URLSearchParams(location.hash.slice(1)).get('session') === 'a' && kept === ''")
+
+            inPage("window.typed = 'half a thought'")
+            compose.onNodeWithTag(Tags.OPEN_REVIEW).performClick()
+            compose.onNodeWithTag(Tags.REVIEW).assertIsDisplayed()
+            pressBack()
+            compose.waitUntil(10_000) { state().review == null }
+            assertEquals("the page was loaded anew", "\"half a thought\"", inPage("window.typed"))
+
+            inPage("caluApp.attached('b', '/home/kai/project')")
+            compose.waitUntil(10_000) { state().chat?.session?.id == "b" }
+            compose.onNodeWithText("Second").assertIsDisplayed()
+            assertEquals("the page was loaded anew", "\"half a thought\"", inPage("window.typed"))
+
+            inPage("caluApp.keep('{\"draft\":1}')")
+            compose.onNodeWithTag(Tags.PANE_MENU).performClick()
+            compose.onNodeWithTag(Tags.OWN_CHAT).performClick()
+            compose.waitUntil(10_000) { state().web == null }
+            compose.onNodeWithTag(Tags.CHAT_INPUT).assertIsDisplayed()
+            compose.onNodeWithTag(Tags.OPEN_PANE).performClick()
+            compose.waitUntil(10_000) { state().web != null }
+            compose.waitForPage("new URLSearchParams(location.hash.slice(1)).get('session') === 'b' && kept === '{\"draft\":1}'")
+
+            // Back leaves the chat, not only its pane.
+            pressBack()
+            compose.waitUntil(10_000) { state().chat == null }
+            assertNull(state().web)
+            compose.onNodeWithTag(Tags.TAB_SESSIONS).assertIsDisplayed()
+            compose.runOnUiThread { scope.cancel() }
+        }
+    }
+
+    /** `calu web` starts to answer only after the chat was opened, so the user opens the pane. */
+    @Test
+    fun theAppsOwnChatHasItsUnsentTextAgainAfterThePane() {
         FakeWeb().use { web ->
-            val herd = FakeHerd().apply { allSessions += session("a"); this.web = { web.dial() } }
+            val herd = FakeHerd().apply { allSessions += session("a") }
             val settings = MemorySettings(ConnectionSettings("buildbox", 22, "kai"))
             settings.trustHostKey("buildbox", 22, "SHA256:serverkey")
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -402,6 +465,7 @@ class WebInterfaceTest {
             compose.waitUntil(10_000) { controller.state.value.link is Link.Online }
             compose.runOnUiThread { controller.openChat(session("a")) }
             compose.type(compose.onNodeWithTag(Tags.CHAT_INPUT), "half a thought")
+            herd.web = { web.dial() }
             compose.onNodeWithTag(Tags.OPEN_PANE).performClick()
             compose.waitUntil(10_000) { controller.state.value.web != null }
             compose.onNodeWithTag(Tags.WEB).assertIsDisplayed()
@@ -409,7 +473,8 @@ class WebInterfaceTest {
             web.await("GET /pane ")
             compose.waitForPage("new URLSearchParams(location.hash.slice(1)).get('session') === 'a'")
 
-            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithTag(Tags.PANE_MENU).performClick()
+            compose.onNodeWithTag(Tags.OWN_CHAT).performClick()
             compose.waitUntil(10_000) { controller.state.value.web == null }
             compose.onNodeWithTag(Tags.CHAT_INPUT).assertTextContains("half a thought")
 

@@ -101,7 +101,8 @@ class LocalWebProxy(private val identity: WebIdentity, private val dial: () -> T
         if (listener.isClosed) return
         listener.close()
         // On a thread of its own: closing sends a message, which Android forbids on the main thread.
-        threads.execute { open.toList().forEach(::quietly) }
+        // Without a copy of the set: Kotlin's `toList` fails if the only connection ends meanwhile.
+        threads.execute { for (connection in open) quietly(connection) }
         threads.shutdown()
     }
 

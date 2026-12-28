@@ -1,8 +1,10 @@
 package io.github.kadeng.calu.mobile.app
 
+import io.github.kadeng.calu.mobile.chat.ChatPhase
 import io.github.kadeng.calu.mobile.chat.ChatSession
 import io.github.kadeng.calu.mobile.chat.ChatState
 import io.github.kadeng.calu.mobile.chat.NewSession
+import io.github.kadeng.calu.mobile.chat.hasEnded
 import io.github.kadeng.calu.mobile.chat.placeholderFor
 import io.github.kadeng.calu.mobile.chat.sessionId
 import io.github.kadeng.calu.mobile.data.SettingsStore
@@ -32,20 +34,25 @@ import io.github.kadeng.calu.mobile.terminal.TerminalSize
 import io.github.kadeng.calu.mobile.terminal.TermlibDisplay
 import io.github.kadeng.calu.mobile.web.LocalWebProxy
 import io.github.kadeng.calu.mobile.web.WebIdentity
+import io.github.kadeng.calu.mobile.web.chatPanePath
 import io.github.kadeng.calu.mobile.web.keystoreWebIdentity
+import io.github.kadeng.calu.mobile.web.servesChatPane
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
@@ -55,6 +62,9 @@ const val HISTORY_MOST = 200
 
 /** How many turns the history view asks for first. */
 const val HISTORY_FIRST = 50
+
+/** How long `calu web` may take to answer before a chat opens without its chat pane, in milliseconds. */
+private const val PANE_ANSWER_MS = 5_000L
 
 /** The state of the connection to the server. */
 sealed interface Link {
@@ -140,8 +150,9 @@ class WebAccess(val address: String, val identity: WebIdentity, val path: String
  *   is being restored, with the transcript it had.
  * @property review The review of the changes in the open chat's project, or null. It is shown
  *   over the chat and closes with it.
- * @property web The open web interface, or null. It is shown over the chat and the tabs and stays
- *   open while the connection is being restored.
+ * @property web The open web interface, or null. While [chat] is set, it is the chat pane with that
+ *   chat's session. It is shown over the chat and the tabs, under [review], and stays open while the
+ *   connection is being restored.
  * @property canReview True if the server of the last online connection can show commits and diffs.
  * @property canStart True if the server of the last online connection can start a session
  *   in a directory the app names.
@@ -247,6 +258,9 @@ class Controller(
     private var visible = false
     private var chat: ChatSession? = null
 
+    /** Waits to open the chat pane over [chat]; null or ended if nothing waits. */
+    private var paneOpening: Job? = null
+
     /** How many requests of the user run now; [AppState.busy] is true while it is not 0. */
     private var running = 0
 
@@ -325,7 +339,12 @@ class Controller(
         start()
     }
 
-    /** End the connection and the shell, forget the lists and the open chat, and remove the notifications about steps. */
+    /**
+     * End the connection, and forget what belongs to it: the lists, the open step and history, the chat
+     * with its pane and review, the web interface with its proxy, the shell with its last screen, the
+     * unsent texts, and the calu user password in memory. A password stored on the phone stays. The
+     * notifications about steps are removed, and the connection screen comes back.
+     */
     fun disconnect() {
         wanted = false
         connection?.cancel()
@@ -439,6 +458,9 @@ class Controller(
      * open is closed first. The server continues a session that has ended as a new session,
      * if a calu server runs there; otherwise the chat says why it could not attach. Without an
      * online connection nothing is opened and the state gets "Not connected.".
+     *
+     * Once the session is attached, the chat pane of `calu web` opens over the chat, if `calu web`
+     * answers ([openPaneOnceAttached]).
      */
     fun openChat(session: SessionInfo) = chatWith(session, start = null)
 
@@ -449,7 +471,7 @@ class Controller(
      * default setting the new session ends one that runs in the same directory. Without an
      * online connection nothing is asked and the state gets "Not connected."; on a server
      * whose calu cannot start a session in a named directory ([AppState.canStart] is false)
-     * the state gets a message that says so.
+     * the state gets a message that says so. The chat pane opens as in [openChat].
      *
      * @param directory Where Claude works: an absolute path on the server, or one that
      *   begins with `~/`.
@@ -463,9 +485,16 @@ class Controller(
         chatWith(placeholderFor(start, current.value.host), start)
     }
 
-    /** Open the chat with [session], which exists, or which the server is asked to [start]. */
-    private fun chatWith(session: SessionInfo, start: NewSession?) {
+    /**
+     * Open the chat with [session], which exists, or which the server is asked to [start].
+     *
+     * @param underPane True if the open chat pane has attached this session already: the pane stays,
+     *   and the server does not continue the session if it has ended. False closes an open pane and
+     *   opens the one of this session.
+     */
+    private fun chatWith(session: SessionInfo, start: NewSession?, underPane: Boolean = false) {
         val open = opened?.takeIf { current.value.link is Link.Online } ?: return say("Not connected.")
+        if (!underPane) closePane()
         closeReview()
         detaching = chat?.close() ?: detaching
         lateinit var opening: ChatSession
@@ -483,11 +512,62 @@ class Controller(
         current.update { it.copy(chat = opening.state) }
         // The chat that was closed last detaches first. Its request and this chat's attach
         // would otherwise race to the bridge, and a detach that arrives second detaches this chat.
-        opening.follow(open.chat, after = detaching)
+        opening.follow(open.chat, automatic = underPane, after = detaching)
+        if (!underPane) openPaneOnceAttached(open)
     }
 
-    /** Close the chat and detach its session; the session goes on. Then read the lists again. */
+    /**
+     * Open the chat pane over the chat that was just opened, as soon as its session is attached. It
+     * stays closed if `calu web` does not answer within [PANE_ANSWER_MS]: the app's own chat is
+     * there then, and its button "Web chat" opens the pane with a page that says what is wrong.
+     */
+    private fun openPaneOnceAttached(open: Connected) {
+        paneOpening = scope.launch {
+            val answers = async {
+                val port = settings.connection.webPort
+                withTimeoutOrNull(PANE_ANSWER_MS) { runInterruptible(io) { servesChatPane { open.web(port) } } } == true
+            }
+            // The pane needs the session's id, which a new or continued session has only then. An
+            // ended session gets no pane: the pane would continue it.
+            current.first { state -> state.chat?.let { it.phase == ChatPhase.Attached && !hasEnded(it.view) } == true }
+            if (answers.await()) openPane()
+        }
+    }
+
+    /** Open the chat pane of `calu web` over the open chat, with the chat's session. Without a chat it does nothing. */
+    fun openPane() {
+        val shown = current.value.chat ?: return
+        openWeb(chatPanePath(shown.session, shown.sessionId))
+    }
+
+    /** Close the chat pane, or do not open it any more. The app's own chat stays. */
+    fun closePane() {
+        paneOpening?.cancel()
+        paneOpening = null
+        if (chat != null) closeWeb()
+    }
+
+    /**
+     * The chat pane has attached a session. If it is another one than that of the app's own chat,
+     * which the user chose in the pane or the server continued, the chat below the pane changes to it,
+     * and with it the title, the review and the comments. Without an open pane, or without an
+     * online connection, it does nothing.
+     *
+     * @param id The session's id.
+     * @param directory The directory it works in, on the app's server.
+     */
+    fun paneAttached(id: String, directory: String) {
+        val shown = current.value.chat ?: return
+        if (web == null || id.isEmpty() || current.value.link !is Link.Online) return
+        if (id == shown.sessionId && !hasEnded(shown.view)) return
+        val listed = current.value.sessions.firstOrNull { it.id == id }
+        val session = listed ?: placeholderFor(NewSession(directory, ""), current.value.host).copy(id = id)
+        chatWith(session, start = null, underPane = true)
+    }
+
+    /** Close the chat with its pane and detach its session; the session goes on. Then read the lists again. */
     fun closeChat() {
+        closePane()
         closeReview()
         detaching = chat?.close() ?: detaching
         chat = null
@@ -767,11 +847,13 @@ class Controller(
 
     /**
      * Whether the user sees a new step without a notification: the app is visible, and nothing
-     * covers the list of the Waiting tab or the chat with the step's session.
+     * covers the list of the Waiting tab or the chat with the step's session. The chat pane covers
+     * nothing: it shows the steps of the same session.
      */
     private fun onScreen(step: Escalation): Boolean {
         val shown = current.value
-        if (!visible || shown.step != null || shown.web != null || shown.review != null) return false
+        if (!visible || shown.step != null || shown.review != null) return false
+        if (shown.web != null && shown.chat == null) return false
         return shown.chat?.let { it.sessionId == step.sessionId } ?: (shown.tab == Tab.WAITING)
     }
 
@@ -816,9 +898,13 @@ class Controller(
     }
 
     /**
-     * End the wish for a connection with a failure only the user can fix. It clears
-     * [AppState.loaded], so the connection screen comes back in place of the tabs, and closes
-     * an open chat: the next connection may be to another server.
+     * End the wish for a connection with a failure only the user can fix, and show it ([askUser],
+     * which notifies the user if the app is not visible). It clears [AppState.loaded], so the
+     * connection screen comes back in place of the tabs. The next connection may be to another
+     * server, so it closes the open step and gives up all that [forgetAll] names: the connection,
+     * the chat, the web interface, the terminal, the password in memory and the unsent texts.
+     *
+     * @param message Why, for the user.
      */
     private fun stop(message: String) {
         wanted = false
@@ -828,8 +914,9 @@ class Controller(
     }
 
     /**
-     * Give up what belongs to the connection and to the server: the chat, the web interface,
-     * the terminal with its last screen, the password and the unsent texts. The next connection may be to another server.
+     * Close the connection and give up what belongs to it and to the server: the chat, the web
+     * interface, the terminal with its last screen, the password in memory and the unsent texts. The
+     * next connection may be to another server.
      */
     private fun forgetAll() {
         forgetChat()
@@ -845,6 +932,7 @@ class Controller(
      * was on its way reports nothing: its failure would show up on the connection screen.
      */
     private fun forgetChat() {
+        closePane()
         closeReview()
         chat?.offline()
         chat?.close()
@@ -901,6 +989,7 @@ class Controller(
      */
     fun openWeb(path: String = "/") {
         if (current.value.link !is Link.Online) return say("Not connected.")
+        val under = chat
         scope.launch {
             val (identity, proxy) = try {
                 withContext(io) {
@@ -924,8 +1013,8 @@ class Controller(
             } catch (failed: Exception) {
                 return@launch say("The web interface cannot be opened: ${failed.message}")
             }
-            // Meanwhile a second tap may have opened it, or the user has disconnected.
-            if (web != null || !wanted) return@launch proxy.close()
+            // Meanwhile a second tap may have opened it, or the user has disconnected or left the chat.
+            if (web != null || !wanted || chat !== under) return@launch proxy.close()
             web = proxy
             current.update { it.copy(web = WebAccess(proxy.address, identity, path, password)) }
         }

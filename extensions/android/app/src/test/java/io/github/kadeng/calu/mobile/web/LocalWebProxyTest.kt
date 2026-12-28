@@ -12,6 +12,7 @@ import java.io.IOException
 import java.net.ConnectException
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -137,6 +138,27 @@ class LocalWebProxyTest {
         go.countDown()
         assertTrue("the late tunnel is closed", closed.await(10, TimeUnit.SECONDS))
         assertEquals(0, tunnel.output.size())
+    }
+
+    /** An exception on one of the proxy's threads ends the whole app on Android. */
+    @Test
+    fun aConnectionMayEndWhileTheProxyCloses() {
+        val (own, _) = testKeys()
+        val failures = ConcurrentLinkedQueue<Throwable>()
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, failure -> failures += failure }
+        try {
+            repeat(2_000) {
+                val proxy = LocalWebProxy(own) { throw IOException("not used") }
+                // One connection: it ends by itself at about the moment when the proxy ends it.
+                Socket("127.0.0.1", proxy.address.substringAfterLast(':').toInt()).close()
+                proxy.close()
+            }
+            Thread.sleep(200)
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(before)
+        }
+        assertEquals(emptyList<Throwable>(), failures.toList())
     }
 
     @Test

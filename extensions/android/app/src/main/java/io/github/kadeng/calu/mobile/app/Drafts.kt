@@ -19,15 +19,31 @@ class Drafts {
     /** What was chosen and written for Claude's questions, one entry per question, by the escalation's id. */
     val answers = HashMap<String, List<AnswerChoice>>()
 
+    /** The state of the chat pane, with the unsent message of each session. */
+    var pane = PaneState()
+        private set
+
     /** Forget the notes and answers of every step whose id is not in [open]. */
     fun keepSteps(open: Set<String>) {
         notes.keys.retainAll(open)
         answers.keys.retainAll(open)
     }
 
-    /** Forget everything. */
+    /** Forget everything. A pane that is still open keeps writing to the [PaneState] it had, which nobody reads again. */
     fun clear() {
         messages.clear()
         keepSteps(emptySet())
+        pane = PaneState()
     }
+}
+
+/**
+ * What the chat pane saved last. The app deletes the storage of the web view with each closing of the
+ * pane, and gives the next pane this instead.
+ *
+ * @property json The state as the pane wrote it; "" for none. The web view's own thread reads and writes it.
+ */
+class PaneState {
+    @Volatile
+    var json: String = ""
 }

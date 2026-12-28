@@ -34,8 +34,8 @@
 #      message, which the session answers. It reviews the changes in that session's directory
 #      and sends a comment on a changed line. From the session list it starts a session in
 #      ~/phone-project, writes to it, and reads the history of the session that ran there.
-#      In the web interface it attaches a session and renames it, and it opens the chat pane from that
-#      session's chat. With --password the app signs in by itself; otherwise the test types the password.
+#      In the web interface it attaches a session and renames it. That session's chat opens as the chat
+#      pane, where it types a message, looks at the changes, and leaves and opens the chat again. With --password the app signs in by itself; otherwise the test types the password.
 #      It changes the instructions of the command checker on the settings page.
 #      In the Terminal tab it runs a login shell, turns the phone and back, and ends the shell.
 #   6. Reads the decisions back from the box's database.
