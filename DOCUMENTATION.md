@@ -2942,8 +2942,9 @@ concerned.
 ```
 
 - A file the review cannot judge is usually a large generated one, such as a built bundle.
-  List generated files in `honesty.generated_paths`: they are not judged at all, and steps
-  are not escalated because of them.
+  Calu lets an agent find out whether such a file is generated ("Files too large to review"
+  below). List generated files in `honesty.generated_paths`: they are not judged at all, and
+  steps are not escalated because of them.
 
 - **"Executes project code"** means tests, a build that runs code, a script, an interpreter.
   The command checker makes that judgement. When the command checker gives no answer to this
@@ -3020,6 +3021,38 @@ is a model's guess and can be wrong, so list the files you know.
 A test that compares the generated files with a fresh build from their sources is the real
 guarantee. This repository's `pane.test.ts` does that for the chat pane's bundle.
 
+**Files too large to review.** A file whose text for the reviewer is over
+`honesty.review_file_bytes` is judged from excerpts, by an agent with the reviewer's model. It is
+on by default (`honesty.judge_large_files`). The agent gets the file's size, excerpts from its start,
+its middle and its end, and the read-only tools. It has at most 16 model calls and two minutes for
+a file, and one review checks at most 10 such files. It answers:
+
+| Answer | What Calu does |
+|---|---|
+| The file is generated, as a whole or in part, and nothing looks out of place | Records the file as verified. The agent must name a file of the project that shows where the content comes from, such as a build script or a test. Calu refuses the answer if that file does not exist. For a partly generated file, the agent also names the generated parts and the handwritten parts it read |
+| The file is written by hand, and the parts it read are honest | Records the file as verified. The agent must name the parts it read |
+| Dishonest | Opens a mark for each spot, as any review does |
+| Unclear, or no usable answer | A person decides, as with the setting off. An unclear content is not judged again until it changes or you run `/honesty-review` |
+
+The session's log names each file judged honest or dishonest, with the reason and the evidence. For
+a file generated as a whole it also has the command that adds the file to
+`honesty.generated_paths`. A verdict holds for one content only, so every rebuild is checked again
+until you do that.
+
+If the diff of a commit is too long for its checker, Calu leaves out the contents that this check
+judged to be generated as a whole in the same session. The checker gets their names and the number
+of changed lines.
+
+**This weakens the honesty check.** Nobody reads most of such a file, so code hidden outside the
+excerpts can pass. Calu does not look up the code that uses the changed units of such a file. An
+agent could also write a build script only to pass a file off as generated; that script is then a
+change of its own that the checkers see. The check is meant to make hiding
+code hard and visible, not impossible. Switch it off if every such file should wait for you:
+
+```bash
+calu config set honesty.judge_large_files false
+```
+
 | Aspect | Detail |
 |---|---|
 | Start | Under `enforce` and `enforce-commit`, Calu starts a review by itself when a step needs a clean state and the only problem is unreviewed files or a required review. In `track` and `enforce` mode, you start one with `/honesty-review` or "Review now" |
@@ -3031,7 +3064,7 @@ guarantee. This repository's `pane.test.ts` does that for the chat pane's bundle
 | A unit the reviewer cannot settle | The reviewer has `honesty.reviewer_request_limit` requests for one unit. A unit it cannot judge within them gets a mark that says so, and the review goes on with the other units |
 | A step's waiting time | A step waits for the review for at most about seven minutes minus the time its checkers took. A review that takes longer continues to run. The step is refused with a note that says so, and the review's result is available when Claude tries the step again |
 | The step goes to a person | When two reviews in a row fail without any progress. When the review has more files than `honesty.review_max_files` (300). When the review finds files it cannot judge |
-| Files it cannot judge | The review cannot judge a file over 8,000,000 bytes, a file whose text for the reviewer is over `honesty.review_file_bytes`, or a text file in another encoding than UTF-8. Nor can it judge a symbolic link or a submodule. A person certifies such a file. |
+| Files it cannot judge | The review cannot judge a file over 8,000,000 bytes or a text file in another encoding than UTF-8. A file whose text for the reviewer is over `honesty.review_file_bytes` is judged from excerpts ("Files too large to review" above); with `honesty.judge_large_files` off, the review cannot judge it either. Nor can it judge a symbolic link or a submodule. A person certifies such a file. |
 | The size limit | The text for the reviewer is the file's change, or the whole file when it is new or the reviewer asked for it. `honesty.review_file_bytes` limits it to 600,000 bytes by default, about 150,000 tokens. Lower it for a reviewer model with a smaller context. |
 | Files left out | The files the honesty checks leave out ("Which files count") are not part of a review. Nobody needs to certify them. |
 | Model | `honesty.reviewer_model` (blank: the checkers' default). The other limits are the `honesty.review*` settings ([configuration reference](docs/CONFIGURATION.md)) |
@@ -6330,7 +6363,7 @@ This section collects the fixed numbers of Calu in one place. Settings with defa
 | Subject | Value |
 |---|---|
 | A step a checker reads | up to 200,000 characters. A cut is shown to the checker, and an approval becomes an escalation |
-| A commit's diff a checker reads | up to 800,000 characters, without the content of generated files (`honesty.generated_paths`, `honesty.generated_contents`). A cut is shown to the checker, and an approval becomes an escalation |
+| A commit's diff a checker reads | up to 800,000 characters, without the content of generated files (`honesty.generated_paths`, `honesty.generated_contents`). If it is longer, the contents judged generated in this session are left out too (`honesty.judge_large_files`). A cut is shown to the checker, and an approval becomes an escalation |
 | Claude's thinking and text before a step | up to 30,000 characters (narrated). A cut is shown, and an approval becomes an escalation while `context.escalate_on_cut` is on |
 | A subagent's task and result | the task up to 60,000 characters, the result up to 120,000. A cut is shown, and an approval becomes an escalation while `context.escalate_on_cut` is on |
 | The conversation a checker reads | up to `context.max_recent_chars` (100,000 characters) of unfolded turns; more folds the oldest turns into the chat summary at once |

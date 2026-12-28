@@ -551,6 +551,7 @@ class Session:
             review_task=partial(subagents._review_task, self),
             checker_root=partial(honesty_states._step_root, self),
             honesty_by_review=partial(review_runs._no_honesty_per_edit, self),
+            judged_generated=lambda: frozenset(self.honesty.shared.generated_blobs),
         )
         """Decides about each tool call (`calu.gate`); it reads the policy, the rules, the
         configuration and the checkers of this session as they are at the moment of a step."""

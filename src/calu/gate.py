@@ -198,6 +198,7 @@ from calu.honesty import (
     ExcludedFiles,
     GeneratedRules,
     HonestySnapshot,
+    content_ids,
     diff_paths,
     shown,
     told_reason,
@@ -532,6 +533,13 @@ WRITE_THEN_RUN = (
 """The reason for refusing a command that runs code it has just written
 (`StepVerdict.runs_what_it_writes`), in the mode "enforce"."""
 
+JUDGED_GENERATED = "calu's check of large files judged it generated (honesty.judge_large_files)"
+"""The reason in a commit's diff for leaving out a content that `calu.checkers.large_file` judged
+to be generated."""
+
+SHA256_ID_CHARS = 64
+"""The length of a git object id in a repository that uses SHA-256."""
+
 EXECUTES = "this command executes code of the project"
 """`what` of the honesty reasons for a command."""
 
@@ -783,6 +791,7 @@ class StepGate:
         review_task: Callable[[Step], Awaitable[CheckDecision]] | None = None,
         checker_root: Callable[[Step], Path | None] = lambda step: None,
         honesty_by_review: Callable[[], bool] = lambda: False,
+        judged_generated: Callable[[], Collection[str]] = tuple,
     ) -> None:
         """Create the gate of one session.
 
@@ -837,7 +846,11 @@ class StepGate:
                 step waits for an honesty judgement, and a change is judged once with the
                 changes around it. Also true while honesty is off. Read at each step.
                 Default: never.
+            judged_generated: Returns the git blob ids of the contents that the check of
+                large files judged to be generated in this session
+                (`HonestyShared.generated_blobs`). Default: none.
         """
+        self._judged_generated = judged_generated
         self._honesty_by_review = honesty_by_review
         self._checker_root = checker_root
         self._workspace = workspace
@@ -2102,48 +2115,85 @@ class StepGate:
             return None
         return GeneratedRules.of(cfg.generated_paths, cfg.generated_contents)
 
-    def _generated_files(self) -> GeneratedFiles | None:
-        """Return the configured patterns of generated files in the form a changeset needs.
+    def _generated_files(self, judged: Collection[str] = ()) -> GeneratedFiles | None:
+        """Return which files are generated in the form a changeset needs.
+
+        Args:
+            judged: The git blob ids of contents that the check of large files judged to be
+                generated (`HonestyShared.generated_blobs`).
 
         Returns:
-            None if both lists are empty. The functions in it answer "" for a file outside the
-            project and its git worktrees, so the diff of a commit in another repository is
-            shown whole.
+            None if no pattern is configured and `judged` is empty. The functions in it answer
+            "" for a file outside the project and its git worktrees, so the diff of a commit in
+            another repository is shown whole.
         """
-        rules = self._generated_rules()
-        if rules is None:
+        rules = self._generated_rules() or GeneratedRules()
+        if not rules.paths and not rules.contents and not judged:
             return None
 
+        def clause(pattern: str) -> str:
+            """Word the reason for a file that matches a pattern.
+
+            Args:
+                pattern: The setting and the pattern (`GeneratedRules.reason`), or "".
+
+            Returns:
+                The clause for the note in the diff; "" without a pattern.
+            """
+            return f"it matches the user's setting {pattern}" if pattern else ""
+
         def by_path(path: Path) -> str:
-            """Name the path pattern a file matches.
+            """Say whether a file's path matches a path pattern.
 
             Args:
                 path: The file's absolute path.
 
             Returns:
-                As `GeneratedRules.reason`; "" also for a file outside the project's checkouts.
+                The clause that names the pattern; "" if none matches, and for a file outside
+                the project's checkouts.
             """
             key = self._checkout_key(path)
-            return "" if key is None else rules.reason(self._own_path(key), None)
+            return "" if key is None else clause(rules.reason(self._own_path(key), None))
 
         def by_content(path: Path, start: bytes | None) -> str:
-            """Name the pattern a file matches, its content included.
+            """Say whether a file matches a pattern, its content included.
 
             Args:
                 path: The file's absolute path.
                 start: The start of its content; None reads it from the file.
 
             Returns:
-                As `GeneratedRules.reason`; "" also for a file outside the project's checkouts.
+                As `by_path`.
             """
             key = self._checkout_key(path)
             if key is None:
                 return ""
             if start is None:
-                return rules.file_reason(self._workspace, key, self._own_path(key))
-            return rules.reason(self._own_path(key), start)
+                return clause(rules.file_reason(self._workspace, key, self._own_path(key)))
+            return clause(rules.reason(self._own_path(key), start))
 
-        return GeneratedFiles(by_path, by_content if rules.contents else None)
+        def by_blob(path: Path, blob: str) -> str:
+            """Say whether the check of large files judged a content to be generated.
+
+            Args:
+                path: The file's absolute path.
+                blob: The git blob id of the content; "" hashes the file.
+
+            Returns:
+                The clause that says so; "" for any other content, and for a file outside the
+                project's checkouts.
+            """
+            if self._checkout_key(path) is None:
+                return ""
+            if not blob:
+                sha256_ids = any(len(one) == SHA256_ID_CHARS for one in judged)
+                ids = content_ids(path, "sha256" if sha256_ids else "sha1")
+                blob = ids.blob if ids is not None else ""
+            return JUDGED_GENERATED if blob in judged else ""
+
+        return GeneratedFiles(
+            by_path, by_content if rules.contents else None, by_blob if judged else None
+        )
 
     def _own_path(self, key: str) -> str:
         """Return a file's path relative to the root of its checkout.
@@ -2352,11 +2402,20 @@ class StepGate:
         Returns:
             What `calu.checkers.changeset.changeset` returned; a result with `problem` set if
             that call failed or refused the commit (an `-a` commit that changes a file with a
-            filter attribute). A generated file of the project or its git worktrees is named
-            without its content.
+            filter attribute). A file of the project or its git worktrees that matches the
+            settings for generated files is named without its content. If the diff is still too
+            long, the files that the check of large files judged to be generated earlier in
+            this session are named without their content, too, unless
+            `honesty.judge_large_files` is off.
         """
         try:
-            return await changeset(cwd, command, generated=self._generated_files())
+            change = await changeset(cwd, command, generated=self._generated_files())
+            if change.cut and self._config().honesty.judge_large_files:
+                judged = self._judged_generated()
+                if judged:
+                    generated = self._generated_files(judged)
+                    change = await changeset(cwd, command, generated=generated)
+            return change
         except Exception as exc:
             log.exception("collecting the changeset failed")
             return Changeset(problem=f"{type(exc).__name__}: {exc}")

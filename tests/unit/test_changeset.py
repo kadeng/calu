@@ -515,7 +515,7 @@ async def test_a_content_pattern_hides_no_link_and_no_file_of_another_content(
     """A pattern that also matches empty text hides nothing but empty files, which have no
     content to hide. The target of a symbolic link is no file content."""
     root = repository(tmp_path)
-    (root / "link.js").symlink_to("@generated/x.js")
+    (root / "link.js").symlink_to("@generated/x.js")  # git keeps the target as the content
     (root / "empty.js").write_text("", encoding="utf-8")
     git(root, "add", "-A")
     generated = generated_by(root, contents=["@generated", r"\A\Z"])

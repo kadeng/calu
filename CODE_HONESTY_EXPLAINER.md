@@ -369,6 +369,7 @@ avoids that:
 | `honesty.excluded_extensions`, `honesty.excluded_paths` | Files that are not checked |
 | `honesty.exclude_hidden`, `honesty.exclude_ignored` | Leave out files in hidden paths (`.github/`, `.gitignore`) and files git ignores. Both are on by default |
 | `honesty.generated_paths` | Generated files, such as build output, which are not checked |
+| `honesty.judge_large_files` | Judge a file too large to review from excerpts instead of asking you. On by default. This is a weaker check, because nobody reads most of the file |
 
 A good way to start:
 

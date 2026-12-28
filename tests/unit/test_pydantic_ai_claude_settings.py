@@ -694,7 +694,8 @@ async def test_only_calus_own_limit_ends_the_wait_for_a_server(
 async def test_the_end_of_the_session_ends_the_wait_for_a_server(
     tmp_path: Path, program: str
 ) -> None:
-    """Whether the program reads its input or not; stopping one that doesn't takes 2 s."""
+    """The wait is over within the 4 s the test allows, whether the program reads its input or
+    not. The server then has no tools and names the reason."""
     slow = server(tmp_path, program)
     until = anyio.Event()
     with anyio.fail_after(4):

@@ -601,6 +601,29 @@ class ReviewFile:
 
 
 @dataclass(frozen=True)
+class LargeFile:
+    """A text file whose text for the reviewer is larger than `honesty.review_file_bytes`.
+
+    `calu.checkers.large_file` judges it from excerpts, where `honesty.judge_large_files` is on.
+    """
+
+    path: str
+    """The file as `HonestyState.key` names it."""
+    sha256: str
+    """SHA-256 of the content of `text`."""
+    text: str
+    """The whole present content."""
+    why: str
+    """What is too large, e.g. "the file is larger than 600000 bytes"."""
+    change: str = ""
+    """The file's unified diff against its earlier content; "" if none is known."""
+    marks: tuple[HonestyMark, ...] = ()
+    """The open marks on the file when the plan was made."""
+    recheck: tuple[int, ...] = ()
+    """The ids of the file's units to judge again (`RecheckUnit`)."""
+
+
+@dataclass(frozen=True)
 class ReviewPlan:
     """What an honesty review has to do, computed from the state (`HonestyState.review_plan`)."""
 
@@ -633,6 +656,10 @@ class ReviewPlan:
     """(path, why) of each file the review cannot judge; it stays as it is: a file that is
     not readable text within the size limits, and, with a baseline, a file whose working
     content is reviewed while the index holds another content for it."""
+    large: tuple[LargeFile, ...] = ()
+    """The files of `skipped` that the check of large files can judge. Not in it: a file that is
+    no UTF-8 text or larger than `REVIEW_READ_BYTES`, and a content that this check already left
+    to a person (`HonestyShared.large_refused`), unless a person asked for the review."""
     verified_already: int = 0
     """Only without a baseline: how many of the files git lists have no open mark and a
     content that is verified already. They are not part of the review and not in `count`."""
@@ -2061,6 +2088,10 @@ class HonestyShared:
         texts          SHA-256 -> text of contents this session read, so that a review can
                         show the change since the content last verified (`VerifiedTexts`)
         next_id         the id the next mark gets, unique over all states
+        generated_blobs git blob ids of the contents that the check of large files judged to be
+                        generated as a whole (`HonestyState.note_generated`)
+        large_refused   SHA-256 -> why the check of large files left that content to a person
+                        (`calu.checkers.large_file`)
     """
 
     def __init__(self) -> None:
@@ -2071,6 +2102,8 @@ class HonestyShared:
         self.blob_sha256: dict[str, str] = {}
         self.texts = VerifiedTexts()
         self.next_id = 1
+        self.generated_blobs: set[str] = set()
+        self.large_refused: dict[str, str] = {}
 
 
 class VerifiedTexts:
@@ -3623,6 +3656,22 @@ class HonestyState:
         return changes
 
     @_locked
+    def note_generated(self, path: str, sha256: str) -> None:
+        """Remember that a file's content was judged to be generated as a whole.
+
+        Side effect: adds the content's git blob id to `HonestyShared.generated_blobs`, which
+        the check of a commit that is too long to read uses. Does nothing if the file has
+        another content by now.
+
+        Args:
+            path: The file; absolute, or relative to the workspace.
+            sha256: The SHA-256 of the content that was judged.
+        """
+        ids = self._content(self.key(path))
+        if ids is not None and ids.sha256 == sha256:
+            self.shared.generated_blobs.add(ids.blob)
+
+    @_locked
     def seen_now(self, paths: Iterable[str]) -> dict[str, FileSeen]:
         """Say what the state holds for files an honesty review just judged.
 
@@ -3784,7 +3833,8 @@ class HonestyState:
         (`calu.checkers.honesty_review`). A file whose text for
         the reviewer (the diff with its excerpts, or the whole file) is larger than
         `file_bytes` is skipped. So a small change of a large file is reviewed, and a large new
-        file is not.
+        file is not. Such a skipped file is also in `ReviewPlan.large`, for the check of large
+        files, unless that check left this content to a person before and `asked` is False.
 
         With `from_settled`, three things differ
         (`agent/records/notes/unit-graph-design.md`):
@@ -3837,6 +3887,7 @@ class HonestyState:
         skipped: list[tuple[str, str]] = []
         seen: dict[str, FileSeen] = {}
         generated: list[str] = []
+        large: list[LargeFile] = []
         already = 0
         for key in candidates:
             marks = tuple(mark for mark in self.open_marks if mark.path == key)
@@ -3922,7 +3973,14 @@ class HonestyState:
                     if against == "baseline"
                     else "its change since the content last verified"
                 )
-                skipped.append((key, f"{what} is larger than {self.file_bytes} bytes"))
+                why = f"{what} is larger than {self.file_bytes} bytes"
+                refused = self.shared.large_refused.get(ids.sha256)
+                if refused is not None and not asked:
+                    skipped.append((key, refused))
+                    continue
+                skipped.append((key, why))
+                change = "" if whole else shown_text
+                large.append(LargeFile(key, ids.sha256, text, why, change, marks, recheck_ids))
                 continue
             files.append(
                 ReviewFile(
@@ -3956,6 +4014,7 @@ class HonestyState:
             files=tuple(files),
             shortcuts=shortcuts,
             skipped=tuple(skipped),
+            large=tuple(large),
             generated=tuple(sorted(generated)),
             verified_already=already,
             seen=seen,

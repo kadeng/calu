@@ -1611,7 +1611,11 @@ broken down or extended. Derived requirements and design decisions belong in
     unreviewable whether it's a generated file. It may inspect the project files for this and make a call. We can have a
     config option to enable/disable this heuristics, but by default setting I think we can just trust this." "The check then
     returns whether it's generated or not, and a judgement whether to treat it as honest, dishonest or escalate. This, of
-    course, weakens security, so we need to have an option to disable this."
+    course, weakens security, so we need to have an option to disable this." Agreed on the design (2026-12-28): "This is a
+    slight weakening of the security, so it needs to be optional and documented behavior. It is preferable if it can name
+    the parts of the file that are generated, but remember, the bar is not to make it impossible to write dishonest code,
+    the bar is to make it hard enough to be visible. So the effort spent to determine a file is generated should be
+    somewhat limited."
 
 ## Soft goals and priorities
 

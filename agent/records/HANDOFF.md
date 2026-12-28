@@ -23,9 +23,9 @@ has measured it on a phone. The same work fixed a crash of the app when the web 
 (requirement 157, D393, on `main`). A restart of `calu web` under the open pane was tried in a desktop browser only, not in the app.
 
 The commit checker now gets a generated file by its name and the number of changed lines (requirement 160, D396). For this repository that needs
-the owner's setting `honesty.generated_paths` with `^src/calu/web/static/pane/`. The second part of the requirement is not built: a read-only
-agent that says of a file too large for the honesty review whether it is generated. It would start where `HonestyState.review_plan` skips such a
-file (`too_large`).
+the owner's setting `honesty.generated_paths` with `^src/calu/web/static/pane/`. A file too large for the honesty review is judged from excerpts
+by a read-only agent (D397, `honesty.judge_large_files`, on by default). Only scripted models have run it. A run with Claude Haiku on
+`test-scenarios/honesty/large_files` needs a live test first, and the owner's yes to its cost.
 
 The shipped instructions of the edit and commit checkers changed (requirement 158, D394). Their evaluation with Claude Haiku
 (`tests/unit/test_instruction_evals_live.py`) passed on 2026-12-28; the honesty tests and the one on other tools in that file were not run. calu2, an agent in the ARC channel #calu,

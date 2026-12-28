@@ -638,8 +638,19 @@ class HonestyConfig(ConfigModel):
     review_file_bytes: int = Field(default=600_000, ge=1_000)
     """The most text, in bytes, the reviewer reads for one file.
 
-    A file with more is left to a person. The default, about 150,000 tokens, suits a model
-    with a 200,000-token context."""
+    A file with more is judged from excerpts (`judge_large_files`), or left to a person if
+    that is off. The default, about 150,000 tokens, suits a model with a 200,000-token
+    context."""
+    judge_large_files: bool = True
+    """Let the honesty reviewer judge a file that is too large to read whole. On by default.
+
+    The reviewer gets excerpts and a small budget. It first finds out whether the file, or a
+    part of it, is generated, and must name a file of the project that shows it, such as a
+    build script. It then answers honest, dishonest, or that a person has to decide.
+
+    This weakens the check: most of such a file is never read. It is meant to make hidden code
+    hard to place unnoticed, not impossible. Off: every such file waits for a person. A
+    pattern in `generated_paths` answers the question for good, without a model call."""
     review_batch_bytes: int = Field(default=300_000, ge=1_000)
     """The most text, in bytes, of all files in one reviewer request.
 

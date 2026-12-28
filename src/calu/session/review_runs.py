@@ -20,21 +20,33 @@ from typing import TYPE_CHECKING
 
 import anyio
 from pydantic_ai import UsageLimits
+from pydantic_ai.models import Model
 
 from calu import debuglog
 from calu.change_queue import ChangeQueue
 from calu.checkers import Step
 from calu.checkers.honesty_review import HonestyReviewer, ReviewOutcome, batches
+from calu.checkers.large_file import (
+    LargeFileJudge,
+    LargeFilesSettled,
+    pattern_advice,
+    settle_large_files,
+)
 from calu.checkers.unit_check import UnitOutcome, UnitReviewer, UnitUses, unit_batches
 from calu.checkouts import Checkout, checkout_name
 from calu.config import default_model, use_bedrock_default
-from calu.defaults.instructions import review_instructions, unit_check_instructions
+from calu.defaults.instructions import (
+    large_file_instructions,
+    review_instructions,
+    unit_check_instructions,
+)
 from calu.dependents import ContractChange, SeenAs
 from calu.honesty import (
     NOTE_PATH_CHARS,
     FileReview,
     FileSeen,
     HonestyMark,
+    LargeFile,
     MarkChanges,
     Reviewed,
     ReviewFile,
@@ -972,6 +984,12 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
     for a removed checkout. After a removal found when the reviewer returns, it searches no
     checkout for the users of the judged units.
 
+    Files that are too large to review are judged beside the reviewer
+    (`_judge_large_files`), unless `honesty.judge_large_files` is off. A content that this
+    check leaves to a person is remembered for the session
+    (`HonestyShared.large_refused`), so only a review a person asks for judges it again.
+    For such a file nobody looks up the code that uses its changed units.
+
     Side effects: as `_run_review`, for the checkout of `run`; sets `run.dropped` when
     results were dropped because files changed while the review ran, and
     `run.followed` when the round recorded new units to judge again. It writes to the
@@ -1148,6 +1166,12 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
             known = session._unit_ledger.known()
             names = codalu_link.NameChanges()
             outcome = ReviewOutcome()
+            large = LargeFilesSettled(left={file.path: file.why for file in plan.large})
+
+            async def judge_large() -> None:
+                """Judge the files that are too large to review (`_judge_large_files`)."""
+                nonlocal large
+                large = await _judge_large_files(session, checkout, plan.large)
 
             async def compare_names() -> None:
                 """Find what the names of the review's files mean now (`_name_changes`).
@@ -1180,6 +1204,8 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
                         # It needs the texts the plan read and no verdict, and codalu takes
                         # seconds for it on a large project, so it runs beside the reviewer.
                         beside.start_soon(compare_names)
+                    if plan.large and session.config.honesty.judge_large_files:
+                        beside.start_soon(judge_large)
                     outcome = await _reviewer(session, unit_plans, checkout, unit_uses).review(
                         plan.files, base.short if base else "", partial(_review_progress, session)
                     )
@@ -1238,10 +1264,16 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
         with dlog.timed("honesty: review: applying the verdicts"):
             changes, store, seen = await anyio.to_thread.run_sync(
                 partial(
-                    _apply_review, session, checkout, unfinished=unfinished, complete=not problem
+                    _apply_review,
+                    session,
+                    checkout,
+                    unfinished=unfinished,
+                    complete=not problem,
+                    generated=large.generated,
                 ),
-                {**plan.shortcuts, **judged},
+                {**plan.shortcuts, **judged, **large.results},
             )
+        session.honesty.shared.large_refused.update(large.refused)
         for sha256 in changes.withdrawn:
             await session.recorder.attempt(
                 "withdrawing the stored trust of a file content",
@@ -1257,8 +1289,11 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
         if base is None and fresh:
             uncertified = await _certify_reviewed(session, checkout)
     await claude_notes._report_marks(session, changes)
+    skipped = {
+        path: large.left.get(path, why) for path, why in plan.skipped if path not in large.results
+    }
     left = [
-        *(f"{path} ({why})" for path, why in plan.skipped),
+        *(f"{path} ({why})" for path, why in skipped.items()),
         *(f"{path} ({why})" for path, why in outcome.unjudged.items()),
         *changes.ignored,
     ]
@@ -1294,7 +1329,7 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
             baseline=base.commit_id if base else "",
             review_required=changes.review_required,
             seen={
-                **{path: plan.seen[path] for path, _why in plan.skipped},
+                **{path: plan.seen[path] for path in skipped},
                 **{path: plan.seen[path] for path in outcome.unjudged if path in plan.seen},
                 **seen,
             },
@@ -1771,6 +1806,84 @@ async def _follow_unit(
     )
 
 
+def _reviewer_model(session: Session) -> str | Model:
+    """Name the model of the honesty review.
+
+    Args:
+        session: The session.
+
+    Returns:
+        The model of the `honesty-review` checker if one is set, else
+        `honesty.reviewer_model`; if that is blank, the default model
+        (`calu.config.default_model`).
+    """
+    return (
+        session._models.get("honesty-review")
+        or session.config.honesty.reviewer_model.strip()
+        or default_model(use_bedrock_default(session.config))
+    )
+
+
+async def _judge_large_files(
+    session: Session, checkout: Checkout, files: Sequence[LargeFile]
+) -> LargeFilesSettled:
+    """Let the check of large files judge the files a review cannot read (requirement 160).
+
+    `calu.checkers.large_file` has the check. It uses the model of the honesty review; a test
+    can set another one under the key "large-file".
+
+    Side effects: model calls. Emits one `log` event with a line about each file that was
+    judged honest or dishonest, the tokens, and for generated files the command that names
+    them for good (`pattern_advice`). Never raises: after a failure every file is left to a
+    person.
+
+    Args:
+        session: The session.
+        checkout: The checkout under review.
+        files: `ReviewPlan.large`; not empty.
+
+    Returns:
+        The results, and the files left to a person.
+    """
+    cfg = session.config.honesty
+    root = session.workspace if checkout.main else checkout.root
+    try:
+        judge = LargeFileJudge(
+            instructions=large_file_instructions(cfg.rules),
+            model=resolve_model(session._models.get("large-file") or _reviewer_model(session)),
+            workspace=root,
+            rules=session.rules,
+            named_from=None if root == session.workspace else session.workspace,
+            concurrency=cfg.review_concurrency,
+        )
+        with session._debug.timed(
+            f"honesty: check of {len(files)} large file(s)", debuglog.Level.INFO
+        ):
+            outcome = await judge.judge(files)
+    except Exception as exc:
+        log.warning("the check of large files failed", exc_info=True)
+        why = f"its check as a large file failed ({type(exc).__name__})"
+        return LargeFilesSettled(left={file.path: f"{file.why}, and {why}" for file in files})
+    made = settle_large_files(files, outcome)
+    if made.notes:
+        own = [session.rules.match_form(session.workspace / path) for path in made.generated]
+        advice = pattern_advice(own, cfg.generated_paths)
+        await events._emit_safely(
+            session,
+            Log(
+                level="info",
+                message=(
+                    "honesty: too large to review whole, judged from excerpts: "
+                    + " | ".join(made.notes)
+                    + (f" {advice}" if advice else "")
+                    + f" ({outcome.input_tokens} input tokens, {outcome.cache_read_tokens} of "
+                    f"them from the cache, and {outcome.output_tokens} output tokens)"
+                ),
+            ),
+        )
+    return made
+
+
 def _reviewer(
     session: Session,
     unit_plans: Mapping[str, UnitPlan] | None = None,
@@ -1792,19 +1905,13 @@ def _reviewer(
             reads, with the contracts (`codalu_link._uses`); shown in the unit's task.
 
     Returns:
-        The reviewer with the model of the `honesty-review` checker if one is set, else
-        `honesty.reviewer_model` (blank: the default model, `calu.config.default_model`),
-        its fixed instructions with the honesty rules, and
-        the budget settings `honesty.review*`. With `honesty.judging` "units" it is the
-        reviewer that asks one request per unit or file (`calu.checkers.unit_check`);
-        otherwise the one that asks one request per batch.
+        The reviewer with the model of the honesty review (`_reviewer_model`), its fixed
+        instructions with the honesty rules, and the budget settings `honesty.review*`. With
+        `honesty.judging` "units" it is the reviewer that asks one request per unit or file
+        (`calu.checkers.unit_check`); otherwise the one that asks one request per batch.
     """
     cfg = session.config.honesty
-    model = (
-        session._models.get("honesty-review")
-        or cfg.reviewer_model.strip()
-        or default_model(use_bedrock_default(session.config))
-    )
+    model = _reviewer_model(session)
     root = session.workspace if checkout is None or checkout.main else checkout.root
     named_from = None if root == session.workspace else session.workspace
     if cfg.judging == "units":
@@ -1906,6 +2013,7 @@ def _apply_review(
     results: Mapping[str, FileReview],
     unfinished: Mapping[str, tuple[str, tuple[int, ...]]] | None = None,
     complete: bool = True,
+    generated: Mapping[str, str] | None = None,
 ) -> tuple[MarkChanges, list[tuple[str, str]], dict[str, FileSeen]]:
     """Apply the result of an honesty review to its checkout's state (for a worker thread).
 
@@ -1920,6 +2028,8 @@ def _apply_review(
         unfinished: What `_follow_units` returns for the files without a result: the units
             to judge again that were judged honest leave the list.
         complete: False if the review failed, or if it could not find all it had to judge.
+        generated: Path -> SHA-256 of the contents that the check of large files judged to be
+            generated; they are remembered (`HonestyState.note_generated`).
 
     Returns:
         (what `HonestyState.apply_current_review` changed; the (SHA-256, path) of each
@@ -1932,6 +2042,8 @@ def _apply_review(
     changes = state.apply_current_review(results)
     for path, (sha256, judged) in (unfinished or {}).items():
         state.settle_rechecks(path, sha256, judged)
+    for path, sha256 in (generated or {}).items():
+        state.note_generated(path, sha256)
     if session._lookups_left.get(checkout.root) or (required and not complete):
         state.review_required = True
     changes.review_required = state.review_required
