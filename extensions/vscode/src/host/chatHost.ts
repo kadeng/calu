@@ -668,9 +668,10 @@ export class ChatHost implements Disposable {
 
   /**
    * Take over the result of `ide.attach` / `ide.start`. Rebuild the chat view (or continue it,
-   * with `resumed`), ask for the usage, and bring the chat into view. Unless `resumed`, also
-   * load what the replayed events do not hold: the recorded earlier turns of the conversation
-   * and the stored honesty settings.
+   * with `resumed`), ask for the usage, and bring the chat into view. Also load what the replayed
+   * events do not hold: the stored honesty settings unless `resumed`, and the recorded earlier
+   * turns of the conversation unless the view has them already. A continued view lacks them when
+   * the connection was lost before their answer came: `turnBase` is null until then.
    *
    * @param result The result.
    * @param resumed True if `result.events` are only those after the ones the chat view has.
@@ -683,10 +684,8 @@ export class ChatHost implements Disposable {
     this.dispatch({ method: 'ui.attached', params: { ...(result as unknown as Record<string, unknown>), resumed } });
     void this.refreshUsage();
     void this.chat.reveal();
-    if (!resumed) {
-      void this.loadHistory(result.session_id);
-      void this.loadStoredHonesty(result.session_id);
-    }
+    if (!resumed || this.chat.state.turnBase === null) void this.loadHistory(result.session_id);
+    if (!resumed) void this.loadStoredHonesty(result.session_id);
   }
 
   /**

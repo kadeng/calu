@@ -24,11 +24,14 @@ class ScriptedBridge implements Launcher {
   /** How often the bridge was started. */
   launches = 0;
   private send: (chunk: string) => void = () => {};
+  /** End the running bridge as a crash of `calu ide` would, with no request waiting. */
+  crash: () => void = () => {};
 
   constructor(private readonly answers: Record<string, Answer>) {}
 
   launch(onData: (chunk: string) => void, onEnd: (description: string) => void): Launched {
     this.send = onData;
+    this.crash = () => onEnd('was killed by SIGKILL');
     this.launches += 1;
     return {
       write: (line) => {
@@ -687,6 +690,38 @@ describe('ChatHost', () => {
     const notices = (view.state.items.main ?? []).filter((i) => i.kind === 'notice').map((i) => (i.kind === 'notice' ? i.text : ''));
     expect(notices).toContainEqual(expect.stringContaining('the database did not answer'));
     expect(view.state.busy).toEqual([]);
+    host.dispose();
+  });
+
+  it('restores the earlier turns after a reconnect that came before their answer', async () => {
+    const history = { turns: [{ index: 1, user_inputs: ['an old question'], answer: 'an old answer', ended_at: '2026-12-28T10:00:00Z' }] };
+    const live = { method: 'log', params: { seq: 7, level: 'info', message: 'live' } };
+    let lost = true;
+    const { bridge, core, view, host } = await started({
+      'ide.attach': (p) => ({ ...ATTACH, events: p.after_seq === 7 ? [] : [live] }),
+      'session.call': (p) => {
+        if (p.method !== 'session.history') return {};
+        return lost ? CRASH : history;
+      },
+    });
+    const asked = () => bridge.requests.filter((r) => r.method === 'session.call' && r.params.method === 'session.history').length;
+    const shown = () => JSON.stringify(view.state.items.main ?? []);
+    expect(asked()).toBe(1);
+    expect(shown()).not.toContain('an old question');
+
+    lost = false;
+    await core.ensureStarted();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(bridge.last('ide.attach')).toMatchObject({ session: 's1', after_seq: 7 });
+    expect(shown().split('an old question').length - 1).toBe(1);
+
+    // A reconnect with the earlier turns in place asks for them no more.
+    bridge.crash();
+    await core.ensureStarted();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(bridge.launches).toBe(3);
+    expect(asked()).toBe(2);
+    expect(shown().split('an old question').length - 1).toBe(1);
     host.dispose();
   });
 

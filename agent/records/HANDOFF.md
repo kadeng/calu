@@ -22,6 +22,11 @@ a change of the session in the pane. In the emulator it took about 10 s from the
 has measured it on a phone. The same work fixed a crash of the app when the web view's proxy was closed. The pane asks for no second password
 (requirement 157, D393, on `main`). A restart of `calu web` under the open pane was tried in a desktop browser only, not in the app.
 
+On 2026-12-28 the owner restored a session in the app's pane and did not see its earlier turns. One way to lose them is fixed: a connection that
+broke before the answer to `session.history` came, after which the pane reattached and did not ask again (`ChatHost.onAttached`). Whether this
+was the owner's case is not proven. The answer can take up to `BACKGROUND_TIMEOUT_S` (120 s), because `history` waits for all background work,
+an honesty review included (`_wait_quiet`). It needs only the storing of the last turn; that is not changed yet.
+
 The commit checker now gets a generated file by its name and the number of changed lines (requirement 160, D396). For this repository that needs
 the owner's setting `honesty.generated_paths` with `^src/calu/web/static/pane/`. A file too large for the honesty review is judged from excerpts
 by a read-only agent (D397, `honesty.judge_large_files`, on by default). With Claude Haiku it judged as intended (`test-plan.md` CE),

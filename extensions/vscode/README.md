@@ -107,8 +107,9 @@ folder.
   ends, for at most 60 seconds. A step that has not answered by then no longer blocks them:
   the chat says which step did not answer and that the controls work again. The step itself
   is not cancelled; a late answer is still handled. Restoring the conversation alone disables
-  no control and has no time limit. If the
-  earlier turns cannot be read, the chat says so.
+  no control and has no time limit. It can take up to two minutes while the session has work in
+  the background, such as an honesty review. If the connection breaks meanwhile, the chat asks for
+  the earlier turns again after it reconnected. If they cannot be read, the chat says so.
 - **New session** asks which coding agent and model to use if calu's settings enable more than
   one (the **Coding agents** card in the settings). It shows at once that the calu server is
   asked, with **Cancel**; after three seconds without an answer it says that no server may be running and offers **Start calu
