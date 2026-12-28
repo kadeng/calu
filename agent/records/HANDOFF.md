@@ -20,11 +20,10 @@ The app now opens a session's chat pane, and the pane asks for no second passwor
 push needs the owner's word. The owner then needs the new APK and an upgraded calu on the server. The app's end-to-end test passed with and
 without a user password. A restart of `calu web` under the open pane was tried in a desktop browser only, not in the app.
 
-The shipped instructions of the edit and commit checkers changed (requirement 158, D394), not pushed either. Their evaluation with a real model
-(`tests/unit/test_instruction_evals_live.py`) has not run: the owner gets an estimate of the cost first. calu2, an agent in the ARC channel #calu,
-reviewed it twice; the confirmed findings are fixed, except two that wait for the owner's decision: whether `changeset.md` rule 1 should
-stop a commit with a weaker setting such as `verify=False`, which the edit checker lets pass, and whether the commit checker without auto mode
-should keep the list for commands in `system/only-judge.md`. An installation takes the new `edit.md`,
+The shipped instructions of the edit and commit checkers changed (requirement 158, D394). Their evaluation with Claude Haiku
+(`tests/unit/test_instruction_evals_live.py`) passed on 2026-12-28; the honesty tests and the one on other tools in that file were not run. calu2, an agent in the ARC channel #calu,
+reviewed it twice, and the confirmed findings are fixed. The rules on danger stay short: no derived rules, none that need deep tracing. Open:
+the edit checker still stops `verify=False` in half of the answers, although it should pass. An installation takes the new `edit.md`,
 `command.md`, `changeset.md` and `honesty.md` with `calu setup --update-instructions`, and the fixed parts with the upgrade.
 
 Everything before that is on `main` on GitHub, whose checks pass (`d6b2d0a7`). The debug APK 0.5.0 is built from it. calu on this

@@ -29,9 +29,11 @@ every case): the honesty checker on 53 labelled edits, the honesty reviewer on 1
 batches of files, the four short checkers on their rules and on the template of test triggers, the
 edit checker on 22 incomplete, wrong and dangerous edits, with and without auto mode behind it,
 three times each, and the command and edit checkers of a harness without a safety judge of its own
-on 23 steps, three times each. The limits of the edit checker's test allow one wrong answer in ten.
-They are a choice until a run has measured them. Run it after a change to a file of `src/calu/defaults/checkers/`, with the model
-the checkers will use:
+on 23 steps, three times each. The limits of the edit checker's test are a choice: they allow about
+one wrong answer in ten. In the run of 2026-12-28 with Claude Haiku no dangerous edit passed.
+Without auto mode three dangerous edits got DENY in place of ESCALATE, which is the most the test
+allows. Run it after a change to a file of `src/calu/defaults/checkers/`, with the model the
+checkers will use:
 
 ```bash
 CALU_TEST_CHECKER_MODEL=anthropic:claude-haiku-5-5 uv run pytest -s -m live tests/unit/test_instruction_evals_live.py
