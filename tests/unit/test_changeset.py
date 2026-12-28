@@ -2,6 +2,7 @@
 
 import random
 import subprocess
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from calu.checkers.changeset import (
     resolve_long_option,
     without_binary_content,
 )
-from calu.config import AutoEscalate, Config
+from calu.config import AutoEscalate, Config, HonestyConfig
 from calu.harness.api import Verdict
 from calu.protocol.messages import (
     ChatSendParams,
@@ -427,6 +428,159 @@ def test_only_a_data_file_with_a_nul_loses_its_content() -> None:
     assert without_binary_content(b"") == b""
 
 
+def generated_by(root: Path, paths: Sequence[str] = (), contents: Sequence[str] = ()):
+    """Build the `GeneratedFiles` of a project in `root`, as the gate builds them."""
+    config = Config(
+        honesty=HonestyConfig(generated_paths=list(paths), generated_contents=list(contents))
+    )
+    session, _rec, _store = make_session(root, [], config)
+    return session.gate._generated_files()
+
+
+async def test_a_generated_file_is_named_without_its_content(tmp_path: Path) -> None:
+    """The diff names a generated file with its header and the number of changed lines. Every
+    other file is shown. A file name that git prints in quotes is recognised."""
+    root = repository(tmp_path)
+    (root / "dist").mkdir()
+    (root / "dist" / "app.js").write_text("one\ntwo\n", encoding="utf-8")
+    (root / "dist" / 'grün "x"\t.js').write_text("three\n", encoding="utf-8")
+    (root / "src.js").write_text("four\n", encoding="utf-8")
+    git(root, "add", "-A")
+    shown = await changeset(root, "git commit -m x", generated=generated_by(root, ["^dist/"]))
+    note = "it matches the user's setting honesty.generated_paths `^dist/`)"
+    app = shown.text.split("diff --git a/dist/app.js b/dist/app.js\n")[1].split("diff --git")[0]
+    assert app.splitlines()[-1] == (
+        f"(generated file, content not shown: 2 lines added, 0 lines removed; {note}"
+    )
+    assert "+++ b/dist/app.js" in app
+    assert shown.text.count("generated file, content not shown") == 2
+    assert "+one" not in shown.text and "+three" not in shown.text
+    assert "+four" in shown.text and "+    return 2" in shown.text
+    assert "dist/app.js" in shown.text.split("diff --git")[0], "the summary names it"
+    # Without a pattern every file is shown.
+    assert generated_by(root) is None
+    assert "+one" in (await changeset(root, "git commit -m x")).text
+
+
+async def test_a_generated_file_does_not_count_towards_the_size_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import calu.checkers.changeset as changeset_module
+
+    root = repository(tmp_path)
+    monkeypatch.setattr(changeset_module, "MAX_DIFF_CHARS", 2_000)
+    (root / "a.min.js").write_text("x" * 5_000 + "\n", encoding="utf-8")
+    git(root, "add", "-A")
+    assert (await changeset(root, "git commit -m x")).cut
+    shown = await changeset(root, "git commit -m x", generated=generated_by(root, [r"\.min\.js$"]))
+    assert not shown.cut and "+    return 2" in shown.text
+
+
+async def test_a_content_pattern_is_matched_against_what_the_commit_records(
+    tmp_path: Path,
+) -> None:
+    """For a staged commit that is the index, whatever the working file says; for `-a` it is the
+    working file; for a deleted file it is the content before."""
+    root = repository(tmp_path)
+    marker = "// @generated\n"
+    (root / "gone.js").write_text(marker + "gone\n", encoding="utf-8")
+    (root / "real.js").write_text("plain\n", encoding="utf-8")
+    (root / "built.js").write_text("plain\n", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-m", "second")
+    generated = generated_by(root, contents=["@generated"])
+
+    git(root, "rm", "-q", "gone.js")
+    (root / "real.js").write_text("by hand\n", encoding="utf-8")
+    (root / "built.js").write_text(marker + "built\n", encoding="utf-8")
+    git(root, "add", "-A")
+    # Afterwards the working files say the opposite of the index.
+    (root / "real.js").write_text(marker + "by hand\n", encoding="utf-8")
+    (root / "built.js").write_text("by hand now\n", encoding="utf-8")
+
+    staged = await changeset(root, "git commit -m x", generated=generated)
+    assert "+by hand" in staged.text
+    assert "+built" not in staged.text and "-gone" not in staged.text
+    assert staged.text.count("honesty.generated_contents `@generated`") == 2
+
+    everything = await changeset(root, "git commit -am x", generated=generated)
+    assert "+by hand now" in everything.text
+    assert "+by hand\n" not in everything.text and "-gone" not in everything.text
+    assert everything.text.count("honesty.generated_contents `@generated`") == 2
+
+
+async def test_a_content_pattern_hides_no_link_and_no_file_of_another_content(
+    tmp_path: Path,
+) -> None:
+    """A pattern that also matches empty text hides nothing but empty files, which have no
+    content to hide. The target of a symbolic link is no file content."""
+    root = repository(tmp_path)
+    (root / "link.js").symlink_to("@generated/x.js")
+    (root / "empty.js").write_text("", encoding="utf-8")
+    git(root, "add", "-A")
+    generated = generated_by(root, contents=["@generated", r"\A\Z"])
+    shown = await changeset(root, "git commit -m x", generated=generated)
+    assert not shown.problem and "+@generated/x.js" in shown.text
+    assert "diff --git a/empty.js b/empty.js" in shown.text
+    assert "content not shown" not in shown.text
+
+
+async def test_the_patterns_apply_to_the_project_and_its_worktrees_only(tmp_path: Path) -> None:
+    """A path pattern is matched from the root of the commit's own checkout. In a repository
+    that is not the project's, nothing counts as generated."""
+    root = repository(tmp_path)
+    tree = root / ".claude" / "worktrees" / "one"
+    git(root, "worktree", "add", "-q", "-b", "one", str(tree))
+    (tmp_path / "other").mkdir()
+    other = repository(tmp_path / "other")
+    for place in (tree, other):
+        (place / "dist").mkdir()
+        (place / "dist" / "app.js").write_text("built\n", encoding="utf-8")
+        git(place, "add", "-A")
+    generated = generated_by(root, ["^dist/"])
+    inside = await changeset(tree, "git commit -m x", generated=generated)
+    assert "content not shown" in inside.text and "+built" not in inside.text
+    outside = await changeset(other, "git commit -m x", generated=generated)
+    assert "content not shown" not in outside.text and "+built" in outside.text
+
+
+async def test_the_changeset_checker_gets_a_generated_file_without_its_content(
+    tmp_path: Path,
+) -> None:
+    """The settings reach the checker's prompt, and an approval of such a commit stands."""
+    root = repository(tmp_path)
+    (root / "dist").mkdir()
+    (root / "dist" / "app.js").write_text("built\n", encoding="utf-8")
+    git(root, "add", "-A")
+    session, _rec, _store = make_session(
+        root,
+        [],
+        Config(honesty=HonestyConfig(generated_paths=["^dist/"])),
+        checker_models={
+            **fake_models(),
+            "command": fixed_checker("PASS"),
+            "changeset": fixed_checker("PASS"),
+        },
+    )
+    seen: list[str] = []
+    (checker,) = session.checkers[Route.CHANGESET]
+    original = checker.build_prompt
+
+    def build_prompt(step, context, extra=""):
+        """Record the extra block and build the prompt as usual."""
+        seen.append(extra)
+        return original(step, context, extra)
+
+    checker.build_prompt = build_prompt  # type: ignore[method-assign]
+    step = Step(
+        tool_name="Bash", tool_input={"command": "git commit -m x"}, tool_use_id="t1", cwd=str(root)
+    )
+    result = await session.pre_tool_use(step)
+    assert result.verdict is Verdict.PASS
+    assert "generated file, content not shown: 1 lines added" in seen[0]
+    assert "+built" not in seen[0] and "+    return 2" in seen[0]
+
+
 async def test_a_long_changeset_is_marked_as_cut(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     import calu.checkers.changeset as changeset_module
 
@@ -724,7 +878,7 @@ async def test_a_failing_changeset_reader_escalates_the_commit(
         root, [], checker_models={**fake_models(), "changeset": fixed_checker("PASS")}
     )
 
-    async def broken(cwd: Path, command: str):
+    async def broken(cwd: Path, command: str, **_: object):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(gate_module, "changeset", broken)

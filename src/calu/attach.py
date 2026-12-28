@@ -420,6 +420,10 @@ class Console:
     async def _reported(self, work: Callable[[], Awaitable[None]]) -> None:
         """Run one piece of the console's work and print its failure instead of raising.
 
+        This holds for a request the session refused, a lost connection and a file that cannot
+        be read; any other exception passes through. A lost connection also ends the console
+        (`quit`), unless `attach` is connecting again because this client fell behind.
+
         Args:
             work: Handles a typed line, or waits for a request that was started in the
                 background.

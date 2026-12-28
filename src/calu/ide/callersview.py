@@ -334,8 +334,8 @@ async def _place(root: Path, site: Site, lines: _Lines) -> dict[str, Any]:
     Returns:
         `path`, `line`, `column` (0-based), `unit` (the unit the place stands in; "" for a
         file's top level), `kind` (codalu's word, such as "call" or "construct"), `text` (the
-        line), and `reason`: why the place is unclear, or through which declaration it
-        reaches the unit; "" for a plain use.
+        line), and `reason`: codalu's reason why it is unclear whether the place reaches the
+        unit; "" for a place that does reach it.
     """
     return {
         "path": str(root / site.path),

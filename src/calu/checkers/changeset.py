@@ -63,6 +63,12 @@ by the name and the content, both of which the agent chooses. Code hidden in a f
 named `x.png` is not read at the commit. It is not run by that name either: running it takes a
 command, which the command checker judges.
 
+The user's settings can name generated files (`honesty.generated_paths`,
+`honesty.generated_contents`). For such a file, the checker gets only the name and the number of
+changed lines (`without_generated_content`). So no checker looks for a secret or for dangerous
+code in it at the commit. Every other text file is shown with its change. The content patterns
+are matched against the content the commit records, which can differ from the working file.
+
 `-a` makes git read the files of the working tree while it commits. calu's diff reads them the
 same way. It uses the settings that decide how a file's content becomes a blob, copied as plain
 values (`MIRRORED_CORE`). They are the values in effect for the commit, so they may also come
@@ -84,7 +90,7 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -98,7 +104,11 @@ from calu.checkers.shell import command_variants, parse_command
 log = logging.getLogger(__name__)
 
 MAX_DIFF_CHARS = 800_000
-"""Characters of the diff the checker sees; a longer diff is cut, with the stat kept whole."""
+"""Characters of the diff the checker sees; a longer diff is cut, with the stat kept whole. The
+content of generated and of binary data files is taken out before and does not count."""
+
+GENERATED_HEAD_BYTES = 8192
+"""How much of a file's start the patterns of `honesty.generated_contents` are matched against."""
 
 GIT_TIMEOUT_S = 30.0
 """Upper bound for one git call; on a timeout the changeset is reported as unavailable."""
@@ -756,7 +766,8 @@ class Changeset:
     Exactly one of three holds: `problem` is set and `text` is "" (the change could not be
     read); `text` is "" and `problem` is "" (the commit would record nothing); `text` holds
     `git diff --stat` and the diff. `cut` says that the diff in `text` is not whole. Only a
-    result without `problem` and without `cut` shows a checker the complete change.
+    result without `problem` and without `cut` shows a checker the complete change, apart from
+    the content of generated and of binary data files, which are named only.
     """
 
     text: str = ""
@@ -794,12 +805,33 @@ class _UnreadableError(Exception):
         self.stage_first = stage_first
 
 
-async def changeset(cwd: Path, command: str) -> Changeset:
+@dataclass(frozen=True)
+class GeneratedFiles:
+    """Which files the user named as generated, in the form `changeset` asks for it.
+
+    The gate builds it from `honesty.generated_paths` and `honesty.generated_contents`
+    (`calu.gate.StepGate._generated_files`).
+    """
+
+    by_path: Callable[[Path], str]
+    """Gets a file's absolute path. Names the setting and the pattern the path matches; "" if it
+    matches none."""
+    by_content: Callable[[Path, bytes | None], str] | None = None
+    """The same for the path and the content; None if the user set no content pattern. Gets the
+    absolute path and the start of the content the commit records, or None if that is the
+    content of the file in the working tree, which the function then reads itself."""
+
+
+async def changeset(
+    cwd: Path, command: str, *, generated: GeneratedFiles | None = None
+) -> Changeset:
     """Read the change that a plain commit command would record.
 
     Runs `git rev-parse`, then `git diff --stat` and `git diff` with a configuration of calu's
     own (module docstring), in the repository of `cwd`. For `-a` it also runs `git config`
     (`_mirrored_core`), then `git diff --name-only` and `git check-attr` (`_refuse_filtered`).
+    Where a file's content can make it a generated one, it also runs `git diff --raw` and `git
+    cat-file` (`_committed_starts`).
     Under root the git calls run as the session user with a filtered environment. Raises only
     UnicodeEncodeError for a lone surrogate in `command`. A missing git, a directory
     that is no repository, a timeout and a line that is no plain commit come back as a result
@@ -818,6 +850,8 @@ async def changeset(cwd: Path, command: str) -> Changeset:
     Args:
         cwd: The directory the command runs in, which decides the repository.
         command: The commit command line; it must be PLAIN for `classify_commit`.
+        generated: Which files are generated; None if the user named none. The diff names such
+            a file without its content (`without_generated_content`).
 
     Returns:
         The result (see `Changeset`): the summary and the diff, the diff cut at
@@ -834,7 +868,7 @@ async def changeset(cwd: Path, command: str) -> Changeset:
     scratch: str | None = None
     try:
         scratch = await anyio.to_thread.run_sync(lambda: tempfile.mkdtemp(prefix="calu-diff-"))
-        return await _read_changeset(cwd, line.options, Path(scratch))
+        return await _read_changeset(cwd, line.options, Path(scratch), generated)
     except _UnreadableError as exc:
         return Changeset(problem=str(exc), stage_first=exc.stage_first)
     except OSError as exc:
@@ -846,7 +880,9 @@ async def changeset(cwd: Path, command: str) -> Changeset:
                 await anyio.to_thread.run_sync(lambda: shutil.rmtree(scratch, ignore_errors=True))
 
 
-async def _read_changeset(cwd: Path, options: CommitOptions, scratch: Path) -> Changeset:
+async def _read_changeset(
+    cwd: Path, options: CommitOptions, scratch: Path, generated: GeneratedFiles | None
+) -> Changeset:
     """Implement `changeset` for a plain commit, with a temporary directory to work in.
 
     Its git calls run as `_git_raw` describes: under root, as the session user. The `GIT_*`
@@ -856,12 +892,13 @@ async def _read_changeset(cwd: Path, options: CommitOptions, scratch: Path) -> C
         cwd: The directory the command runs in.
         options: The commit's options.
         scratch: An empty directory of calu's own; the caller removes it.
+        generated: Which files are generated; None if the user named none.
 
     Returns:
-        The change, or an empty result if there is nothing to commit. The content of binary
-        data files (images, fonts and the like) and of large unreadable files is not in it:
-        each is named with the size of its change. A NUL character elsewhere is shown as ␀
-        (`without_binary_content`).
+        The change, or an empty result if there is nothing to commit. The content of generated
+        files (`without_generated_content`), of binary data files (images, fonts and the like)
+        and of large unreadable files is not in it: each is named with the size of its change.
+        A NUL character elsewhere is shown as ␀ (`without_binary_content`).
 
     Raises:
         _UnreadableError: If git could not be asked or the change cannot be read whole.
@@ -923,6 +960,33 @@ async def _read_changeset(cwd: Path, options: CommitOptions, scratch: Path) -> C
         await _refuse_filtered(top_dir, [*diff, "--name-only", "-z", *against], environment)
     stat = await _git(top_dir, [*diff, "--stat", *against], environment)
     raw = await _git_raw(top_dir, [*diff, *against], environment)
+    if generated is not None:
+        by_path, by_content = generated.by_path, generated.by_content
+        starts: dict[str, bytes | None] = {}
+        if by_content is not None:
+            starts = await _committed_starts(
+                top_dir,
+                [*diff, *against],
+                environment,
+                # a file whose path matches needs no look at its content
+                lambda path: not by_path(top_dir / path),
+            )
+
+        def matched(path: str) -> str:
+            """Name the pattern that makes a changed file a generated one.
+
+            Args:
+                path: The file, relative to the repository's top directory.
+
+            Returns:
+                The setting and the pattern, "" for a file that is not generated.
+            """
+            found = by_path(top_dir / path)
+            if found or by_content is None or path not in starts:
+                return found
+            return by_content(top_dir / path, starts[path])
+
+        raw = await anyio.to_thread.run_sync(without_generated_content, raw, matched)
     patch = without_binary_content(raw).decode(errors="replace")
     if not stat.strip() and not patch.strip():
         return Changeset()
@@ -1022,6 +1086,136 @@ def without_binary_content(patch: bytes) -> bytes:
         note = f"(binary content, not shown: about {added} bytes added, {removed} bytes removed)"
         parts[index] = header.replace(b"\x00", b"") + b"\n" + note.encode() + b"\n"
     return b"".join(parts)
+
+
+_ESCAPED = re.compile(rb"\\([0-7]{3}|.)", re.DOTALL)
+"""One escape in a path that git printed in quotes: an octal byte or a single character."""
+
+_ESCAPES = {
+    b"a": b"\a",
+    b"b": b"\b",
+    b"t": b"\t",
+    b"n": b"\n",
+    b"v": b"\v",
+    b"f": b"\f",
+    b"r": b"\r",
+}
+"""The letters git writes for control characters; any other character stands for itself."""
+
+
+def _header_path(line: bytes) -> str | None:
+    """Read the path from a `diff --git a/<path> b/<path>` line made with `DIFF_OPTIONS`.
+
+    Args:
+        line: The line without its line break. Without renames both sides name the same path.
+
+    Returns:
+        The path relative to the repository's top directory, git's quoting undone, decoded as
+        `os.fsdecode` does. None for a line of another form.
+    """
+    sides = line.removeprefix(b"diff --git ")
+    half = len(sides) // 2
+    first, second = sides[:half], sides[half + 1 :]
+    if first[:1] == b'"' == first[-1:] and second[:1] == b'"' == second[-1:]:
+        first, second = first[1:-1], second[1:-1]
+        quoted = True
+    else:
+        quoted = False
+    if first[:2] != b"a/" or second[:2] != b"b/" or first[2:] != second[2:]:
+        return None
+    path = first[2:]
+    if quoted:
+        path = _ESCAPED.sub(
+            lambda match: (
+                bytes([int(match[1], 8) & 0xFF])
+                if len(match[1]) == 3
+                else _ESCAPES.get(match[1], match[1])
+            ),
+            path,
+        )
+    return os.fsdecode(path)
+
+
+def without_generated_content(patch: bytes, reason: Callable[[str], str]) -> bytes:
+    """Take the content of generated files out of a patch.
+
+    Args:
+        patch: The output of `git diff` with `DIFF_OPTIONS`.
+        reason: Tells for a path relative to the repository's top directory which setting makes
+            the file a generated one; "" for a file that is not generated.
+
+    Returns:
+        The patch, where the hunks of each generated file are replaced by the line "(generated
+        file, content not shown: N lines added, M lines removed; it matches the user's setting
+        ...)". Its header lines are kept. A file without hunks (only its mode changed, or it is
+        empty) and a file whose header calu cannot read stay as they are.
+    """
+    parts = _FILE_START.split(patch)
+    for index, part in enumerate(parts):
+        header, hunk, body = part.partition(b"\n@@")
+        path = _header_path(header.split(b"\n", 1)[0]) if hunk else None
+        matched = reason(path) if path is not None else ""
+        if not matched:
+            continue
+        lines = body.split(b"\n")
+        added = sum(line.startswith(b"+") for line in lines)
+        removed = sum(line.startswith(b"-") for line in lines)
+        note = (
+            f"(generated file, content not shown: {added} lines added, {removed} lines removed; "
+            f"it matches the user's setting {matched})"
+        )
+        parts[index] = header + b"\n" + note.encode(errors="replace") + b"\n"
+    return b"".join(parts)
+
+
+async def _committed_starts(
+    top: Path, diff: list[str], environment: Mapping[str, str], wanted: Callable[[str], bool]
+) -> dict[str, bytes | None]:
+    """Read the start of each changed file as the commit records it.
+
+    Args:
+        top: The top directory of the working tree.
+        diff: The git arguments of the diff, without an output format.
+        environment: The environment of calu's diff calls.
+        wanted: Tells for a path relative to `top` whether its content is needed.
+
+    Returns:
+        Path relative to `top` -> the first `GENERATED_HEAD_BYTES` bytes of the new content; for
+        a deleted file, of the content before. None where the content is not in the repository
+        yet, because an `-a` commit takes it from the working tree. Files that are not wanted,
+        and entries that are no regular files (symbolic links, submodules), are missing.
+
+    Raises:
+        _UnreadableError: If git could not be asked or its answer cannot be read.
+    """
+    fields = (await _git_raw(top, [*diff, "--raw", "--no-abbrev", "-z"], environment)).split(b"\0")
+    starts: dict[str, bytes | None] = {}
+    asked: list[tuple[str, bytes]] = []
+    for entry, name in zip(fields[0::2], fields[1::2], strict=False):
+        old_mode, new_mode, old_id, new_id, status = entry.removeprefix(b":").split(b" ")
+        mode, blob = (old_mode, old_id) if status == b"D" else (new_mode, new_id)
+        path = os.fsdecode(name)
+        if not mode.startswith(b"100") or not wanted(path):
+            continue
+        if blob.strip(b"0"):
+            asked.append((path, blob))
+        else:
+            starts[path] = None
+    if not asked:
+        return starts
+    request = b"".join(blob + b"\n" for _, blob in asked)
+    answer = await _git_raw(top, ["cat-file", "--batch"], environment, stdin=request)
+    position = 0
+    for path, blob in asked:
+        # Each answer is "<id> blob <size>\n<content>\n".
+        end = answer.find(b"\n", position)
+        words = answer[position:end].split(b" ")
+        if end < 0 or len(words) != 3 or words[0] != blob or words[1] != b"blob":
+            raise _UnreadableError("git did not show the content of a changed file")
+        size = int(words[2])
+        starts[path] = answer[end + 1 : end + 1 + min(size, GENERATED_HEAD_BYTES)]
+        position = end + 1 + size + 1
+    return starts
 
 
 def _write_scratch(scratch: Path, config: str, common_dir: Path) -> None:

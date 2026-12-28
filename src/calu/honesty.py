@@ -60,7 +60,7 @@ import anyio.to_thread
 
 from calu import asuser, debuglog
 from calu.checkers import CodeMark
-from calu.checkers.changeset import GIT_OPTIONS, HEAD_ID
+from calu.checkers.changeset import GENERATED_HEAD_BYTES, GIT_OPTIONS, HEAD_ID
 from calu.checkers.model import ALL_SYMBOLS
 from calu.checkers.symbols import definition_names
 from calu.config import DEFAULT_EXCLUDED_EXTENSIONS
@@ -1840,10 +1840,6 @@ def change_diff(before: str, after: str, path: str, context: int = 3) -> str:
     return "\n".join(lines)
 
 
-GENERATED_HEAD_BYTES = 8192
-"""How much of a file's start `GeneratedRules.reason` matches the content patterns against."""
-
-
 @dataclass(frozen=True)
 class GeneratedRules:
     """Which files count as generated: `honesty.generated_paths` and `generated_contents`.
@@ -1853,7 +1849,8 @@ class GeneratedRules:
     model, and a mark on it is not recorded. An Edit, Write, MultiEdit or NotebookEdit of a
     generated file is to escalate to a person. So is any other tool call or command that
     changes generated files selectively, without going through a code-generation tool,
-    command or script.
+    command or script. The checker of a commit gets the name of a generated file and the number
+    of its changed lines, not its content (`calu.checkers.changeset`).
 
     How far the code achieves that:
 

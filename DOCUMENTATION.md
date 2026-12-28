@@ -3007,7 +3007,10 @@ A file either list matches:
 - an honesty review verifies it without the reviewer and closes a mark that is open on it;
 - a mark a checker puts on it is not recorded (the log says so);
 - an edit of it by hand (Edit, Write, MultiEdit, NotebookEdit) waits for a person, whatever
-  `honesty.mode` says. Only the build writes such a file without a person's decision.
+  `honesty.mode` says. Only the build writes such a file without a person's decision;
+- the checker of a commit gets its name and the number of changed lines, not its content. The
+  file does not count towards the 800,000 characters of a commit's diff. The checker
+  cannot check it for secrets, so list only files that a build writes.
 
 The checkers also look for code that is plainly generated, minified or obfuscated but not
 listed. The edit and command checkers escalate a hand edit of such code; a build command is
@@ -6327,7 +6330,7 @@ This section collects the fixed numbers of Calu in one place. Settings with defa
 | Subject | Value |
 |---|---|
 | A step a checker reads | up to 200,000 characters. A cut is shown to the checker, and an approval becomes an escalation |
-| A commit's diff a checker reads | up to 800,000 characters. A cut is shown to the checker, and an approval becomes an escalation |
+| A commit's diff a checker reads | up to 800,000 characters, without the content of generated files (`honesty.generated_paths`, `honesty.generated_contents`). A cut is shown to the checker, and an approval becomes an escalation |
 | Claude's thinking and text before a step | up to 30,000 characters (narrated). A cut is shown, and an approval becomes an escalation while `context.escalate_on_cut` is on |
 | A subagent's task and result | the task up to 60,000 characters, the result up to 120,000. A cut is shown, and an approval becomes an escalation while `context.escalate_on_cut` is on |
 | The conversation a checker reads | up to `context.max_recent_chars` (100,000 characters) of unfolded turns; more folds the oldest turns into the chat summary at once |

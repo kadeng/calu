@@ -968,8 +968,8 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
     `_gone_review`. It is checked at the start, after the plan, as soon as the reviewer
     returns, and before the reviewer's result is applied. A round that ends at one of
     these checks applies nothing. Up to the reviewer's return it reaches the
-    checkout's state only through `_listed_state`, which creates none for a removed
-    checkout. After a removal found when the reviewer returns, it searches no
+    checkout's state only through `_listed_state` and `_known_state`, which create none
+    for a removed checkout. After a removal found when the reviewer returns, it searches no
     checkout for the users of the judged units.
 
     Side effects: as `_run_review`, for the checkout of `run`; sets `run.dropped` when
@@ -1532,10 +1532,11 @@ async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str
                     file.path
                 )
                 continue
-            state = honesty_states._state_for_path(session, file.path)
+            # None: the worktree left the session's honesty scope since the review was planned.
+            state = honesty_states._known_state(session, file.path)
             found[file.path] = session._unit_ledger.plan(
                 file.path,
-                state.settled.get(state.key(file.path), ""),
+                "" if state is None else state.settled.get(state.key(file.path), ""),
                 earlier,
                 units,
                 held,

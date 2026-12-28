@@ -1,4 +1,8 @@
-"""Settings a conversation holds itself (`calu.conversation_settings`, `conversation_settings.set`).
+"""Settings a conversation holds itself.
+
+The tests call the functions of the module `calu.conversation_settings` and
+`Session.set_conversation_setting`, which carries out the protocol's request
+"conversation_settings.set". The request itself is not sent here.
 
 These tests use the in-memory store and a scripted runner; they touch no database, no
 `claude` and no model, and write only below pytest's temporary directory.

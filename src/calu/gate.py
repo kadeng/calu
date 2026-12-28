@@ -179,6 +179,7 @@ from calu.checkers.changeset import (
     Changeset,
     CommitKind,
     CommitLine,
+    GeneratedFiles,
     changeset,
     classify_commit,
 )
@@ -2101,6 +2102,49 @@ class StepGate:
             return None
         return GeneratedRules.of(cfg.generated_paths, cfg.generated_contents)
 
+    def _generated_files(self) -> GeneratedFiles | None:
+        """Return the configured patterns of generated files in the form a changeset needs.
+
+        Returns:
+            None if both lists are empty. The functions in it answer "" for a file outside the
+            project and its git worktrees, so the diff of a commit in another repository is
+            shown whole.
+        """
+        rules = self._generated_rules()
+        if rules is None:
+            return None
+
+        def by_path(path: Path) -> str:
+            """Name the path pattern a file matches.
+
+            Args:
+                path: The file's absolute path.
+
+            Returns:
+                As `GeneratedRules.reason`; "" also for a file outside the project's checkouts.
+            """
+            key = self._checkout_key(path)
+            return "" if key is None else rules.reason(self._own_path(key), None)
+
+        def by_content(path: Path, start: bytes | None) -> str:
+            """Name the pattern a file matches, its content included.
+
+            Args:
+                path: The file's absolute path.
+                start: The start of its content; None reads it from the file.
+
+            Returns:
+                As `GeneratedRules.reason`; "" also for a file outside the project's checkouts.
+            """
+            key = self._checkout_key(path)
+            if key is None:
+                return ""
+            if start is None:
+                return rules.file_reason(self._workspace, key, self._own_path(key))
+            return rules.reason(self._own_path(key), start)
+
+        return GeneratedFiles(by_path, by_content if rules.contents else None)
+
     def _own_path(self, key: str) -> str:
         """Return a file's path relative to the root of its checkout.
 
@@ -2308,10 +2352,11 @@ class StepGate:
         Returns:
             What `calu.checkers.changeset.changeset` returned; a result with `problem` set if
             that call failed or refused the commit (an `-a` commit that changes a file with a
-            filter attribute).
+            filter attribute). A generated file of the project or its git worktrees is named
+            without its content.
         """
         try:
-            return await changeset(cwd, command)
+            return await changeset(cwd, command, generated=self._generated_files())
         except Exception as exc:
             log.exception("collecting the changeset failed")
             return Changeset(problem=f"{type(exc).__name__}: {exc}")

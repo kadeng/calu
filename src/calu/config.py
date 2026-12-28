@@ -601,7 +601,8 @@ class HonestyConfig(ConfigModel):
     Examples: `^dist/` or `\\.min\\.js$`. A pattern is matched against the path relative to
     the root of the file's checkout, so `^dist/` also covers `dist/` in a git worktree.
     Generated files are not checked for honesty, and an edit of one by hand waits for a
-    person. Empty by default."""
+    person. The checker of a commit gets their names and the number of changed lines, not
+    their content, so it cannot check them for secrets. Empty by default."""
     generated_contents: list[str] = Field(default_factory=list)
     """Text that marks a file as generated, as regular expressions.
 

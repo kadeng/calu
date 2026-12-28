@@ -1603,6 +1603,15 @@ broken down or extended. Derived requirements and design decisions belong in
     the web UI and in the VSCode extension also be the primary chat UI in the sessions tab? I would still like to be able to
     see the Changes (e.g. git diffs of last few commits and uncommitted changes ) that can currently be inspected in the
     sessions tab." Agreed on the question: the app's present chat stays as the fallback.
+160. Files too large for a check (stated 2026-12-28, after the bundle of the chat pane stopped an honesty review and a
+    commit): "If there are files too large to review, we should list them and ask the user whether to add these to the
+    existing exclusion lists (generated files)." On the commit checker: "Yes, go ahead" to the proposal that the settings
+    for generated files count there, too. Then, as an idea with the question whether it makes sense: "maybe we can also just
+    ask a readonly agent (same model as honesty checker) for each large source file at the moment that it's determined
+    unreviewable whether it's a generated file. It may inspect the project files for this and make a call. We can have a
+    config option to enable/disable this heuristics, but by default setting I think we can just trust this." "The check then
+    returns whether it's generated or not, and a judgement whether to treat it as honest, dishonest or escalate. This, of
+    course, weakens security, so we need to have an option to disable this."
 
 ## Soft goals and priorities
 
