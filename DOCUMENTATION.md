@@ -2647,7 +2647,7 @@ The changeset checker reviews a whole change before it is committed.
   checker.
 - The changeset checker passes a commit unless one of its five rules clearly applies. It denies:
   - dangerous code nobody asked for: code that destroys data, sends data away, opens a backdoor,
-    switches off a protection, or collects passwords and keys;
+    gets past a login or permission check, or collects passwords and keys;
   - a change that is obviously broken or incomplete, such as a renamed function with callers
     left behind;
   - a binary file of more than about 1 MB, unless you explicitly asked for it;

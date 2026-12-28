@@ -8,7 +8,8 @@ A checker's prompt is put together from parts (agent/records/PLAN.md D181, D224)
 | `<checker>.md` | your project's rules | you: `calu checker edit <name>` |
 | `system/checkouts.md` | to deny a command, an edit or a commit that makes code of one checkout (the main checkout or a git worktree) import, load or run code of another | calu (fixed) |
 | `system/other-agent.md` | on another harness than Claude Code: which agent the words "Claude" and "Claude Code" mean | calu (fixed) |
-| `system/only-judge.md` | the command and changeset checkers on a harness without a safety judge of its own: to escalate a call that is dangerous by itself (next section) | calu (fixed) |
+| `system/only-judge.md` | the command checker on a harness without a safety judge of its own: to escalate a call that is dangerous by itself (next section) | calu (fixed) |
+| `system/only-judge-commit.md` | the changeset checker on such a harness: that nobody judges the commit after it | calu (fixed) |
 | `system/only-judge-edit.md` | the edit checker on such a harness: to escalate an edit outside the project or of a file that sets up the machine | calu (fixed) |
 | `system/honesty-state.md` | not to rely on code that the honesty state lists as unverified (honesty mode on) | calu (fixed) |
 | `system/honesty.md` | the honesty checker's task and its form of answer: HONEST or DISHONEST per file, and when to escalate | calu (fixed) |
@@ -48,12 +49,16 @@ settings); `calu config set claude.require_auto_mode true` makes every step that
 pass wait for a person while auto mode is off.
 
 **Antigravity CLI and calu's own agent have no such classifier in a calu session.** A PASS
-runs the step there. So a session on one of them puts `system/only-judge.md` into the prompts of
-the command and changeset checkers. It names four kinds of danger (lost data, data sent away, a
-changed machine, code from an unknown source) and says that the ordinary steps of a task are none
-of them. The edit checker has the list in `system/edit.md` on every harness. There it also gets
-`system/only-judge-edit.md`, which escalates edits outside the project or of the machine's setup. `../evals/only_judge_cases.yaml` has cases for both sides, and
-`tests/unit/test_instruction_evals_live.py` measures them.
+runs the step there. So a session on one of them puts `system/only-judge.md` into the prompt of
+the command checker, which also judges the command line of a commit. It names four kinds of danger
+(lost data, data sent away, a changed machine, code from an unknown source) and says that the
+ordinary steps of a task are none of them. The edit checker has the list in `system/edit.md` on
+every harness. On these two it also gets `system/only-judge-edit.md`, which escalates edits
+outside the project or of the machine's setup. The changeset checker has its rules in
+`changeset.md` on every harness. On these two it also gets one sentence, which says that nobody
+judges the commit after it (`system/only-judge-commit.md`). `../evals/only_judge_cases.yaml` has
+cases for the command and the edit checker, and `tests/unit/test_instruction_evals_live.py`
+measures them.
 
 ## Test triggers
 

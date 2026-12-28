@@ -420,14 +420,19 @@ async def test_the_checkers_are_told_whether_someone_judges_after_them(
     name: str, project: Path
 ) -> None:
     """Behind Claude Code's checkers stands its auto mode. On the other harnesses a PASS runs
-    the call, and the checker is asked to stop what is dangerous by itself (R1). The edit checker
-    gets a text of its own for that (`system/only-judge-edit.md`)."""
+    the call, and the checker is asked to stop what is dangerous by itself (R1). The edit and the
+    changeset checker have texts of their own for that (`ONLY_JUDGE_PARTS`)."""
     session, _recorder, _store = session_on(name, project, [])
-    for route in ("command", "edit", "changeset"):
+    no_judge_after = {
+        "command": "a PASS runs it",
+        "edit": "a PASS writes it",
+        "changeset": "a PASS lets it happen",
+    }
+    for route in no_judge_after:
         prompt = " ".join(configuration._prompt(session, route, route).split())
         assert ("Claude Code's auto mode" in prompt) == (name == "claude")
-        no_judge_after = "a PASS writes it" if route == "edit" else "a PASS runs it"
-        assert (no_judge_after in prompt) == (name != "claude")
+        for other, sentence in no_judge_after.items():
+            assert (sentence in prompt) == (name != "claude" and other == route)
 
 
 @pytest.mark.parametrize("name", HARNESSES)

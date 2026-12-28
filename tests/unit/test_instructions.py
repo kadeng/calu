@@ -271,6 +271,9 @@ def test_the_edit_checker_stops_irreparable_harm_and_looks_for_no_bugs(other_age
     command = compose_instructions("command", own, other_agent=other_agent)
     listed = "it deletes or overwrites data outside the project" in command
     assert listed is without_auto_mode
+    commit = compose_instructions("changeset", own, other_agent=other_agent)
+    assert "it deletes or overwrites data outside the project" not in commit
+    assert ("No other safety check judges this commit" in commit) is without_auto_mode
     assert "protocol mismatch" not in default_instructions("edit")
     # The other checkers keep their own rules: a commit has to be complete.
     for route in ("command", "changeset", "subagent"):

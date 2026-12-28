@@ -15,9 +15,10 @@ The command, edit, changeset and subagent-result checkers are a thin layer of pr
 general safety is judged by Claude Code's auto mode, which the system parts say in one
 sentence. The other harnesses have no such judge, and a PASS runs the call. For them the
 sentence is replaced by `system/only-judge.md`, which asks the checker to escalate what is
-dangerous by itself (for the edit checker by `system/only-judge-edit.md`: edits outside the
-project or of the machine), and `system/other-agent.md` says which agent the texts mean when
-they say Claude (`compose_instructions`, `other_agent`).
+dangerous by itself. The edit checker gets `system/only-judge-edit.md` for it (edits outside the
+project or of the machine), and the changeset checker `system/only-judge-commit.md`, which only
+says that nobody judges the commit after it. `system/other-agent.md` says which agent the texts
+mean when they say Claude (`compose_instructions`, `other_agent`).
 
 Honesty is judged by the honesty checker alone (D224): its prompt is the fixed
 `system/honesty.md`, the user's part `honesty.md` and the honesty rules (`honesty.rules`, or
@@ -401,6 +402,14 @@ of files read beyond the files under review, and no secret from any file (the ow
 that no edit of a checker's instructions removes it."""
 
 
+ONLY_JUDGE_PARTS = {
+    "edit": "system/only-judge-edit.md",
+    "changeset": "system/only-judge-commit.md",
+}
+"""Route -> the fixed part that replaces `AUTO_MODE_SENTENCE` on a harness without a safety judge
+of its own. Every other route gets `system/only-judge.md`, whose list is about commands."""
+
+
 def _for_other_agent(system: str, agent: str, route: str) -> str:
     """Fit a system part, written for Claude Code, to another agent.
 
@@ -412,15 +421,14 @@ def _for_other_agent(system: str, agent: str, route: str) -> str:
 
     Returns:
         The text with the agent named in its first sentence, `system/other-agent.md` after
-        the heading, and, in place of `AUTO_MODE_SENTENCE` where the text has it,
-        `system/only-judge-edit.md` for the route "edit" and `system/only-judge.md` for every
-        other route. `system/edit.md` has its own list of what is dangerous, so an edit gets
-        only what that list does not cover.
+        the heading, and, in place of `AUTO_MODE_SENTENCE` where the text has it, the route's
+        part from `ONLY_JUDGE_PARTS` or `system/only-judge.md`. `system/edit.md` and the rules
+        for a commit say themselves what is dangerous, so the parts for edits and commits do
+        not repeat the list for commands.
     """
     heading, task = system.split("\n\n", 1)
     task = task.replace("the coding agent Claude Code", f"the coding agent {agent}")
-    part = "system/only-judge-edit.md" if route == "edit" else "system/only-judge.md"
-    alone = _read(part).strip()
+    alone = _read(ONLY_JUDGE_PARTS.get(route, "system/only-judge.md")).strip()
     task = AUTO_MODE_SENTENCE.sub(lambda _match: alone, task)
     who = _read("system/other-agent.md").strip().replace("{product}", agent)
     return f"{heading}\n\n{who}\n\n{task}"

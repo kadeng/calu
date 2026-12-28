@@ -1595,6 +1595,10 @@ broken down or extended. Derived requirements and design decisions belong in
     attempt at a repair) should get an escalation." The commit checker: "should ensure no secrets are part of the commit, slop
     language is corrected and there is no dangerous code that was not asked for." All defaults: "the default checker
     instructions contain text like "place your instructions here" - these must all work out of the box."
+    The rules on what is dangerous (stated 2026-12-27): "I want to keep this a bit ambiguous amd simple, it's better that
+    way. Clear cut rules are easier to adapt to. If we add rules that require tracing deep into the code (and this is what
+    would be required here, unless we can trust the code honesty ) then checking can get as complicated as the halting
+    problem."
 
 ## Soft goals and priorities
 
