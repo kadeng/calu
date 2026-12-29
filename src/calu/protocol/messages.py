@@ -26,7 +26,7 @@ import base64
 from datetime import UTC, datetime
 from typing import Any, ClassVar, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from calu.checkers.model import Decision
 from calu.checkers.policy import Route
@@ -61,6 +61,35 @@ connect again and subscribe with the last sequence number it received (`events.s
 if the answer says `complete: false`, it takes a fresh `state.get` as well."""
 
 # --------------------------------------------------------------------------- requests (FE -> core)
+
+
+class NamesConversation(BaseModel):
+    """Base of the requests that can name a conversation.
+
+    Unknown fields of a request are ignored. A client of protocol version 1 would so lose the
+    conversation it names, and get another one's data, without an error. Its field is refused.
+    """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_the_old_name(cls, raw: Any) -> Any:
+        """Refuse the name the conversation's id had in protocol version 1.
+
+        Args:
+            raw: The params as decoded from JSON.
+
+        Returns:
+            The params, unchanged.
+
+        Raises:
+            ValueError: If they have the field `claude_session_id`.
+        """
+        if isinstance(raw, dict) and "claude_session_id" in raw:
+            raise ValueError(
+                "claude_session_id is called conversation_id in this version of calu: update "
+                "the client"
+            )
+        return raw
 
 
 class InitializeParams(BaseModel):
@@ -887,7 +916,7 @@ class StoredStep(BaseModel):
     judged: bool = True
 
 
-class SessionHistoryParams(BaseModel):
+class SessionHistoryParams(NamesConversation):
     """`session.history`: the recorded conversation of a session, from the database.
 
     A client that connects to a session which started before it (or before calu was restarted)
@@ -1324,7 +1353,7 @@ class RelaySessionsResult(BaseModel):
     sessions: list[RelaySession]
 
 
-class RelayStartParams(BaseModel):
+class RelayStartParams(NamesConversation):
     """Ask the relay's server for a session (`relay.start`), as `calu start` asks (D208).
 
     `kind` "new" needs no `conversation_id`; "resume" continues it (with `fork_before_turn`:

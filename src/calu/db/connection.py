@@ -581,16 +581,18 @@ OLDEST_USABLE_SCHEMA = 23
 queries name. Raise it with a migration that changes what the code already uses, and not with one
 that only adds something: a server would refuse to start for no reason."""
 
-OLDER_SCHEMA = (
-    "this database is older than this calu. End the running sessions, run `calu db migrate` "
-    "(`sudo calu db migrate` if calu was set up as root), and try again. The migration keeps "
-    "the data"
+HOW_TO_MIGRATE = (
+    "End the running sessions and servers, run `calu db migrate` (`sudo calu db migrate` if calu "
+    "was set up as root), and try again. The migration keeps the data"
 )
-"""The message of `OlderSchema`, and what `older_schema_hint` returns."""
+"""What to do about a database that is too old."""
 
 
-class OlderSchema(Exception):
-    """The database lacks migration `OLDEST_USABLE_SCHEMA`; the message says what to do."""
+class OlderSchema(ValueError):
+    """The database cannot be used by this calu as it is; the message says what to do.
+
+    It is a `ValueError`, so that the `calu` command reports it as one line.
+    """
 
 
 async def require_usable_schema(conn: psycopg.AsyncConnection) -> None:
@@ -602,33 +604,83 @@ async def require_usable_schema(conn: psycopg.AsyncConnection) -> None:
     Raises:
         OlderSchema: If migration `OLDEST_USABLE_SCHEMA` is not applied. Also if the login is
             not allowed to read the list of applied migrations, because migration 0019, which
-            allows it, is then missing too.
+            allows it, is then missing too. For a database of the replaced migrations
+            (`earlier_migrations`) the message is `EARLIER_SCHEMA`.
         psycopg.Error: On other database errors.
     """
+    too_old = f"this database is older than this calu. {HOW_TO_MIGRATE}"
     try:
+        if await earlier_migrations(conn):
+            raise OlderSchema(EARLIER_SCHEMA)
         applied = await applied_versions(conn)
     except psycopg.errors.InsufficientPrivilege as exc:
-        raise OlderSchema(OLDER_SCHEMA) from exc
+        raise OlderSchema(too_old) from exc
     if OLDEST_USABLE_SCHEMA not in applied:
-        raise OlderSchema(OLDER_SCHEMA)
+        raise OlderSchema(too_old)
 
 
 def older_schema_hint(error: BaseException) -> str:
-    """Say what to do about a database error that an older schema causes.
+    """Say what to do about a database error that an older schema can cause.
 
     Args:
         error: The error of a query.
 
     Returns:
-        `OLDER_SCHEMA` if the query named a table, a column or a function the database does not
-        have; "" for every other error.
+        For a query that named a table, a column or a function the database does not have: the
+        first line of the database's own message, and that an old schema is the usual cause.
+        Another cause is possible, so the message stays readable. "" for every other error.
     """
     missing = (
         psycopg.errors.UndefinedTable,
         psycopg.errors.UndefinedColumn,
         psycopg.errors.UndefinedFunction,
     )
-    return OLDER_SCHEMA if isinstance(error, missing) else ""
+    if not isinstance(error, missing):
+        return ""
+    said = (str(error).strip().splitlines() or ["no detail"])[0]
+    return (
+        f"the database lacks something this calu uses ({said}). Usually the database is older "
+        f"than calu. {HOW_TO_MIGRATE}"
+    )
+
+
+IN_USE_S = 60
+"""A session or a server that gave a sign of life in the last so many seconds counts as running
+(as `calu.herd.STALE_AFTER_S`)."""
+
+
+class DatabaseInUse(ValueError):
+    """Sessions or servers run on a database whose migration would break them.
+
+    It is a `ValueError`, so that the `calu` command reports it as one line.
+    """
+
+
+async def _refuse_while_in_use(conn: psycopg.AsyncConnection) -> None:
+    """Refuse to change the schema under running sessions and servers.
+
+    Args:
+        conn: An open connection of the owner to a database that has the tables `sessions` and
+            `servers`.
+
+    Raises:
+        DatabaseInUse: If a session or a server gave a sign of life within `IN_USE_S`.
+        psycopg.Error: On database errors.
+    """
+    cur = await conn.execute(
+        "SELECT (SELECT count(*) FROM sessions WHERE ended_at IS NULL"
+        "         AND last_seen > now() - make_interval(secs => %s)),"
+        "       (SELECT count(*) FROM servers WHERE ended_at IS NULL"
+        "         AND last_seen > now() - make_interval(secs => %s))",
+        (IN_USE_S, IN_USE_S),
+    )
+    sessions, servers = await cur.fetchone() or (0, 0)
+    if sessions or servers:
+        raise DatabaseInUse(
+            f"nothing was migrated: {sessions} session(s) and {servers} `calu serve` still run on "
+            "this database, and the migration would break them. End them (also on other machines "
+            f"and in containers), wait {IN_USE_S} seconds and run this again"
+        )
 
 
 async def _recorded_migrations(conn: psycopg.AsyncConnection) -> dict[int, str]:
@@ -713,12 +765,18 @@ async def migrate(conn: psycopg.AsyncConnection) -> list[Migration]:
             (`earlier_migrations`); nothing is changed then.
         NewerSchema: If a newer calu migrated the database further than this one can
             (`newer_migrations`); nothing is changed then.
+        DatabaseInUse: If migration `OLDEST_USABLE_SCHEMA` is still to be applied to a database
+            on which sessions or servers run; nothing is changed then. A migration that only
+            adds something does not ask.
         psycopg.Error: If a migration fails; earlier migrations of this call stay applied.
     """
     if await earlier_migrations(conn):
         raise EarlierSchema(EARLIER_SCHEMA)
     if await newer_migrations(conn):
         raise NewerSchema(NEWER_SCHEMA)
+    recorded = await _recorded_migrations(conn)
+    if recorded and OLDEST_USABLE_SCHEMA not in recorded:
+        await _refuse_while_in_use(conn)
     await conn.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations ("
         " version integer PRIMARY KEY,"

@@ -151,8 +151,10 @@ async def test_migration_23_renames_the_conversation_id_and_keeps_everything_els
         ids: list[str] = []
         for conversation in ("conv-1", "conv-1", "conv-2", None):
             cur = await conn.execute(
-                "INSERT INTO sessions (host_id, os_user, directory, pid, claude_session_id)"
-                " VALUES ((SELECT id FROM hosts), 'ada', '/w', 1, %s) RETURNING id::text",
+                "INSERT INTO sessions"
+                " (host_id, os_user, directory, pid, claude_session_id, last_seen)"
+                " VALUES ((SELECT id FROM hosts), 'ada', '/w', 1, %s, now() - interval '1 hour')"
+                " RETURNING id::text",
                 (conversation,),
             )
             ids += [row[0] for row in await cur.fetchall()]
@@ -169,7 +171,9 @@ async def test_migration_23_renames_the_conversation_id_and_keeps_everything_els
         functions = await (await conn.execute(FUNCTIONS_IN_THE_CATALOG)).fetchall()
         columns = await (await conn.execute(COLUMN_GRANTS)).fetchall()
 
-        assert [m.version for m in await migrate(conn)] == [m.version for m in shipped[22:]]
+        with monkeypatch.context() as only:
+            only.setattr(connection, "migrations", lambda: shipped[:23])
+            assert [m.version for m in await migrate(conn)] == [23]
 
         cur = await conn.execute("SELECT id::text, conversation_id FROM sessions")
         assert dict(await cur.fetchall()) == dict(
@@ -187,7 +191,7 @@ async def test_migration_23_renames_the_conversation_id_and_keeps_everything_els
             "   AND pronamespace = 'public'::regnamespace AND prokind = 'f'"
             " UNION ALL SELECT indexname FROM pg_indexes WHERE indexdef LIKE '%claude_session%'"
             " UNION ALL SELECT description FROM pg_description"
-            "            WHERE description LIKE '%claude_session%'"
+            "            WHERE description ~* 'claude(_|''s | )session'"
         )
         assert await cur.fetchall() == []
 
@@ -213,6 +217,57 @@ async def test_migration_23_renames_the_conversation_id_and_keeps_everything_els
         await conn.execute("SET ROLE calu_session")
         cur = await conn.execute("SELECT id::text FROM sessions")
         assert {row[0] for row in await cur.fetchall()} == {ids[0], ids[1]}
+    finally:
+        await conn.close()
+
+
+@pytest.mark.parametrize("runs", ["session", "server", "ended"])
+async def test_a_migration_that_renames_waits_until_nothing_runs(
+    db_url: str, monkeypatch: pytest.MonkeyPatch, runs: str
+) -> None:
+    """A running session of the calu before would fail at its next statement. A session or
+    server that has ended or gives no sign of life any more does not hold the migration up."""
+    shipped = migrations()
+    conn = await connect(db_url)
+    try:
+        with monkeypatch.context() as before:
+            before.setattr(connection, "migrations", lambda: shipped[:22])
+            await migrate(conn)
+        await conn.execute("INSERT INTO hosts (hostname) VALUES ('buildbox')")
+        await conn.execute(
+            "INSERT INTO sessions (host_id, os_user, directory, pid, last_seen, ended_at)"
+            " VALUES ((SELECT id FROM hosts), 'ada', '/w', 1, now() - interval '1 hour', NULL),"
+            "        ((SELECT id FROM hosts), 'ada', '/w', 1, now(), now())"
+        )
+        if runs == "session":
+            await conn.execute(
+                "INSERT INTO sessions (host_id, os_user, directory, pid)"
+                " VALUES ((SELECT id FROM hosts), 'ada', '/w', 1)"
+            )
+        if runs == "server":
+            await conn.execute(
+                "INSERT INTO servers (hostname, os_user, pid) VALUES ('buildbox', 'ada', 1)"
+            )
+        if runs == "ended":
+            assert 23 in [m.version for m in await migrate(conn)]
+            return
+        expected = "1 session.* and 0 " if runs == "session" else "0 session.* and 1 "
+        with pytest.raises(connection.DatabaseInUse, match=expected):
+            await migrate(conn)
+        assert max(await applied_versions(conn)) == 22
+    finally:
+        await conn.close()
+
+
+async def test_a_database_of_the_replaced_migrations_is_not_usable(db_url: str) -> None:
+    """Those had a version 23 too, so the number alone does not say that the schema fits."""
+    conn = await connect(db_url)
+    try:
+        await migrate(conn)
+        await connection.require_usable_schema(conn)
+        await conn.execute("UPDATE schema_migrations SET name = '0023_old.sql' WHERE version = 23")
+        with pytest.raises(connection.OlderSchema, match="calu db reset"):
+            await connection.require_usable_schema(conn)
     finally:
         await conn.close()
 

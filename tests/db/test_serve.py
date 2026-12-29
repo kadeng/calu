@@ -21,6 +21,7 @@ from calu.db import ConnectionSource, Db, connect
 from calu.db.connection import OlderSchema
 from calu.harness.adapters.fake.harness import FakeHarness
 from calu.protocol.client import connect as connect_client
+from calu.run import RunOptions, run_from
 from calu.serve import ServeOptions, Server, os_user
 from calu.session_requests import NoServer, SessionRequest
 from calu.testing import fake_models
@@ -118,6 +119,25 @@ async def test_a_server_refuses_a_database_that_has_to_be_migrated_first(
         await server.run()
     async with owner_db(db_url) as owner:
         assert await owner.all("SELECT id FROM servers") == [], "it recorded no server"
+
+
+async def test_calu_run_refuses_a_database_that_has_to_be_migrated_first(
+    db_url: str, tmp_path: Path
+):
+    """The session would otherwise run, and its conversation could never be resumed, because
+    its id was not stored."""
+    session_url = await prepare(db_url, tmp_path)
+    await back_to_schema_22(db_url)
+    with pytest.raises(OlderSchema, match="calu db migrate"):
+        await run_from(
+            ConnectionSource(session_url),
+            set(),
+            RunOptions(workspace=tmp_path),
+            harness=FakeHarness.from_script(SCRIPT),
+            checker_models=fake_models(),
+        )
+    async with owner_db(db_url) as owner:
+        assert await owner.all("SELECT id FROM sessions") == []
 
 
 async def test_a_server_starts_without_a_migration_that_only_adds_something(

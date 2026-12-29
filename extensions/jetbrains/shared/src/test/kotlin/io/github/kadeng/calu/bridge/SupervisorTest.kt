@@ -55,7 +55,7 @@ class SupervisorTest {
         var unlocked = false
         return ScriptedHandler { _, method, params ->
             when (method) {
-                "ide.initialize" -> buildJsonObject { put("bridge_version", JsonPrimitive("9.9")); put("protocol_version", JsonPrimitive(1)) }
+                "ide.initialize" -> buildJsonObject { put("bridge_version", JsonPrimitive("9.9")); put("protocol_version", JsonPrimitive(2)) }
                 "ide.unlock" -> if (params.str("password") == "secret") {
                     unlocked = true
                     buildJsonObject { put("unlocked", JsonArray(listOf(JsonPrimitive("user")))); put("reading", JsonPrimitive(true)); put("changing", JsonPrimitive(true)) }

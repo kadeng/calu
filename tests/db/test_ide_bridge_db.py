@@ -41,13 +41,12 @@ def own_runtime_directory(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
 async def test_the_bridge_says_that_an_older_database_has_to_be_migrated(
     db_url: str, tmp_path: Path, store: CredentialStore
 ):
-    """The editors and the phone show this sentence, not the name of a missing column."""
+    """The editors and the phone show what to do, and not only the name of a missing column."""
     store.save("user", await prepare(db_url, tmp_path), None)
     await back_to_schema_22(db_url)
     async with bridged(tmp_path, store) as editor:
-        with pytest.raises(Failed, match="run `calu db migrate`") as refused:
+        with pytest.raises(Failed, match="run `calu db migrate`"):
             await editor.request("ide.sessions")
-    assert "conversation_id" not in refused.value.message
 
 
 async def test_the_bridge_keeps_its_connection_between_requests(

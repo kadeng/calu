@@ -84,6 +84,7 @@ from calu.db import (
     LoginRefused,
     Notifier,
 )
+from calu.db.connection import require_usable_schema
 from calu.db.notify import ARC_CHANGED, ARC_MESSAGE
 from calu.harness import registry as harness_registry
 from calu.harness.api import Fork, Harness, SessionSpec
@@ -1030,6 +1031,7 @@ async def run_session(
 
     Raises:
         psycopg.Error: If the database cannot be reached at the start or rejects the login.
+        OlderSchema: If the database has to be migrated first.
     """
     hidden = keys.load(database_keys or {})
     asuser.hide(hidden)
@@ -1087,9 +1089,13 @@ async def run_from(
         psycopg.Error: If the database cannot be reached at the start or rejects the login,
             and also on database errors while choosing the project, reading the conversation
             to continue or reading its fork point.
+        OlderSchema: If the database has to be migrated first (`require_usable_schema`).
     """
-    db = Db(await source.open(), source=source)
+    conn = await source.open()
+    db = Db(conn, source=source)
     try:
+        # Without it a session would run, and its conversation could never be resumed.
+        await require_usable_schema(conn)
         notifier = Notifier(await source.open(), source=source)
         try:
             return await _run(

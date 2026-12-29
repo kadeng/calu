@@ -690,7 +690,7 @@ class Console:
                 result = await self.client.request("session.list", {})
                 for session in result.get("sessions", []):
                     say(
-                        f"{session['conversation_id'] or '(no id)'}  {session['state']}  "
+                        f"{session.get('conversation_id') or '(no id)'}  {session['state']}  "
                         f"{session['started_at']}  {session['first_input']}",
                         flush=True,
                     )

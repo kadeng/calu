@@ -505,7 +505,9 @@ class Relay:
         try:
             params = RelayStartParams.model_validate(raw)
         except ValidationError as exc:
-            await _error(connection, request_id, -32602, "invalid params", json.loads(exc.json()))
+            errors = json.loads(exc.json(include_context=False))
+            said = f"invalid params: {errors[0]['msg']}"
+            await _error(connection, request_id, -32602, said, errors)
             return
         try:
             session_id = await self.sessions.relay_start(peer.sha, peer.label, params)

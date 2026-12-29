@@ -60,7 +60,7 @@ class ChatActionsTest {
         val inner = if (method == "session.call") params.str("method").orEmpty() else method
         requests.add(inner to (if (method == "session.call") params.obj("params") ?: EMPTY_OBJECT else params))
         val answer: JsonElement = when (inner) {
-            "ide.initialize" -> jo("bridge_version" to "9.9", "protocol_version" to 1)
+            "ide.initialize" -> jo("bridge_version" to "9.9", "protocol_version" to 2)
             "ide.status" -> jo("findings" to emptyList<Any>(), "locked" to false)
             "ide.sessions" -> jo(
                 "running" to listOf(

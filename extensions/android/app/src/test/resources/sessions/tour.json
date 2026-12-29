@@ -1515,7 +1515,7 @@
    "core_version": "0.1.0",
    "last_seq": 201,
    "project": "project",
-   "protocol_version": 1,
+   "protocol_version": 2,
    "workspace": "/home/dev/project"
   },
   "session_id": "23708ef3-e187-46a2-9dbe-f4033be4e832",

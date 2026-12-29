@@ -361,6 +361,10 @@ async def test_a_client_reads_the_recorded_conversation(tmp_path: Path):
             assert history["turns"][0]["user_inputs"] == ["the earlier request"]
             assert history["steps"][0]["tool_input"] == {"command": "ls"}
             assert history["steps"][0]["result_summary"] == "a.py"
+            # A client of protocol version 1. Without the refusal it would get the history of
+            # the running session in place of the one it names.
+            with pytest.raises(RequestFailed, match="update the client"):
+                await protocol.request("session.history", {"claude_session_id": "claude-old"})
 
 
 async def test_the_history_of_the_running_session_needs_no_id(tmp_path: Path):

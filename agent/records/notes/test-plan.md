@@ -4185,3 +4185,34 @@ The first version counted only the bytes of the bridge. The pane's replay comes 
 bridge's answer, so the app could still have closed a working connection. A review of the diff found it, no test did.
 
 Not tried: a real phone, a real slow network, a replay of 31 MB over the emulator, Android's energy management.
+
+**Correction, the same evening:** the SSH box runs a copy of calu that `sshbox-install` puts there, not the checkout. In the end-to-end runs above
+that copy was a day old, so they tested the new app with the old pane and the old ping timeout. The run in CG has both parts new. Install the box
+again before a run that should test the server.
+
+## CG. The rename of `claude_session_id`, and its review (2026-12-29, Q38, requirement 162)
+
+Branch `feature/conversation-id`, design in `conversation-id-rename.md`.
+
+| Layer | Result |
+|---|---|
+| Unit / database | 6,513 / 423 |
+| Browser, without and with the database (the second part not in parallel: that breaks it) | 78 / 31 |
+| VSCode extension and pane / PyCharm plugin, shared part / app, JVM | 765 / 538 / 241 |
+| Upgrade of the SSH box: two databases at version 22 with 114 and 77 sessions | migrated in seconds, no session lost |
+| **The old app 0.5.1, end to end, against the new server** without a password | passed, 9 tests; continuing an ended conversation is not among them |
+
+**Gemini Neon reviewed the branch** (high, read only, through `agy`) and reported twelve findings. None concerns the functions, grants or policies of
+the migration. These were checked in the code and fixed:
+
+1. `session.history` and `relay.start` ignored the old name. An old client got the history of the running session in place of the one it named.
+2. `calu run` started on a database that was not migrated, and the conversation's id was lost. `calu web` started too. Both refuse now.
+3. The upgrade offers `calu setup` with "yes" as the default, which migrates under running sessions. The migration now refuses while any run.
+4. The advice to migrate hid the database's own message, also when the migration itself failed. It is quoted now.
+5. The check of the version accepted a database of the replaced migrations, which had a version 23 too.
+6. A comment in the database, `/sessions` of the line client with an older session, versions in test data, and a test that the next migration would have
+   broken.
+
+Left as they are: an old line client, an old terminal client or an open page of the old web interface that says "Start" on a stopped session gets a new
+conversation and does not resume the old one (reload or upgrade it); PyCharm and the app do not show that the versions differ; the
+full-screen clients show the database's own error.

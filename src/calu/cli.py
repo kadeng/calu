@@ -123,7 +123,13 @@ from calu.db import Db, EarlierSchema, LoginRefused, migrate, renumber
 from calu.db import local as local_db
 from calu.db import place as db_place
 from calu.db import rds as rds_auth
-from calu.db.connection import older_schema_hint, open_stored
+from calu.db.connection import (
+    DatabaseInUse,
+    OlderSchema,
+    older_schema_hint,
+    open_stored,
+    require_usable_schema,
+)
 from calu.db.target import (
     DockerBlock,
     PasswordAuth,
@@ -6005,6 +6011,7 @@ def cmd_web(args: argparse.Namespace, store: CredentialStore) -> None:
             `--tls-cert`/`--tls-key` cannot be used (`_tls_files`), no web password was
             chosen where one is needed (or its file cannot be read), the `calu serve` that
             started this process ended meanwhile, or `--sudo` cannot run calu again.
+        OlderSchema: If the database has to be migrated first (`require_usable_schema`).
         psycopg.Error: On database errors.
     """
     try:
@@ -6068,8 +6075,10 @@ def cmd_web(args: argparse.Namespace, store: CredentialStore) -> None:
         sockets = _web_sockets(args.port)
         # A connection the database closed (a restart, a failover, an idle timeout) is opened
         # again, so the server outlives the database's restarts.
-        db = ReopeningDb(await open_stored(url.decode()), lambda: open_stored(url.decode()))
+        conn = await open_stored(url.decode())
+        db = ReopeningDb(conn, lambda: open_stored(url.decode()))
         try:
+            await require_usable_schema(conn)
             values = await admin.settings(db)
             web_values = values.get("web") or {}
             template = str(web_values.get("git_url_template") or "")
@@ -9717,12 +9726,12 @@ def _error_text(exc: Exception) -> str:
     Returns:
         For a wrong password of a stored credential, a sentence that names the credential
         (the exception itself carries only the credential's name); for a password the
-        database refused, the server's own sentence once; for a `CliError` or an `AdminError` its
-        message; for a text where the database expects an id, a sentence that says so; for a
-        table, a column or a function the database lacks, the advice to migrate it
-        (`older_schema_hint`); else "<type name>: <message>".
+        database refused, the server's own sentence once; for a `CliError`, an `AdminError`, an
+        `OlderSchema` or a `DatabaseInUse` its message; for a text where the database expects
+        an id, a sentence that says so; for a table, a column or a function the database lacks,
+        the advice to migrate it (`older_schema_hint`); else "<type name>: <message>".
     """
-    if isinstance(exc, CliError | admin.AdminError):
+    if isinstance(exc, CliError | admin.AdminError | OlderSchema | DatabaseInUse):
         return str(exc)  # written for the user; the type name would only be noise
     if hint := older_schema_hint(exc):
         return hint
@@ -9760,9 +9769,9 @@ def _logged(
     - Runs the command's handler, with all of its side effects.
     - Writes an unexpected error to the log file with its traceback, and to stderr as one
       line. For a table, column or function the database lacks, that line is the advice to
-      migrate it (`older_schema_hint`). A reported error (`CliError`, `CredentialError`) goes
-      to the log file and to stderr as one line, without a traceback. Ctrl-C ends the command
-      with one line, too.
+      migrate it (`older_schema_hint`). A reported error (`CliError`, `CredentialError`,
+      `OlderSchema`) goes to the log file and to stderr as one line, without a traceback.
+      Ctrl-C ends the command with one line, too.
 
     Args:
         name: The command's name, which names the log file.
@@ -9787,7 +9796,7 @@ def _logged(
         _log.info("calu %s: interrupted", name)
         print("calu: interrupted", file=sys.stderr)
         return 130
-    except (CliError, CredentialError) as exc:
+    except (CliError, CredentialError, OlderSchema) as exc:
         # Errors calu reports on purpose: their text is the whole message, and it is not
         # cut, because it may end with the command to run next (the install hint of --sudo).
         text = _error_text(exc) if isinstance(exc, WrongPassword) else str(exc)

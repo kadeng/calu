@@ -8,6 +8,7 @@ ALTER TABLE public.sessions RENAME COLUMN claude_session_id TO conversation_id;
 ALTER TABLE public.session_requests RENAME COLUMN claude_session_id TO conversation_id;
 ALTER INDEX public.sessions_claude_session RENAME TO sessions_conversation;
 
+COMMENT ON COLUMN public.sessions.forked_from IS 'conversation_id of the conversation this session is a fork of; NULL if it is none';
 COMMENT ON COLUMN public.session_requests.kind IS 'new: a new conversation; resume: continue conversation_id (with fork_before_turn: branch off before that turn); fork: continue a copy of conversation_id';
 
 -- Replaced in place, not dropped: the policies `session_reads` of chat_summaries, sessions,

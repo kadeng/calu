@@ -155,7 +155,7 @@ def main() -> None:
         if method == "ide.initialize":
             return {
                 "bridge_version": "0.0-fake",
-                "protocol_version": 1,
+                "protocol_version": 2,
                 "workspace": args.cwd,
                 "capabilities": ["cwd"],
             }

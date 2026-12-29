@@ -503,6 +503,7 @@ def create_app(
             psycopg.DataError: _unstorable,
             psycopg.errors.UndefinedTable: _schema_too_old,
             psycopg.errors.UndefinedColumn: _schema_too_old,
+            psycopg.errors.UndefinedFunction: _schema_too_old,
             404: _no_such_page,
         },
     )
@@ -3266,11 +3267,11 @@ async def _unstorable(request: Request, exc: Exception) -> Response:
 
 
 async def _schema_too_old(request: Request, exc: Exception) -> Response:
-    """Answer a request whose statement named a table or column the database does not have.
+    """Answer a request whose statement named something the database does not have.
 
-    Registered for `psycopg.errors.UndefinedTable` and `psycopg.errors.UndefinedColumn`: the
-    database was set up by an older calu, and its schema lacks what this version reads. The
-    operator is told how to bring it up to date instead of seeing a bare status 500.
+    Registered for `psycopg.errors.UndefinedTable`, `UndefinedColumn` and `UndefinedFunction`:
+    usually the database was set up by an older calu, and its schema lacks what this version
+    uses. The operator is told how to bring it up to date instead of seeing a bare status 500.
 
     Args:
         request: The request.

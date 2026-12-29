@@ -206,6 +206,11 @@ async def test_relay_start_asks_the_server_and_names_the_session(tmp_path: Path)
         _hello, result = await relay_call(it.relay.address, TOKEN, "relay.start", params)
         assert result == {"calu_session_id": SESSION_ID}
         assert it.server.started[0].directory == "/srv/project"
+        # A client of protocol version 1 names the conversation by the old name.
+        old = {"kind": "fork", "directory": "/srv/project", "claude_session_id": "abc"}
+        with pytest.raises(RequestFailed, match="update the client"):
+            await relay_call(it.relay.address, TOKEN, "relay.start", old)
+        assert len(it.server.started) == 1
         it.server.refuse = "/nowhere is not a directory on box"
         with pytest.raises(RequestFailed) as refused:
             await relay_call(it.relay.address, TOKEN, "relay.start", {"directory": "/nowhere"})

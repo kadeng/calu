@@ -590,8 +590,9 @@ def test_a_password_the_database_refuses_is_said_once(capsys: pytest.CaptureFixt
 
 def test_a_missing_column_is_the_advice_to_migrate_and_other_errors_stay() -> None:
     missing = psycopg.errors.UndefinedColumn('column "conversation_id" does not exist')
-    assert "run `calu db migrate`" in cli._error_text(missing)
-    assert "conversation_id" not in cli._error_text(missing)
+    said = cli._error_text(missing)
+    assert "run `calu db migrate`" in said
+    assert 'column "conversation_id" does not exist' in said, "another cause stays visible"
     broken = psycopg.errors.CheckViolation("a check failed")
     assert cli._error_text(broken) == "CheckViolation: a check failed"
 
