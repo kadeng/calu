@@ -142,7 +142,7 @@ from calu.defaults.instructions import (
 )
 from calu.evals.cases import case_line, cases_to_yaml
 from calu.harness.adapters.claude import wizard
-from calu.honesty import GitError, content_ids, resolve_commit
+from calu.honesty import GitError, content_ids, is_clean_checkout, resolve_commit, run_git
 from calu.ide import serve_ide
 from calu.launch import LAUNCH_ENV, LaunchError, RunAs, claude_path, launcher_path
 from calu.localsocket import check_socket_path
@@ -182,7 +182,7 @@ from calu.setup import (
     setup_database,
     user_login,
 )
-from calu.store import trust
+from calu.store import open_honesty, trust
 from calu.store.projects import register_directory
 from calu.tui import start as tui_start
 
@@ -7570,9 +7570,11 @@ def _honesty_trust(args: argparse.Namespace, store: CredentialStore) -> None:
                                                  `check` and `review`) longer than N days ago
 
     `trust` records the source `user` and the OS user name; it replaces a weaker record
-    (`check`, `review`) of the same commit or content. `prune` never removes a `user` record.
-    Names are resolved with git in the current directory; the database is not asked whether
-    the commit exists anywhere.
+    (`check`, `review`) of the same commit or content. When `trust REV` certifies the HEAD
+    of a clean git checkout (no modified, staged, deleted or untracked files), it also
+    clears that checkout's stored open honesty marks and units to judge again in
+    `open_honesty`. `prune` never removes a `user` record. Names are resolved with git in
+    the current directory; the database is not asked whether the commit exists anywhere.
 
     The commands use the user login: a `user` certification made here rests on the user
     password (or, without one, on the protection of the credential store). `trust`,
@@ -7715,9 +7717,18 @@ def _honesty_trust(args: argparse.Namespace, store: CredentialStore) -> None:
             commit = resolve_commit(here, args.target)
         except GitError as exc:
             raise CliError(str(exc)) from exc
+        clean_checkout: str | None = None
+        if is_clean_checkout(here, commit.commit_id):
+            try:
+                top = Path(
+                    os.fsdecode(run_git(here, ["rev-parse", "--show-toplevel"])).rstrip("\n")
+                ).resolve()
+                clean_checkout = f"{socket.gethostname()}:{top}"
+            except GitError:
+                clean_checkout = None
 
         async def certify(db: Db) -> str:
-            """Record the commit as trusted.
+            """Record the commit as trusted, clearing stored open items for a clean checkout.
 
             Args:
                 db: The connection.
@@ -7728,6 +7739,8 @@ def _honesty_trust(args: argparse.Namespace, store: CredentialStore) -> None:
             added = await trust.certify_commit(
                 db, commit.commit_id, commit.tree_id, "user", _os_user(), note
             )
+            if clean_checkout is not None:
+                await open_honesty.clear_checkout(db, clean_checkout)
             state = "trusted" if added else "was trusted by a user already"
             return f"commit {commit.short} ({args.target}): {state}"
 

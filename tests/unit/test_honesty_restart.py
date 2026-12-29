@@ -252,3 +252,118 @@ async def test_two_sessions_in_one_checkout_keep_each_others_items() -> None:
     await store.change_open_honesty("other:/p", [first], [])
     await store.change_open_honesty("host:/p", [], [row])
     assert list((await store.open_honesty("host:/p")).values()) == [second]
+
+
+async def test_trust_on_clean_checkout_clears_dishonest_and_recheck_marks_and_persists(
+    repo: Path,
+) -> None:
+    """Trusting HEAD of a clean git checkout clears open dishonest marks, 'To judge again'
+    (`recheck`) marks, `review_required`, and persisted `open_honesty` rows — even when HEAD
+    was already trusted by a user before — and stays clean after a restart."""
+    session, rec, store = await session_after(repo)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        session.honesty._open("src/parser.py", "fields", "returns unsorted", "checker")
+        session.honesty.add_recheck(
+            "src/parser.py:fields", "def fields()", "def fields(strict)", [("README", "")]
+        )
+        session.honesty.review_required = True
+        await session.announce_honesty()
+        assert not (await session.honesty_snapshot()).clean
+        assert len(store.open_items) == 2
+
+        await session.trust(client="tester")
+        snap = await session.honesty_snapshot()
+        assert snap.clean
+        assert session.honesty.open_marks == []
+        assert session.honesty.recheck == []
+        assert not session.honesty.review_required
+        assert store.open_items == {}
+        assert "cleared 1 mark(s) and 1 unit(s) to judge again" in logs(rec)
+        await session.stop()
+
+    # After a restart, nothing comes back from `open_honesty`.
+    session2, rec2, _store2 = await session_after(repo, store)
+    async with anyio.create_task_group() as tg:
+        await session2.start(tg)
+        assert (await session2.honesty_snapshot()).clean
+        assert session2.honesty.open_marks == [] and session2.honesty.recheck == []
+        assert "were left in" not in logs(rec2)
+        await session2.stop()
+
+
+async def test_trust_on_dirty_checkout_keeps_dishonest_and_recheck_marks(repo: Path) -> None:
+    """Confounder: trusting HEAD while the git checkout is dirty does not clear open marks
+    or 'To judge again' (`recheck`) units."""
+    store = await leave_a_marked_caller(repo)
+    assert len(store.open_items) == 2
+    session, _rec, after = await session_after(repo, store)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        assert marked(session) == {"main"} and len(session.honesty.recheck) == 1
+        await session.trust(client="tester")
+        assert marked(session) == {"main"} and len(session.honesty.recheck) == 1
+        assert len(after.open_items) == 2
+        await session.stop()
+
+
+async def test_external_trust_of_clean_checkout_clears_marks_without_wiping_manual_marks(
+    repo: Path,
+) -> None:
+    """When an external certification (`calu honesty trust`) makes a clean checkout's HEAD
+    trusted by a user, the running session clears its open marks and recheck units. Once HEAD
+    is already trusted by a user, later `trust_changed` notices do not wipe a manual mark."""
+    session, _rec, store = await session_on(repo, [[]], trusted=False)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        session.honesty._open("src/parser.py", "fields", "wrong", "checker")
+        session.honesty.add_recheck("src/parser.py:fields", "old", "new", [("README", "")])
+        await session.announce_honesty()
+        assert not (await session.honesty_snapshot()).clean
+        assert len(store.open_items) == 2
+
+        head = git(repo, "rev-parse", "HEAD")
+        await store.certify_commit(head, git(repo, "rev-parse", "HEAD^{tree}"), "user", "op")
+        session.trust_changed()
+        snap = await session.honesty_snapshot()
+        assert snap.clean
+        assert session.honesty.open_marks == []
+        assert session.honesty.recheck == []
+        assert store.open_items == {}
+
+        # Confounder: a manual mark on an already-trusted clean checkout survives later
+        # `trust_changed` notifications.
+        await session.mark_by_hand("README", "", "still wrong", "tester")
+        session.trust_changed()
+        assert not (await session.honesty_snapshot()).clean
+        assert [m.path for m in session.honesty.open_marks] == ["README"]
+        await session.stop()
+
+
+async def test_trust_of_clean_worktree_outside_scope_clears_its_stored_open_items(
+    repo: Path,
+) -> None:
+    """`/trust <worktree> HEAD` on a clean worktree outside the honesty scope deletes that
+    worktree's stored `open_honesty` rows without adding the worktree to the scope."""
+    import socket
+
+    tree = (repo / ".claude" / "worktrees" / "b").resolve()
+    git(repo, "worktree", "add", "-q", str(tree), "-b", "b")
+    session, _rec, store = await session_after(repo)
+    checkout_key = f"{socket.gethostname()}:{tree}"
+    await store.change_open_honesty(
+        checkout_key,
+        [
+            OpenItem("src/parser.py", "fields", "wrong", "checker", "2026-12-24T10:00:00+00:00"),
+            OpenItem("README", "", cause="src/parser.py:fields", before="old", after="new"),
+        ],
+        [],
+    )
+    assert len(await store.open_honesty(checkout_key)) == 2
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        assert tree not in session._states  # pyright: ignore[reportPrivateUsage]
+        await session.trust("HEAD", client="tester", checkout="b")
+        assert await store.open_honesty(checkout_key) == {}
+        assert tree not in session._states  # pyright: ignore[reportPrivateUsage]
+        await session.stop()

@@ -836,6 +836,112 @@ def test_a_commit_that_only_deletes_may_be_certified(repo: Path) -> None:
     assert state.uncertified(new.commit_id) == ""
 
 
+def test_certification_refuses_pending_recheck_units(repo: Path) -> None:
+    """A commit cannot be certified while units still have to be judged again."""
+    state = trusted_state(repo)
+    assert checked_write(state, "README", "# edited\n")
+    new = commit(repo, "edited")
+    state.add_recheck("src/parser.py:fields", "old", "new", [("README", "")])
+    assert state.uncertified(new.commit_id) == "1 unit(s) have to be judged again"
+    state.recheck.clear()
+    assert state.uncertified(new.commit_id) == ""
+
+
+def test_certification_skips_non_text_blobs_and_refuses_unverified_text(repo: Path) -> None:
+    """Non-text binary blobs do not block certification, matching `unreviewed()`.
+
+    Confounders: an unverified text file and a `#!` script containing a NUL byte (which
+    `not_text` treats as text) still fail certification.
+    """
+    state = trusted_state(repo)
+    binary = repo / "data.bin"
+    binary.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+    assert state.snapshot().clean
+    new = commit(repo, "add binary")
+    verdict = state.certification(new.commit_id)
+    assert verdict.problem == "" and verdict.source == "user"
+    # Even when the working file differs from the committed binary blob, the committed blob
+    # itself is probed via git and skipped as non-text.
+    binary.unlink()
+    assert state.certification(new.commit_id).problem == ""
+
+    # Confounder: a script starting with `#!` counts as text even with a NUL byte.
+    (repo / "run.sh").write_bytes(b"#!/bin/sh\necho hi\x00\n")
+    with_script = commit(repo, "add script")
+    assert state.uncertified(with_script.commit_id) == (
+        "1 file(s) of the commit are not verified: run.sh"
+    )
+
+
+def test_is_clean_checkout_and_trust_clean_checkout(repo: Path) -> None:
+    """`is_clean_checkout` distinguishes clean, dirty, untracked and excluded trees, and
+    `trust_clean_checkout` clears marks, recheck units, settled contents and review_required
+    only for tracked files on a clean checkout at HEAD."""
+    from calu.honesty import ExcludedFiles, is_clean_checkout
+
+    first = head(repo).commit_id
+    (repo / "README").write_text("# second\n", encoding="utf-8")
+    second = commit(repo, "second").commit_id
+
+    assert is_clean_checkout(repo, second)
+    assert not is_clean_checkout(repo, first), "ancestor is not HEAD"
+    assert not is_clean_checkout(repo, "HEAD"), "not a full commit id"
+
+    # Untracked file under an excluded directory does not make the checkout dirty;
+    # an untracked symlink at the root pointing into that directory still makes it dirty.
+    traces = repo / "agent" / "traces"
+    traces.mkdir(parents=True)
+    (traces / "session_001.md").write_text("trace\n", encoding="utf-8")
+    assert not is_clean_checkout(repo, second)
+    assert is_clean_checkout(repo, second, excluded=("agent/traces",), workspace=repo)
+    link = repo / "escape_link"
+    link.symlink_to(traces / "session_001.md")
+    assert not is_clean_checkout(repo, second, excluded=("agent/traces",), workspace=repo)
+    link.unlink()
+
+    # Git-ignored file does not make the checkout dirty.
+    (repo / ".gitignore").write_text("build/\n", encoding="utf-8")
+    third = commit(repo, "ignore build").commit_id
+    (repo / "build").mkdir()
+    (repo / "build" / "gen.py").write_text("x = 1\n", encoding="utf-8")
+    assert is_clean_checkout(repo, third, excluded=("agent/traces",), workspace=repo)
+
+    # Set up marks, recheck units, settled entries and review_required on tracked files,
+    # plus a confounder mark on a watched git-ignored file not in HEAD.
+    state = HonestyState(repo, max_open_marks=1)
+    state.excluded = ("agent/traces",)
+    state.excluded_files = ExcludedFiles.of((), (), hidden=True, ignored=False)
+    state.baseline = trusted(head(repo))
+    state.watch("build/gen.py")
+    state.record(
+        [dirty("README", "top", "wrong"), dirty("build/gen.py", "", "ignored mark")],
+        [],
+        "checker",
+    )
+    state.add_recheck("README:top", "old", "new", [("README", "")])
+    state.settled["README"] = "0" * 64
+    state._moved["README"] = "0" * 64  # pyright: ignore[reportPrivateUsage]
+    assert state.review_required
+
+    # Confounder 1: dirty working tree -> nothing cleared.
+    (repo / "README").write_text("# dirty\n", encoding="utf-8")
+    assert state.trust_clean_checkout(third, "tester (trusted commit)") == (0, 0)
+    assert len(state.open_marks) == 2 and len(state.recheck) == 1
+    (repo / "README").write_text("# second\n", encoding="utf-8")
+
+    # Confounder 2: trusting an ancestor commit -> nothing cleared.
+    assert state.trust_clean_checkout(second, "tester (trusted commit)") == (0, 0)
+    assert len(state.open_marks) == 2 and len(state.recheck) == 1
+
+    # Clean checkout at HEAD -> clears tracked mark, recheck, settled and review_required,
+    # while keeping the mark on the ignored file not in HEAD.
+    assert state.trust_clean_checkout(third, "tester (trusted commit)") == (1, 1)
+    assert [mark.path for mark in state.open_marks] == ["build/gen.py"]
+    assert state.recheck == []
+    assert "README" not in state.settled and "README" not in state._moved  # pyright: ignore[reportPrivateUsage]
+    assert not state.review_required
+
+
 def test_the_judged_texts_of_deleted_files_are_known(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

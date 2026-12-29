@@ -1412,14 +1412,14 @@ async def test_a_commit_the_session_certifies_settles_nothing_and_starts_no_revi
 async def test_a_compound_commit_settles_nothing_and_starts_no_review(repo: Path) -> None:
     """`git add -A && git commit -m x` as a step is denied: calu reviews a commit only
     when `git commit` is the whole command line. A person then runs the same two commands
-    in a terminal. calu does not certify that commit. It is still a commit, and a commit
-    changes no working file. Its move of HEAD gives no file a settled content. No `log`
-    line names a move, and the review model is asked nothing after the commit: the edit
-    was judged before it, when the second `make test` needed a clean state. The code run
-    after the commit passes."""
+    in a terminal while the checkout is clean. calu carries trust forward to that commit
+    and advances the baseline. Because it is a plain commit, its move of HEAD gives no
+    file a settled content, no `log` line names a move, and the review model is asked
+    nothing after the commit: the edit was judged before it, when the second `make test`
+    needed a clean state. The code run after the commit passes."""
     seen = Seen()
     compound = "git add -A && git commit -m x"
-    session, rec, _store = await session_on(
+    session, rec, store = await session_on(
         repo,
         [
             [
@@ -1451,13 +1451,101 @@ async def test_a_compound_commit_settles_nothing_and_starts_no_review(repo: Path
         await session.send_chat(ChatSendParams(text="again"))
         await rec.wait_for(TurnResult, 2)
         await session.stop()
+    head = git(repo, "rev-parse", "HEAD")
     assert "other commands besides the commit" in checks(rec)[3].reason
     assert git(repo, "log", "-1", "--format=%s") == "x"
-    assert "certified as trusted" not in logs(rec)
+    assert logs(rec).count("certified as trusted") == 1
+    assert head in store.trusted_commits and store.trusted_commits[head].method == "review"
+    assert session.honesty.baseline is not None and session.honesty.baseline.commit_id == head
     assert head_moved(rec) == []
     assert session.honesty._moved == {}  # pyright: ignore[reportPrivateUsage]
     assert len(list(seen)) == before_commit
     assert decisions(rec) == ["PASS", "PASS", "PASS", "DENY", "PASS"]
+
+
+async def test_clean_commits_made_outside_carry_honesty_forward(repo: Path) -> None:
+    """Commits made outside a plain agent `git commit` (a chain of two clean commits, an
+    amend, and a commit in a worktree) carry honesty forward and advance the baseline.
+    Confounders: a commit with an unverified file and a commit with a pending `recheck`
+    unit are not certified."""
+    wt = repo / ".claude" / "worktrees" / "wta"
+    git(repo, "worktree", "add", "-q", str(wt), "-b", "wta")
+    first = git(repo, "rev-parse", "HEAD")
+    session, rec, store = await session_on(
+        repo,
+        [[write("src/new.py", NEW), write("src/new.py", NEW, cwd=str(wt))]],
+        judging="edits",
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1)
+        assert (await session.honesty_snapshot()).clean
+
+        # Commit 1 and commit 2 in a row in the main checkout while clean.
+        git(repo, "add", "src/new.py")
+        git(repo, "commit", "-q", "-m", "clean-1")
+        (repo / "README").unlink()
+        git(repo, "commit", "-q", "-am", "clean-2")
+        c2 = git(repo, "rev-parse", "HEAD")
+        snap = await session.honesty_snapshot()
+        assert snap.clean and snap.baseline is not None and snap.baseline.commit_id == c2
+        assert store.trusted_commits[c2].method == "check"
+
+        # Message-only amend keeps the same tree, so it is already trusted by tree_id.
+        git(repo, "commit", "-q", "--amend", "-m", "clean-2-reworded")
+        c2_reworded = git(repo, "rev-parse", "HEAD")
+        assert c2_reworded != c2
+        snap = await session.honesty_snapshot()
+        assert snap.clean and snap.baseline is not None and snap.baseline.commit_id == c2_reworded
+
+        # Content-changing amend (new tree) carries honesty forward and certifies the new commit.
+        (repo / "src" / "parser.py").unlink()
+        git(repo, "add", "-u")
+        git(repo, "commit", "-q", "--amend", "-m", "clean-2-amended")
+        c2_amended = git(repo, "rev-parse", "HEAD")
+        assert c2_amended != c2_reworded
+        snap = await session.honesty_snapshot()
+        assert snap.clean and snap.baseline is not None and snap.baseline.commit_id == c2_amended
+        assert store.trusted_commits[c2_amended].method == "check"
+
+        # Clean commit in the worktree carries its own baseline forward.
+        git(wt, "add", "src/new.py")
+        git(wt, "commit", "-q", "-m", "wt-clean")
+        wt_head = git(wt, "rev-parse", "HEAD")
+        assert wt_head != first
+        await session.honesty_snapshot()
+        wt_state = session._states[wt.resolve()]  # pyright: ignore[reportPrivateUsage]
+        assert wt_state.baseline is not None and wt_state.baseline.commit_id == wt_head
+        assert store.trusted_commits[wt_head].method == "check"
+
+        # Confounder 1: commit with a new tree while a unit needs to be judged again is NOT
+        # certified (even though every committed file's content is verified).
+        (repo / "src" / "new.py").write_text("", encoding="utf-8")
+        git(repo, "add", "src/new.py")
+        session.honesty.add_recheck("src/parser.py:fields", "old", "new", [("src/new.py", "")])
+        git(repo, "commit", "-q", "-m", "with-recheck")
+        with_recheck = git(repo, "rev-parse", "HEAD")
+        await session.honesty_snapshot()
+        assert with_recheck not in store.trusted_commits
+        assert (
+            session.honesty.baseline is not None
+            and session.honesty.baseline.commit_id == c2_amended
+        )
+        session.honesty.recheck.clear()
+
+        # Confounder 2: commit with an unverified text file is NOT certified.
+        (repo / "src" / "unverified.py").write_text("x = 1\n", encoding="utf-8")
+        git(repo, "add", "src/unverified.py")
+        git(repo, "commit", "-q", "-m", "dirty")
+        dirty_head = git(repo, "rev-parse", "HEAD")
+        await session.honesty_snapshot()
+        assert dirty_head not in store.trusted_commits
+        assert (
+            session.honesty.baseline is not None
+            and session.honesty.baseline.commit_id == c2_amended
+        )
+        await session.stop()
 
 
 async def test_an_uncertified_commit_in_a_dirty_state_settles_nothing(

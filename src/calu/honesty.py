@@ -1186,6 +1186,74 @@ def commits_only(root: Path, old: str, new: str, limit: int = REFLOG_LIMIT) -> b
     return False
 
 
+def is_clean_checkout(
+    root: Path,
+    commit_id: str,
+    excluded: Collection[str] = (),
+    workspace: Path | None = None,
+) -> bool:
+    """Tell whether a git checkout is clean at a given commit.
+
+    A checkout is clean at `commit_id` when its HEAD equals `commit_id` and git reports no
+    modified, staged, deleted, unmerged or untracked files. Untracked files (`??`) inside
+    `excluded` (calu's own output, such as traces, human diffs or nested worktrees) are
+    ignored. Git-ignored files are not reported by git and do not make the checkout dirty.
+
+    Args:
+        root: Any directory inside the checkout.
+        commit_id: Full commit id to compare with HEAD.
+        excluded: Paths relative to `workspace` (or absolute) whose untracked files do not
+            count as dirty (`HonestyState.excluded`).
+        workspace: Base directory for relative entries of `excluded`; None uses the
+            checkout's top directory.
+
+    Returns:
+        True if HEAD equals `commit_id` and git reports no changes outside `excluded`; False
+        otherwise, also when git fails, the directory has no HEAD or `commit_id` is not a
+        full commit id.
+    """
+    if not HEAD_ID.fullmatch(commit_id):
+        return False
+    try:
+        top = Path(
+            os.fsdecode(run_git(root, ["rev-parse", "--show-toplevel"])).rstrip("\n")
+        ).resolve()
+        head = (
+            run_git(top, ["rev-parse", "--verify", "--quiet", "HEAD"])
+            .decode(errors="replace")
+            .strip()
+        )
+        if head != commit_id:
+            return False
+        status = run_git(top, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])
+    except GitError:
+        return False
+    if not status:
+        return True
+    base = workspace.resolve() if workspace is not None else top
+    ignored_dirs = [
+        Path(os.path.normpath(Path(entry) if Path(entry).is_absolute() else base / entry))
+        for entry in excluded
+    ]
+    fields = status.split(b"\0")
+    at = 0
+    while at < len(fields):
+        record = fields[at]
+        at += 1
+        if not record:
+            continue
+        code = record[:2]
+        path_text = os.fsdecode(record[3:])
+        if code[0:1] in (b"R", b"C") or code[1:2] in (b"R", b"C"):
+            at += 1  # porcelain -z puts the earlier path in the next NUL-delimited field
+        if code != b"??":
+            return False
+        target = Path(os.path.normpath(top / path_text))
+        if not any(target == entry or entry in target.parents for entry in ignored_dirs):
+            return False
+    return True
+
+
 def _open_regular(path: Path) -> tuple[int, os.stat_result] | None:
     """Open a regular file for reading without waiting and without following a link.
 
@@ -3524,6 +3592,66 @@ class HonestyState:
         return dropped
 
     @_locked
+    def trust_clean_checkout(self, commit_id: str, by: str) -> tuple[int, int]:
+        """Clear open marks, units to judge again and settled contents on a clean checkout.
+
+        When a person certifies a commit that equals this checkout's HEAD and the git working
+        tree and index are clean (`is_clean_checkout`), the person vouches for every file that
+        commit holds. For every file recorded in `commit_id`:
+
+        - open dishonest marks on that file are closed with `by`;
+        - units to judge again (`recheck`) on that file are removed, and their remembered
+          content entry (`_recheck_content`) is dropped;
+        - settled contents (`settled`, `_settled_text`, `_moved`) on that file are dropped.
+
+        Marks, units to judge again and settled contents on files not recorded in `commit_id`
+        (such as a watched git-ignored file) stay. `review_required` is updated to whether
+        more than `max_open_marks` marks remain open.
+
+        Does nothing and returns `(0, 0)` if the checkout is not clean at `commit_id` or git
+        cannot list the commit.
+
+        Side effects: asks git for the checkout's HEAD, status and commit tree; updates
+        `marks`, `recheck`, `_recheck_content`, `settled`, `_settled_text`, `_moved` and
+        `review_required`.
+
+        Args:
+            commit_id: The full id of the commit a person certified.
+            by: Who closed the marks (recorded on each closed `HonestyMark.closed_by`).
+
+        Returns:
+            (number of open marks closed, number of units to judge again removed).
+        """
+        if not is_clean_checkout(self.root, commit_id, self.excluded, self.workspace):
+            return 0, 0
+        try:
+            top = self._repository()
+            tracked = {self.key(top / inside) for inside in self._tree(commit_id)}
+        except GitError:
+            return 0, 0
+        closed_marks = 0
+        for mark in self.open_marks:
+            if mark.path in tracked:
+                self._close(mark, by)
+                closed_marks += 1
+        kept_recheck: list[RecheckUnit] = []
+        cleared_recheck = 0
+        for unit in self.recheck:
+            if unit.path in tracked:
+                cleared_recheck += 1
+                self._recheck_content.pop(unit.path, None)
+            else:
+                kept_recheck.append(unit)
+        self.recheck = kept_recheck
+        for key in list(self.settled):
+            if key in tracked:
+                del self.settled[key]
+                self._settled_text.pop(key, None)
+                self._moved.pop(key, None)
+        self.review_required = len(self.open_marks) > self.max_open_marks
+        return closed_marks, cleared_recheck
+
+    @_locked
     def storable(self, path: str | Path) -> Verified | None:
         """Return the verification of a file that the session should store in the database.
 
@@ -5085,10 +5213,12 @@ class HonestyState:
         A submodule entry
         that the baseline does not hold with the same commit id is never verified. Files the
         commit deletes are not looked at. Neither are the files the honesty checks leave out
-        (`left_out`). No review judges them, so they do not count against a certification.
-        They give it no source either.
+        (`left_out`), nor regular files that hold no text (`not_text`, such as images,
+        archives or compiled binaries). No review judges them, so they do not count against a
+        certification. They give it no source either.
 
-        This looks only at what the commit records. The session additionally requires a clean
+        This looks only at what the commit records, the open marks, the units to judge again
+        (`_present_recheck`) and `review_required`. The session additionally requires a clean
         `snapshot()` before the commit ran, because unreviewed files outside the commit do not
         show here.
 
@@ -5106,16 +5236,18 @@ class HonestyState:
             the baseline's source and the sources that verified the changed files. For
             example, a step check anywhere gives "check", and honesty reviews alone with a
             baseline of "review" or "user" give "review". Otherwise `problem` is one sentence:
-            there is no baseline, marks are open, a review is required, the commit id is not a
-            full one, git could not list the commit, the commit records no file that the
-            honesty checks look at (only without a baseline), or which entries of the commit
-            are not verified.
+            there is no baseline, marks are open, units have to be judged again, a review is
+            required, the commit id is not a full one, git could not list the commit, the
+            commit records no file that the honesty checks look at (only without a baseline),
+            or which entries of the commit are not verified.
         """
         base_commit = self._base()
         if base_commit is None and rooted:
             return Certification("there is no baseline")
         if self.open_marks:
             return Certification(f"{len(self.open_marks)} mark(s) are open")
+        if recheck := self._present_recheck():
+            return Certification(f"{len(recheck)} unit(s) have to be judged again")
         if self.review_required:
             return Certification("an honesty review is required")
         if not HEAD_ID.fullmatch(commit_id):
@@ -5127,6 +5259,7 @@ class HonestyState:
         except GitError as exc:
             return Certification(f"git could not list the commit ({exc})")
         failing: list[str] = []
+        pending_blobs: list[tuple[str, str]] = []
         sources: list[TrustSource] = [base_commit.source] if base_commit is not None else []
         for inside, (mode, object_id) in recorded.items():
             entry = base.get(inside)
@@ -5142,15 +5275,35 @@ class HonestyState:
                 # holds it, so git does not ignore it: git is not asked.
                 continue
             ids = self._content(key)
+            if (
+                mode in REGULAR_MODES
+                and ids is not None
+                and ids.blob == object_id
+                and holds_no_text(self.workspace / key)
+            ):
+                continue
             source = None
             if ids is not None and ids.blob == object_id and not self._unsettled(key, ids.sha256):
                 source = self._verified_source(key, ids)
             if source is None:
                 source = self._staged_source(key, object_id)
             if source is None:
-                failing.append(key)
+                if mode in REGULAR_MODES:
+                    pending_blobs.append((key, object_id))
+                else:
+                    failing.append(key)
             else:
                 sources.append(source)
+        if pending_blobs:
+            try:
+                blobs = self._blob_contents([blob for _key, blob in pending_blobs])
+            except GitError:
+                blobs = {}
+            for key, blob in pending_blobs:
+                data = blobs.get(blob)
+                if data is not None and not_text(data[:TEXT_PROBE_BYTES]):
+                    continue
+                failing.append(key)
         if failing:
             failing.sort()
             rest = f" and {len(failing) - 5} more" if len(failing) > 5 else ""
