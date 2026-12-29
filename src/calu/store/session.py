@@ -266,11 +266,11 @@ class SessionStore(Protocol):
         """
         ...
 
-    async def set_claude_session(self, claude_session_id: str, model: str | None = None) -> None:
-        """Record Claude Code's own session id (and model) once it is known.
+    async def set_conversation(self, conversation_id: str, model: str | None = None) -> None:
+        """Record the conversation id (and model) once it is known.
 
         Args:
-            claude_session_id: The id Claude Code reports.
+            conversation_id: The id Claude Code reports.
             model: The Claude model of the session, or None to leave it unchanged.
         """
         ...
@@ -283,11 +283,11 @@ class SessionStore(Protocol):
         """
         ...
 
-    async def set_fork_origin(self, claude_session_id: str, before_turn: int | None) -> None:
+    async def set_fork_origin(self, conversation_id: str, before_turn: int | None) -> None:
         """Record that this session is a fork, and of which conversation.
 
         Args:
-            claude_session_id: The Claude session id of the conversation that was copied.
+            conversation_id: The id of the conversation that was copied.
             before_turn: The first turn the fork dropped, or None if it kept all of them.
         """
         ...
@@ -478,11 +478,11 @@ class SessionStore(Protocol):
         """
         ...
 
-    async def load_previous(self, claude_session_id: str) -> tuple[list[TurnRecord], str]:
+    async def load_previous(self, conversation_id: str) -> tuple[list[TurnRecord], str]:
         """Load the context of an earlier calu session that ran the same Claude session.
 
         Args:
-            claude_session_id: The Claude session id that is resumed.
+            conversation_id: The conversation id that is resumed.
 
         Returns:
             Its turns (oldest first, unfolded ones only) and its chat summary; `([], "")` if no
@@ -545,12 +545,12 @@ class SessionStore(Protocol):
         ...
 
     async def load_history(
-        self, claude_session_id: str | None = None, limit: int = 500
+        self, conversation_id: str | None = None, limit: int = 500
     ) -> SessionHistoryResult:
         """Read the recorded conversation of a session, for a client that joins late.
 
         Args:
-            claude_session_id: Which session; None is this one.
+            conversation_id: Which session; None is this one.
             limit: Maximum number of steps returned (the newest ones).
 
         Returns:
@@ -559,23 +559,23 @@ class SessionStore(Protocol):
         """
         ...
 
-    async def conversation_origins(self, claude_session_id: str) -> list[str]:
+    async def conversation_origins(self, conversation_id: str) -> list[str]:
         """Name the conversations a conversation was forked from, nearest first.
 
         Args:
-            claude_session_id: The conversation.
+            conversation_id: The conversation.
 
         Returns:
-            The Claude session id of its origin, of the origin's origin and so on; empty for
+            The conversation id of its origin, of the origin's origin and so on; empty for
             a conversation that is no fork.
         """
         ...
 
-    async def highest_turn(self, claude_session_id: str) -> int:
+    async def highest_turn(self, conversation_id: str) -> int:
         """Return the highest turn number recorded for a conversation.
 
         Args:
-            claude_session_id: The conversation.
+            conversation_id: The conversation.
 
         Returns:
             The highest number among the turns of every session row of the conversation,
@@ -599,13 +599,13 @@ class SessionStore(Protocol):
         """
         ...
 
-    async def conversation_settings(self, claude_session_id: str) -> object:
+    async def conversation_settings(self, conversation_id: str) -> object:
         """Return the settings of a conversation's newest run, as stored.
 
         Needs no `start`: a session asks before its new row exists.
 
         Args:
-            claude_session_id: The conversation.
+            conversation_id: The conversation.
 
         Returns:
             The stored JSON value (`calu.conversation_settings.parse` checks it); None when
@@ -613,13 +613,13 @@ class SessionStore(Protocol):
         """
         ...
 
-    async def last_run_settings(self, claude_session_id: str) -> tuple[str | None, str | None]:
+    async def last_run_settings(self, conversation_id: str) -> tuple[str | None, str | None]:
         """Return the model and the effort of the newest run of a conversation.
 
         Needs no `start`: a session asks before its new row exists.
 
         Args:
-            claude_session_id: The conversation.
+            conversation_id: The conversation.
 
         Returns:
             (model, effort) of the newest `sessions` row of the conversation. Each is None
@@ -628,13 +628,13 @@ class SessionStore(Protocol):
         """
         ...
 
-    async def last_run_harness(self, claude_session_id: str) -> str | None:
+    async def last_run_harness(self, conversation_id: str) -> str | None:
         """Return the harness a conversation ran on last.
 
         Needs no `start`, like `last_run_settings`.
 
         Args:
-            claude_session_id: The conversation.
+            conversation_id: The conversation.
 
         Returns:
             `sessions.harness` of its newest row; None when the conversation has no row.
@@ -1040,19 +1040,19 @@ class DatabaseSessionStore:
             (state, self._require_session()),
         )
 
-    async def set_claude_session(self, claude_session_id: str, model: str | None = None) -> None:
-        """Record Claude Code's session id (see `SessionStore.set_claude_session`).
+    async def set_conversation(self, conversation_id: str, model: str | None = None) -> None:
+        """Record the conversation id (see `SessionStore.set_conversation`).
 
         Args:
-            claude_session_id: The id Claude Code reports.
+            conversation_id: The id Claude Code reports.
             model: The Claude model, or None to leave it unchanged.
 
         Raises:
             psycopg.Error: On database errors.
         """
         await self._db.execute(
-            "UPDATE sessions SET claude_session_id = %s, model = coalesce(%s, model) WHERE id = %s",
-            (claude_session_id, model, self._require_session()),
+            "UPDATE sessions SET conversation_id = %s, model = coalesce(%s, model) WHERE id = %s",
+            (conversation_id, model, self._require_session()),
         )
 
     async def keep_name(self) -> None:
@@ -1064,16 +1064,16 @@ class DatabaseSessionStore:
         await self._db.execute(
             "UPDATE sessions s SET name = p.name FROM sessions p"
             " WHERE s.id = %s AND s.name = '' AND p.id = ("
-            "  SELECT id FROM sessions WHERE claude_session_id = s.claude_session_id AND name <> ''"
+            "  SELECT id FROM sessions WHERE conversation_id = s.conversation_id AND name <> ''"
             "   ORDER BY started_at DESC LIMIT 1)",
             (self._require_session(),),
         )
 
-    async def set_fork_origin(self, claude_session_id: str, before_turn: int | None) -> None:
+    async def set_fork_origin(self, conversation_id: str, before_turn: int | None) -> None:
         """Record what this session is a fork of (see `SessionStore.set_fork_origin`).
 
         Args:
-            claude_session_id: The Claude session id of the conversation that was copied.
+            conversation_id: The id of the conversation that was copied.
             before_turn: The first turn the fork dropped, or None.
 
         Raises:
@@ -1081,7 +1081,7 @@ class DatabaseSessionStore:
         """
         await self._db.execute(
             "UPDATE sessions SET forked_from = %s, forked_before_turn = %s WHERE id = %s",
-            (claude_session_id, before_turn, self._require_session()),
+            (conversation_id, before_turn, self._require_session()),
         )
 
     async def note_setting_change(
@@ -1418,7 +1418,7 @@ class DatabaseSessionStore:
         return str(row[0]) if row and row[0] else ""
 
     async def _claim_conversation(
-        self, conn: psycopg.AsyncConnection, claude_session_id: str
+        self, conn: psycopg.AsyncConnection, conversation_id: str
     ) -> None:
         """Record on this session's row which conversation it reads, if it has none yet.
 
@@ -1434,7 +1434,7 @@ class DatabaseSessionStore:
 
         Args:
             conn: The connection to use (the caller holds the lock).
-            claude_session_id: The conversation about to be read.
+            conversation_id: The conversation about to be read.
 
         Raises:
             psycopg.Error: On database errors.
@@ -1442,12 +1442,12 @@ class DatabaseSessionStore:
         if self.session_id is None:
             return
         await conn.execute(
-            b"UPDATE sessions SET claude_session_id = %s"
-            b" WHERE id = %s::uuid AND claude_session_id IS NULL",
-            (claude_session_id, self.session_id),
+            b"UPDATE sessions SET conversation_id = %s"
+            b" WHERE id = %s::uuid AND conversation_id IS NULL",
+            (conversation_id, self.session_id),
         )
 
-    async def load_previous(self, claude_session_id: str) -> tuple[list[TurnRecord], str]:
+    async def load_previous(self, conversation_id: str) -> tuple[list[TurnRecord], str]:
         """Load the conversation's unfolded turns and its chat summary (see `SessionStore`).
 
         The state is read from every session of the conversation, not only from the last one,
@@ -1466,7 +1466,7 @@ class DatabaseSessionStore:
         later session stays unmarked in the session that recorded it, so the flag alone is not
         enough.
 
-        Side effects: the conversation's Claude session id is written into this session's
+        Side effects: the conversation's id is written into this session's
         `sessions` row unless the row has one already (`_claim_conversation`), also when the
         conversation has no other session. A non-empty summary is copied into this session's own
         `chat_summaries` row, with the number of turns it covers, unless the session already has
@@ -1475,7 +1475,7 @@ class DatabaseSessionStore:
         resume, because a tie on `covered_turns` goes to the newer session.
 
         Args:
-            claude_session_id: The Claude session id that is resumed.
+            conversation_id: The conversation id that is resumed.
 
         Returns:
             The unfolded turns (oldest first) and the chat summary ("" when nothing was folded
@@ -1485,10 +1485,10 @@ class DatabaseSessionStore:
             psycopg.Error: On database errors.
         """
         async with self._db.exclusive() as conn:
-            await self._claim_conversation(conn, claude_session_id)
+            await self._claim_conversation(conn, conversation_id)
             cur = await conn.execute(
                 b"SELECT id FROM calu_conversation_sessions(%s) WHERE id IS DISTINCT FROM %s::uuid",
-                (claude_session_id, self.session_id),
+                (conversation_id, self.session_id),
             )
             others = [row[0] for row in await cur.fetchall()]
             if not others:
@@ -1603,14 +1603,14 @@ class DatabaseSessionStore:
         # The function returns the metadata and the first prompt of the other sessions' rows
         # and nothing else of them (agent/records/PLAN.md D49).
         rows = await self._db.all(
-            "SELECT id, claude_session_id, state, directory, started_at, ended_at, first_input"
+            "SELECT id, conversation_id, state, directory, started_at, ended_at, first_input"
             " FROM calu_recent_sessions(%s, %s)",
             (directory, limit),
         )
         return [
             SessionSummary(
                 calu_session_id=row[0],
-                claude_session_id=row[1],
+                conversation_id=row[1],
                 state=row[2],
                 directory=row[3],
                 started_at=row[4],
@@ -1651,7 +1651,7 @@ class DatabaseSessionStore:
         )
 
     async def load_history(
-        self, claude_session_id: str | None = None, limit: int = 500
+        self, conversation_id: str | None = None, limit: int = 500
     ) -> SessionHistoryResult:
         """Read the recorded conversation for a replay (see `SessionStore.load_history`).
 
@@ -1671,11 +1671,11 @@ class DatabaseSessionStore:
         by `seq` only for a step that has no id (the ACP adapter does). The steps are ordered
         by the time they were recorded.
 
-        Side effect: with `claude_session_id`, that conversation is recorded in this session's
+        Side effect: with `conversation_id`, that conversation is recorded in this session's
         `sessions` row when the row has none (`_claim_conversation`).
 
         Args:
-            claude_session_id: Which conversation; None is this session's own.
+            conversation_id: Which conversation; None is this session's own.
             limit: Maximum number of steps returned.
 
         Returns:
@@ -1685,20 +1685,20 @@ class DatabaseSessionStore:
             psycopg.Error: On database errors.
         """
         async with self._db.exclusive() as conn:
-            if claude_session_id is None:
+            if conversation_id is None:
                 session_id = self.session_id
             else:
-                await self._claim_conversation(conn, claude_session_id)
+                await self._claim_conversation(conn, conversation_id)
                 cur = await conn.execute(
                     b"SELECT id FROM calu_conversation_sessions(%s) LIMIT 1",
-                    (claude_session_id,),
+                    (conversation_id,),
                 )
                 row = await cur.fetchone()
                 session_id = str(row[0]) if row else None
             if session_id is None:
-                return SessionHistoryResult(claude_session_id=claude_session_id)
+                return SessionHistoryResult(conversation_id=conversation_id)
             cur = await conn.execute(
-                b"SELECT claude_session_id FROM sessions WHERE id = %s::uuid", (session_id,)
+                b"SELECT conversation_id FROM sessions WHERE id = %s::uuid", (session_id,)
             )
             row = await cur.fetchone()
             claude_id = row[0] if row else None
@@ -1737,33 +1737,33 @@ class DatabaseSessionStore:
             summary, _ = await self._conversation_summary(conn, own)
         return SessionHistoryResult(
             calu_session_id=session_id,
-            claude_session_id=claude_id,
+            conversation_id=claude_id,
             chat_summary=summary,
             turns=turns,
             steps=steps,
         )
 
-    async def conversation_origins(self, claude_session_id: str) -> list[str]:
+    async def conversation_origins(self, conversation_id: str) -> list[str]:
         """Name the conversations a conversation was forked from (`calu.store.lineage`).
 
         Args:
-            claude_session_id: The conversation.
+            conversation_id: The conversation.
 
         Returns:
-            The Claude session ids of its origins, nearest first; empty for no fork.
+            The conversation ids of its origins, nearest first; empty for no fork.
 
         Raises:
             psycopg.Error: On database errors.
         """
         async with self._db.exclusive() as conn:
-            hops = await lineage.lineage(conn, claude_session_id)
-        return [hop.claude_session_id for hop in hops[1:]]
+            hops = await lineage.lineage(conn, conversation_id)
+        return [hop.conversation_id for hop in hops[1:]]
 
-    async def highest_turn(self, claude_session_id: str) -> int:
+    async def highest_turn(self, conversation_id: str) -> int:
         """Return the highest turn number of a conversation (see `SessionStore.highest_turn`).
 
         Args:
-            claude_session_id: The conversation.
+            conversation_id: The conversation.
 
         Returns:
             The highest number over the turns of all its session rows; 0 if it has none.
@@ -1773,8 +1773,8 @@ class DatabaseSessionStore:
         """
         value = await self._db.scalar(
             "SELECT coalesce(max(t.number), 0) FROM turns t JOIN sessions s ON s.id = t.session_id"
-            " WHERE s.claude_session_id = %s",
-            (claude_session_id,),
+            " WHERE s.conversation_id = %s",
+            (conversation_id,),
         )
         return int(value or 0)
 
@@ -1805,13 +1805,13 @@ class DatabaseSessionStore:
             (json_text(dict(settings)), self._require_session()),
         )
 
-    async def conversation_settings(self, claude_session_id: str) -> object:
+    async def conversation_settings(self, conversation_id: str) -> object:
         """Read the settings of a conversation's newest row (see `SessionStore`).
 
         The newest row is chosen as in `last_run_settings`.
 
         Args:
-            claude_session_id: The conversation.
+            conversation_id: The conversation.
 
         Returns:
             The column's JSON value; None if the conversation has no row.
@@ -1821,22 +1821,22 @@ class DatabaseSessionStore:
         """
         async with self._db.exclusive() as conn:
             cur = await conn.execute(
-                b"SELECT settings FROM sessions WHERE claude_session_id = %s"
+                b"SELECT settings FROM sessions WHERE conversation_id = %s"
                 b" ORDER BY started_at DESC LIMIT 1",
-                (claude_session_id,),
+                (conversation_id,),
             )
             row = await cur.fetchone()
         return row[0] if row else None
 
-    async def last_run_settings(self, claude_session_id: str) -> tuple[str | None, str | None]:
+    async def last_run_settings(self, conversation_id: str) -> tuple[str | None, str | None]:
         """Read the model and effort of a conversation's newest row (see `SessionStore`).
 
-        The newest row is the one started last among the rows with this Claude session id.
+        The newest row is the one started last among the rows with this conversation id.
         A fork's row carries the id of the fork, so a fork's first run reads its origin's
         rows when it is given the origin's id.
 
         Args:
-            claude_session_id: The conversation.
+            conversation_id: The conversation.
 
         Returns:
             (model, effort) of that row; (None, None) if the conversation has no row.
@@ -1846,18 +1846,18 @@ class DatabaseSessionStore:
         """
         async with self._db.exclusive() as conn:
             cur = await conn.execute(
-                b"SELECT model, effort FROM sessions WHERE claude_session_id = %s"
+                b"SELECT model, effort FROM sessions WHERE conversation_id = %s"
                 b" ORDER BY started_at DESC LIMIT 1",
-                (claude_session_id,),
+                (conversation_id,),
             )
             row = await cur.fetchone()
         return (row[0], row[1]) if row else (None, None)
 
-    async def last_run_harness(self, claude_session_id: str) -> str | None:
+    async def last_run_harness(self, conversation_id: str) -> str | None:
         """Read the harness of a conversation's newest row (see `SessionStore`).
 
         Args:
-            claude_session_id: The conversation.
+            conversation_id: The conversation.
 
         Returns:
             The harness's name; None if the conversation has no row.
@@ -1866,9 +1866,9 @@ class DatabaseSessionStore:
             psycopg.Error: On database errors.
         """
         row = await self._db.one(
-            "SELECT harness FROM sessions WHERE claude_session_id = %s"
+            "SELECT harness FROM sessions WHERE conversation_id = %s"
             " ORDER BY started_at DESC LIMIT 1",
-            (claude_session_id,),
+            (conversation_id,),
         )
         return row[0] if row else None
 

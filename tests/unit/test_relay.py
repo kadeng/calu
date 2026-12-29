@@ -202,7 +202,7 @@ async def test_the_session_closing_the_connection_reaches_the_client(tmp_path: P
 
 async def test_relay_start_asks_the_server_and_names_the_session(tmp_path: Path) -> None:
     async with relayed(tmp_path) as it:
-        params = {"kind": "fork", "directory": "/srv/project", "claude_session_id": "abc"}
+        params = {"kind": "fork", "directory": "/srv/project", "conversation_id": "abc"}
         _hello, result = await relay_call(it.relay.address, TOKEN, "relay.start", params)
         assert result == {"calu_session_id": SESSION_ID}
         assert it.server.started[0].directory == "/srv/project"

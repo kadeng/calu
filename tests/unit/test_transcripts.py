@@ -201,7 +201,7 @@ async def test_the_texts_a_forks_transcript_lacks_come_from_its_origin(tmp_path:
     fork's transcript is not taken again from the origin."""
     session, _rec, store = make_session(tmp_path, [])
     store.history = SessionHistoryResult(
-        claude_session_id="fork",
+        conversation_id="fork",
         turns=[
             TurnRecord(index=1, user_inputs=["old"], prompt_uuid="u1", last_entry_uuid="e1"),
             TurnRecord(index=2, user_inputs=["new"], prompt_uuid="u2", last_entry_uuid="e2"),
@@ -279,7 +279,7 @@ def test_a_listing_gets_the_conversations_calu_has_no_record_of():
     rows = herd.with_transcripts(
         stored, {"calu-1", "calu-starting"}, found, last_input, limit=2, now=now
     )
-    assert [(row.claude_session_id, row.outside, row.last_input) for row in rows] == [
+    assert [(row.conversation_id, row.outside, row.last_input) for row in rows] == [
         ("outside-1", True, "last words"),
         ("calu-1", False, "from the database"),
     ]

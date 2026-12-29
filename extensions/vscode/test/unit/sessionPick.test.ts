@@ -6,12 +6,12 @@ import { buildSessionPicks, formatAge, oneLine, validateSessionName, withoutCodi
 
 const sessions: IdeSessionsResult = {
   running: [
-    { id: 'aaaaaaaa-1', name: '', directory: '/other/proj', state: 'idle', claude_session_id: 'c0', open_escalations: 0, started_at: '', stale: true, here: false },
-    { id: 'bbbbbbbb-2', name: 'refactor', directory: '/w', state: 'escalated', claude_session_id: 'c1', open_escalations: 2, started_at: '', stale: false, here: true },
+    { id: 'aaaaaaaa-1', name: '', directory: '/other/proj', state: 'idle', conversation_id: 'c0', open_escalations: 0, started_at: '', stale: true, here: false },
+    { id: 'bbbbbbbb-2', name: 'refactor', directory: '/w', state: 'escalated', conversation_id: 'c1', open_escalations: 2, started_at: '', stale: false, here: true },
   ],
   stored: [
-    { claude_session_id: 'c1', last_input: 'in use', turns: 3, age_s: 10, running: true, outside: false },
-    { claude_session_id: 'c2', last_input: 'Fix the\n  flaky test', turns: 1, age_s: 7200, running: false, outside: true },
+    { conversation_id: 'c1', last_input: 'in use', turns: 3, age_s: 10, running: true, outside: false },
+    { conversation_id: 'c2', last_input: 'Fix the\n  flaky test', turns: 1, age_s: 7200, running: false, outside: true },
   ],
 };
 
@@ -51,7 +51,7 @@ describe('buildSessionPicks', () => {
     expect(stored).toMatchObject({
       description: '1 turn · 2 h ago',
       detail: 'c2 · started without calu',
-      choice: { kind: 'stored', claudeSessionId: 'c2' },
+      choice: { kind: 'stored', conversationId: 'c2' },
     });
   });
 

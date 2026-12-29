@@ -304,7 +304,7 @@ describe('/start, as in the terminal clients', () => {
     expect(resolveSlash('/start', null)).toEqual({ kind: 'message', message: { type: 'startConversation' } });
     expect(resolveSlash(`/start ${CONVERSATION}`, null)).toEqual({
       kind: 'message',
-      message: { type: 'startConversation', claudeSessionId: CONVERSATION },
+      message: { type: 'startConversation', conversationId: CONVERSATION },
     });
   });
 

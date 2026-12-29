@@ -134,7 +134,7 @@ class ArcStore(Protocol):
         """List the channels a conversation is in.
 
         Args:
-            conversation: Claude's session id.
+            conversation: The conversation id.
             ended: True to include the memberships that have ended (`Member.left_at`). A
                 conversation that left a channel and joined it again has one per join.
 
@@ -177,7 +177,7 @@ class ArcStore(Protocol):
             channel: The channel's name.
             nick: The member's nick in the channel.
             by: Who joins it in.
-            conversation: Claude's session id, for an agent.
+            conversation: The conversation id, for an agent.
             user_name: The person's name, for a person. Exactly one of the two is given.
             wake: When the channel may start a turn in the member's idle session.
             max_channels: For an agent: the most channels its conversation may be in, or
@@ -413,8 +413,8 @@ async def copy_for_fork(
 
     Args:
         store: The store.
-        origin: Claude's session id of the conversation that was forked.
-        conversation: Claude's session id of the fork.
+        origin: The id of the conversation that was forked.
+        conversation: The conversation id of the fork.
 
     Returns:
         A pair (the origin's member, the fork's new member) per channel joined.
@@ -732,7 +732,7 @@ class DatabaseArcStore:
         """List the channels a conversation is in (`ArcStore.memberships`).
 
         Args:
-            conversation: Claude's session id.
+            conversation: The conversation id.
             ended: True to include the memberships that have ended.
 
         Returns:
@@ -782,7 +782,7 @@ class DatabaseArcStore:
             channel: The channel's name.
             nick: The member's nick.
             by: Who joins it in.
-            conversation: Claude's session id, for an agent.
+            conversation: The conversation id, for an agent.
             user_name: The person's name, for a person.
             wake: When the channel may start a turn in the member's idle session.
             max_channels: The most channels the conversation may be in, or None.

@@ -36,7 +36,7 @@ class ChatModelTest {
     private val attached = ev(
         "ui.attached",
         "session_id" to "here-1", "initialize" to mapOf("workspace" to "/home/me/work/app"),
-        "snapshot" to mapOf("state" to "idle", "claude_session_id" to "c-1"), "events" to emptyList<Any>(),
+        "snapshot" to mapOf("state" to "idle", "conversation_id" to "c-1"), "events" to emptyList<Any>(),
     )
 
     private fun tool(name: String, decision: String? = null, result: ToolResultView? = null) = ToolView(

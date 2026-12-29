@@ -849,7 +849,7 @@ function buildBanner(): HTMLElement[] {
  */
 function renderHeader(): void {
   // A rebuilt button is a new element: an open menu moves to it and shows the new entries.
-  const sessionsSig = JSON.stringify([sessionLabel(view), view.sessions, view.session.claudeSessionId]);
+  const sessionsSig = JSON.stringify([sessionLabel(view), view.sessions, view.session.conversationId]);
   if (setSection(sessionSlot, sessionsSig, buildSessionButton)) {
     const anchor = sessionSlot.querySelector('button');
     if (anchor) refreshPopup('sessions', buildSessionMenu(), { anchor });

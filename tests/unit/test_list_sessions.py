@@ -67,8 +67,8 @@ def test_fork_takes_neither_resume_nor_a_turn(extra: list[str], message: str) ->
 @pytest.mark.parametrize(
     ("options", "message"),
     [
-        (["--resume", "my session title"], "--resume takes a Claude session id"),
-        (["--fork", "fake-session"], "--fork takes a Claude session id"),
+        (["--resume", "my session title"], "--resume takes a conversation id"),
+        (["--fork", "fake-session"], "--fork takes a conversation id"),
         # 0 was read as "no fork" and continued the original conversation instead.
         (["--resume", "2d01284d-91c7-487b-b082-2f6e8ddd99a6", "--fork-before-turn", "0"], "2 or"),
         (["--fork-before-turn", "1"], "2 or more"),
@@ -77,7 +77,7 @@ def test_fork_takes_neither_resume_nor_a_turn(extra: list[str], message: str) ->
 def test_ids_and_turn_numbers_are_checked_before_any_password_is_asked(
     options: list[str], message: str
 ) -> None:
-    """calu reads a conversation back by its Claude session id and prints that id, so a
+    """calu reads a conversation back by its conversation id and prints that id, so a
     session title is no id for it."""
     store: object = None
     with pytest.raises(CliError, match=message):

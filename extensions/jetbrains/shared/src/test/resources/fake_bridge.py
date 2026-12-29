@@ -191,7 +191,7 @@ def main() -> None:
                         "name": "",
                         "directory": args.cwd,
                         "state": "idle",
-                        "claude_session_id": None,
+                        "conversation_id": None,
                         "open_escalations": 0,
                         "started_at": "",
                         "stale": False,

@@ -32,7 +32,7 @@ function covered(uuids: string[] = [], inputs: string[] = [], toolUseIds: string
  */
 const HISTORY = {
   calu_session_id: 's2',
-  claude_session_id: 'c2',
+  conversation_id: 'c2',
   chat_summary: '',
   turns: [
     {

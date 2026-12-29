@@ -52,7 +52,7 @@ class ChatActionsTest {
 
     private fun attachResult(id: String, events: List<Any>): JsonObject = jo(
         "attached" to true, "session_id" to id, "initialize" to mapOf("workspace" to "/w"),
-        "snapshot" to mapOf("state" to "idle", "claude_session_id" to "c-1", "workspace" to "/w", "last_seq" to events.size),
+        "snapshot" to mapOf("state" to "idle", "conversation_id" to "c-1", "workspace" to "/w", "last_seq" to events.size),
         "events" to events, "complete" to true,
     )
 
@@ -115,7 +115,7 @@ class ChatActionsTest {
         // The view counted the message as turn 2; the record says it is the conversation's turn 5.
         assertEquals(true, c.act("rewind", jo("turn" to 2, "uuid" to "u-2")))
         assertEquals(
-            listOf(jo("kind" to "resume", "claude_session_id" to "c-1", "fork_before_turn" to 5, "name" to "rewind of parser work")),
+            listOf(jo("kind" to "resume", "conversation_id" to "c-1", "fork_before_turn" to 5, "name" to "rewind of parser work")),
             starts(),
         )
         assertEquals("s-2", c.state.session.sessionId)
@@ -129,7 +129,7 @@ class ChatActionsTest {
         val c = attached()
         assertEquals(true, c.act("forkAt", jo("turn" to 2, "uuid" to "u-2")))
         assertEquals(
-            listOf(jo("kind" to "resume", "claude_session_id" to "c-1", "fork_before_turn" to 5, "name" to "fork of parser work")),
+            listOf(jo("kind" to "resume", "conversation_id" to "c-1", "fork_before_turn" to 5, "name" to "fork of parser work")),
             starts(),
         )
         assertEquals("s-2", c.state.session.sessionId)
@@ -152,7 +152,7 @@ class ChatActionsTest {
     fun `fork of the whole conversation, and nothing without a conversation`() = runBlocking {
         val c = attached()
         assertEquals(true, c.act("forkConversation"))
-        assertEquals(listOf(jo("kind" to "fork", "claude_session_id" to "c-1", "name" to "fork of parser work")), starts())
+        assertEquals(listOf(jo("kind" to "fork", "conversation_id" to "c-1", "name" to "fork of parser work")), starts())
 
         requests.clear()
         val empty = attached(conversation = false)

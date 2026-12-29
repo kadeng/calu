@@ -519,7 +519,7 @@ export interface ViewState {
     state: SessionStateName;
     /** calu's session id; it stays after a lost link or a stopped bridge. `null` if there is none. */
     sessionId: string | null;
-    claudeSessionId: string | null;
+    conversationId: string | null;
     /** The directory the session works in. */
     workspace: string | null;
     project: string | null;
@@ -831,7 +831,7 @@ function noSession(): ViewState['session'] {
   return {
     state: 'stopped',
     sessionId: null,
-    claudeSessionId: null,
+    conversationId: null,
     workspace: null,
     project: null,
     model: null,
@@ -1304,7 +1304,7 @@ export function parseSessions(raw: unknown): SessionEntry[] {
       here: s.here === true,
       stale: s.stale === true,
       startedAt: typeof s.started_at === 'string' && s.started_at ? s.started_at : null,
-      conversation: typeof s.claude_session_id === 'string' && s.claude_session_id ? s.claude_session_id : null,
+      conversation: typeof s.conversation_id === 'string' && s.conversation_id ? s.conversation_id : null,
     }));
   return [...list.filter((s) => s.here), ...list.filter((s) => !s.here)];
 }
@@ -2031,7 +2031,7 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
         session: {
           ...state.session,
           state: e.state,
-          claudeSessionId: str(e.session_id) ? e.session_id : state.session.claudeSessionId,
+          conversationId: str(e.session_id) ? e.session_id : state.session.conversationId,
         },
       };
       return e.state === 'stopped' || e.state === 'failed' ? finishStreaming(cancelOpenEscalations(next)) : next;
@@ -2258,7 +2258,7 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
         session: {
           ...next.session,
           backgroundTasks,
-          claudeSessionId: str(e.session_id) ? e.session_id : next.session.claudeSessionId,
+          conversationId: str(e.session_id) ? e.session_id : next.session.conversationId,
         },
         usage: {
           ...next.usage,
@@ -2474,7 +2474,7 @@ export function applyAttach(state: ViewState, p: Record<string, unknown>): ViewS
   // Cost, model calls and context belong to the session shown before; the limits are the
   // account's and stay. The replayed turns and the next `ui.usage` bring this session's numbers.
   const fresh = { ...state.usage, costUsd: null, numTurns: 0, context: null };
-  const session = state.session.sessionId === p.session_id ? state.session : { ...state.session, claudeSessionId: null };
+  const session = state.session.sessionId === p.session_id ? state.session : { ...state.session, conversationId: null };
   let next: ViewState = resumed ? unpendEscalations(state) : { ...clearTranscript(state), session, lastSeq: 0, turnBase: null, usage: fresh };
   for (const raw of Array.isArray(p.events) ? p.events : []) {
     const e = obj(raw);
@@ -2518,7 +2518,7 @@ export function applyAttach(state: ViewState, p: Record<string, unknown>): ViewS
     session: {
       state: stateName,
       sessionId: p.session_id,
-      claudeSessionId: str(snapshot.conversation_id) ?? str(snapshot.claude_session_id) ?? next.session.claudeSessionId,
+      conversationId: str(snapshot.conversation_id) ?? next.session.conversationId,
       workspace: str(snapshot.workspace) ?? str(init.workspace),
       project: str(snapshot.project) ?? str(init.project),
       model: str(snapshot.model),

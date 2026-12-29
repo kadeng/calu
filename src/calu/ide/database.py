@@ -510,7 +510,7 @@ def session_json(row: herd.SessionRow, workspace: Path) -> dict[str, Any]:
         workspace: The editor's workspace folder, resolved.
 
     Returns:
-        `{id, name, directory, hostname, state, claude_session_id, open_escalations,
+        `{id, name, directory, hostname, state, conversation_id, open_escalations,
         started_at, stale, here}`; `here` says that the session runs on this host and its
         directory is the workspace or an ancestor of it.
     """
@@ -520,7 +520,7 @@ def session_json(row: herd.SessionRow, workspace: Path) -> dict[str, Any]:
         "directory": row.directory,
         "hostname": row.hostname,
         "state": row.state,
-        "claude_session_id": row.claude_session_id,
+        "conversation_id": row.conversation_id,
         "open_escalations": row.open_escalations,
         "started_at": row.started_at.isoformat(),
         "stale": row.stale,
@@ -544,7 +544,7 @@ async def sessions_view(db: Db, workspace: Path, every_host: bool = False) -> di
         `session_json`, those of the workspace first, then the newest first. `stored`: at
         most `STORED_LIMIT` conversations of the workspace, of this host and OS user, those
         that only Claude Code's own transcripts know included, the freshest first, each
-        `{claude_session_id, last_input, turns, age_s, running, outside, agent, name}`.
+        `{conversation_id, last_input, turns, age_s, running, outside, agent, name}`.
 
     Raises:
         psycopg.Error: On database errors.

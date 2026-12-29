@@ -58,9 +58,9 @@ sealed interface SessionChoice {
     /**
      * Resume the stored conversation, or (via the entry's second action) fork it.
      *
-     * @property claudeSessionId Claude Code's id of the conversation.
+     * @property conversationId Claude Code's id of the conversation.
      */
-    data class Stored(val claudeSessionId: String) : SessionChoice
+    data class Stored(val conversationId: String) : SessionChoice
 }
 
 /** One row of the session chooser: an entry or a separator line. */
@@ -159,19 +159,19 @@ private fun formatCount(value: Double): String =
  * Build the row of a stored conversation.
  *
  * @param c One element of `stored` of the `ide.sessions` result, with a string member
- *   `claude_session_id`. A missing `last_input` counts as "", missing `turns` and `age_s` as 0.
- * @param claudeSessionId The conversation's id (`c.claude_session_id`).
+ *   `conversation_id`. A missing `last_input` counts as "", missing `turns` and `age_s` as 0.
+ * @param conversationId The conversation's id (`c.conversation_id`).
  * @return The row: label = its last user input (one line); description = turns and age;
- *   detail = the Claude session id and whether it was started without calu.
+ *   detail = the conversation id and whether it was started without calu.
  */
-private fun storedPick(c: JsonObject, claudeSessionId: String): SessionPick.Entry {
+private fun storedPick(c: JsonObject, conversationId: String): SessionPick.Entry {
     val turns = c.num("turns") ?: 0.0
     val age = c.num("age_s")?.takeIf { !it.isNaN() } ?: 0.0
     return SessionPick.Entry(
         label = oneLine(c.str("last_input") ?: "").ifEmpty { "(no user input)" },
         description = "${formatCount(turns)} turn${if (turns == 1.0) "" else "s"} · ${formatAge(floor(age).toLong())}",
-        detail = "$claudeSessionId${if (c["outside"].jsTruthy()) " · started without calu" else ""}",
-        choice = SessionChoice.Stored(claudeSessionId),
+        detail = "$conversationId${if (c["outside"].jsTruthy()) " · started without calu" else ""}",
+        choice = SessionChoice.Stored(conversationId),
         current = false,
     )
 }
@@ -181,7 +181,7 @@ private fun storedPick(c: JsonObject, claudeSessionId: String): SessionPick.Entr
  *
  * @param sessions The result of `ide.sessions` (untrusted: members may be missing or have
  *   another type). Elements of `running` without a string `id` and elements of `stored` without
- *   a string `claude_session_id` are skipped.
+ *   a string `conversation_id` are skipped.
  * @param attachedId Id of the attached session, or `null`.
  * @return "New session…" first; then the running sessions of the workspace (`here` is true),
  *   the other running sessions, and the stored conversations that no running session uses, each
@@ -195,7 +195,7 @@ fun buildSessionPicks(sessions: JsonObject, attachedId: String?): List<SessionPi
     }
     val stored = sessions.arr("stored").mapNotNull { e ->
         val c = e.asObj() ?: return@mapNotNull null
-        val id = c.str("claude_session_id") ?: return@mapNotNull null
+        val id = c.str("conversation_id") ?: return@mapNotNull null
         if (c["running"].jsTruthy()) null else c to id
     }
     val picks = mutableListOf<SessionPick>(

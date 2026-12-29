@@ -27,14 +27,14 @@ class SessionPickTest {
         """
         {
           "running": [
-            {"id": "aaaaaaaa-1", "name": "", "directory": "/other/proj", "state": "idle", "claude_session_id": "c0",
+            {"id": "aaaaaaaa-1", "name": "", "directory": "/other/proj", "state": "idle", "conversation_id": "c0",
              "open_escalations": 0, "started_at": "", "stale": true, "here": false},
-            {"id": "bbbbbbbb-2", "name": "refactor", "directory": "/w", "state": "escalated", "claude_session_id": "c1",
+            {"id": "bbbbbbbb-2", "name": "refactor", "directory": "/w", "state": "escalated", "conversation_id": "c1",
              "open_escalations": 2, "started_at": "", "stale": false, "here": true}
           ],
           "stored": [
-            {"claude_session_id": "c1", "last_input": "in use", "turns": 3, "age_s": 10, "running": true, "outside": false},
-            {"claude_session_id": "c2", "last_input": "Fix the\n  flaky test", "turns": 1, "age_s": 7200, "running": false,
+            {"conversation_id": "c1", "last_input": "in use", "turns": 3, "age_s": 10, "running": true, "outside": false},
+            {"conversation_id": "c2", "last_input": "Fix the\n  flaky test", "turns": 1, "age_s": 7200, "running": false,
              "outside": true}
           ]
         }
@@ -113,7 +113,7 @@ class SessionPickTest {
     fun `skips malformed entries and tolerates missing members`() {
         // Not in the TypeScript tests: the result is untrusted JSON.
         val picks = buildSessionPicks(
-            obj("""{"running": [null, 3, {"id": 7}, {"id": "cccccccc-3"}], "stored": [{"claude_session_id": "c9"}, "x"]}"""),
+            obj("""{"running": [null, 3, {"id": 7}, {"id": "cccccccc-3"}], "stored": [{"conversation_id": "c9"}, "x"]}"""),
             null,
         )
         assertEquals(5, picks.size)

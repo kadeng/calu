@@ -445,7 +445,7 @@ async def test_continue_resumes_the_newest_conversation_of_the_directory(
         state_since=when,
         started_at=when,
         ended_at=when,
-        claude_session_id="cccccccc-1111-1111-1111-111111111111",
+        conversation_id="cccccccc-1111-1111-1111-111111111111",
         open_escalations=0,
     )
     found: list[SessionRow | None] = [newest]
@@ -463,14 +463,14 @@ async def test_continue_resumes_the_newest_conversation_of_the_directory(
 
     options = RunOptions(workspace=tmp_path, continue_last=True)
     continued = await run._continued(None, options, console)  # type: ignore[arg-type]
-    assert continued is not None and continued.resume_id == newest.claude_session_id
+    assert continued is not None and continued.resume_id == newest.conversation_id
     assert not continued.continue_last
     assert asked == [(socket.gethostname(), [str(tmp_path)], None)], "this directory only"
 
     # Its process gone without ending the row (a killed server): still continued.
     found[0] = dataclasses.replace(newest, ended_at=None, silent_for_s=STALE_AFTER_S + 1)
     continued = await run._continued(None, options, console)  # type: ignore[arg-type]
-    assert continued is not None and continued.resume_id == newest.claude_session_id
+    assert continued is not None and continued.resume_id == newest.conversation_id
 
     # Still running: not a second time.
     found[0] = dataclasses.replace(newest, ended_at=None, silent_for_s=1.0)
@@ -484,7 +484,7 @@ async def test_continue_resumes_the_newest_conversation_of_the_directory(
     assert "new conversation" in said[-1].message  # type: ignore[union-attr]
 
     # Together with a named conversation: refused.
-    both = dataclasses.replace(options, resume_id=newest.claude_session_id)
+    both = dataclasses.replace(options, resume_id=newest.conversation_id)
     assert await run._continued(None, both, console) is None  # type: ignore[arg-type]
 
 

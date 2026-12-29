@@ -1,7 +1,7 @@
 """The conversations behind ARC's agent members, read from the table `sessions`.
 
 An agent member is a conversation (the coding agent's own id of it, kept in the column
-`claude_session_id` for every harness), and a conversation has one `sessions` row per run.
+`conversation_id` for every harness), and a conversation has one `sessions` row per run.
 This module reads the newest run of a conversation: what a person picks when inviting one
 into a channel (`find`), and what a member list says about an agent (`newest`). It reads
 only; ARC's own tables are `calu.arc.store`'s.
@@ -19,14 +19,14 @@ from calu.db import Db
 from calu.herd import STALE_AFTER_S
 
 _NEWEST = (
-    "SELECT DISTINCT ON (s.claude_session_id) s.claude_session_id, s.id::text, s.name,"
+    "SELECT DISTINCT ON (s.conversation_id) s.conversation_id, s.id::text, s.name,"
     " s.state, s.directory, h.hostname, coalesce(p.name, ''), s.ended_at IS NULL"
     f" AND s.last_seen > now() - make_interval(secs => {STALE_AFTER_S}),"
     " coalesce(s.model, ''), coalesce(s.effort, '')"
     " FROM sessions s JOIN hosts h ON h.id = s.host_id"
     " LEFT JOIN projects p ON p.id = s.project_id"
-    " WHERE s.claude_session_id IS NOT NULL AND {where}"
-    " ORDER BY s.claude_session_id, s.started_at DESC"
+    " WHERE s.conversation_id IS NOT NULL AND {where}"
+    " ORDER BY s.conversation_id, s.started_at DESC"
 )
 
 NOT_RUNNING = "not running"
@@ -125,9 +125,7 @@ async def newest(db: Db, conversations: Sequence[str]) -> dict[str, Run]:
     """
     if not conversations:
         return {}
-    rows = await db.all(
-        _NEWEST.format(where="s.claude_session_id = ANY(%s)"), (list(conversations),)
-    )
+    rows = await db.all(_NEWEST.format(where="s.conversation_id = ANY(%s)"), (list(conversations),))
     return {row[0]: _run(row) for row in rows}
 
 
@@ -153,8 +151,8 @@ async def find(db: Db, text: str) -> Run:
         raise ArcError("which session? give its id, the start of it, or its name")
     rows = await db.all(
         _NEWEST.format(
-            where="s.claude_session_id IN (SELECT f.claude_session_id FROM sessions f"
-            " WHERE starts_with(f.claude_session_id, %s) OR starts_with(f.id::text, %s)"
+            where="s.conversation_id IN (SELECT f.conversation_id FROM sessions f"
+            " WHERE starts_with(f.conversation_id, %s) OR starts_with(f.id::text, %s)"
             " OR lower(f.name) = lower(%s))"
         ),
         (wanted, wanted, wanted),

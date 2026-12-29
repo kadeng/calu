@@ -243,7 +243,7 @@ class ItemMenuTest {
 
     private val running = ev("bridge.status", "status" to "running")
     private val attached = ev(
-        "ui.attached", "session_id" to "s1", "snapshot" to mapOf("state" to "idle", "claude_session_id" to "c-1"),
+        "ui.attached", "session_id" to "s1", "snapshot" to mapOf("state" to "idle", "conversation_id" to "c-1"),
         "events" to listOf(
             ev("user.input", "text" to "first", "uuid" to "u-1"), ev("turn.result", "subtype" to "success"),
             ev("user.input", "text" to "second", "uuid" to "u-2"),

@@ -126,7 +126,7 @@ class TranscriptTexts(Protocol):
         """Read the texts.
 
         Args:
-            session_id: The Claude session id of the conversation.
+            session_id: The id of the conversation.
             prompt_uuids: The prompt uuids of the turns.
             last_entries: Prompt uuid -> the uuid of the turn's last entry, where known.
 
@@ -186,12 +186,12 @@ class Session:
             snapshot_root: Where the optional write-set snapshots live (agent/records/PLAN.md D31);
                 None uses `calu.changes.default_root()`.
             transcript_inputs: Reads what the user typed in a conversation from Claude Code's
-                own transcript, by Claude session id (it may block: it is run in a worker thread).
+                own transcript, by conversation id (it may block: it is run in a worker thread).
                 Used when a conversation is resumed or forked that the store knows nothing about,
                 because it was started without calu (agent/records/PLAN.md D209); None starts such a
                 session without that context.
             transcript_texts: Reads Claude's texts and thinking summaries of some turns from
-                Claude Code's transcript, by Claude session id, the turns' prompt uuids and
+                Claude Code's transcript, by conversation id, the turns' prompt uuids and
                 their last entries (`TranscriptTexts`; it may block). None leaves them out of
                 `history`.
             secret_env: Names of environment variables whose values are secret (the ones calu
@@ -359,7 +359,7 @@ class Session:
             store_failed=self.recorder.failed,
             store_succeeded=self.recorder.succeeded,
             timeout_s=lambda: self.config.escalation_timeout_s,
-            claude_session_id=lambda: self.session_id,
+            conversation_id=lambda: self.session_id,
             row_context=partial(events._escalation_row_context, self),
             step_row=self.recorder.step_row,
             stop_session=partial(lifecycle._stop_after_timeout_soon, self),
@@ -622,7 +622,7 @@ class Session:
 
     @property
     def session_id(self) -> str | None:
-        """Claude Code's own session id, once known.
+        """The conversation id, once known.
 
         Returns:
             The id, or None while it is not known. A start sets it once the runner is ready,
@@ -633,7 +633,7 @@ class Session:
 
     @session_id.setter
     def session_id(self, value: str | None) -> None:
-        """Set Claude Code's own session id in the state of the current run.
+        """Set the conversation id in the state of the current run.
 
         Args:
             value: The id, or None if it is not known.
@@ -1094,14 +1094,14 @@ class Session:
         return await requests.recent_sessions(self, limit)
 
     async def history(
-        self, claude_session_id: str | None = None, limit: int = 500
+        self, conversation_id: str | None = None, limit: int = 500
     ) -> SessionHistoryResult:
         """Return the recorded conversation of a session (`session.history`).
 
         `calu.session.requests.history` does the work; its docstring says how.
 
         Args:
-            claude_session_id: Which session; None is the one that runs now.
+            conversation_id: Which session; None is the one that runs now.
             limit: Maximum number of steps returned (the newest ones).
 
         Returns:
@@ -1109,7 +1109,7 @@ class Session:
             of the turns (empty if the transcript cannot be read); empty fields if the
             database cannot be read (the error is logged).
         """
-        return await requests.history(self, claude_session_id, limit)
+        return await requests.history(self, conversation_id, limit)
 
     async def escalation_context(self, escalation_id: str) -> EscalationContextResult | None:
         """Return what the checker saw and said when it escalated a step.
@@ -1160,11 +1160,11 @@ class Session:
 
         Args:
             tg: Task group that runs the session; it must outlive the session.
-            resume_id: Claude session id to resume, or None for a new session.
+            resume_id: Conversation id to resume, or None for a new session.
             fork: Where to branch off the resumed conversation (agent/records/PLAN.md D36); None
                 resumes it whole. Needs `resume_id`; the forked conversation gets its own session
                 id, so the one that was forked from is left untouched.
-            session_id: The Claude session id a new or forked conversation gets, a UUID
+            session_id: The conversation id a new or forked conversation gets, a UUID
                 (D203); None lets Claude Code choose, and the id is then known with the first
                 turn. Ignored for a plain resume, which keeps `resume_id`.
             model: Claude model alias or id for this and later sessions. None takes, for a

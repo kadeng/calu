@@ -318,7 +318,7 @@ describe('attaching', () => {
     snapshot: {
       state: 'escalated',
       workspace: '/w',
-      claude_session_id: 'C1',
+      conversation_id: 'C1',
       model: 'opus',
       effort: 'high',
       report_verbosity: 'detailed',
@@ -357,7 +357,7 @@ describe('attaching', () => {
     expect(s.session).toEqual({
       state: 'escalated',
       sessionId: 'S1',
-      claudeSessionId: 'C1',
+      conversationId: 'C1',
       workspace: '/w',
       project: 'demo',
       model: 'opus',

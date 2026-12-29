@@ -51,7 +51,7 @@ async def prepared(db_url: str, monkeypatch: pytest.MonkeyPatch) -> Any:
     db = Db(conn)
     store = DatabaseSessionStore(db)
     session_id = await store.start(IDENTITY)
-    await store.set_claude_session("claude-7", "haiku")
+    await store.set_conversation("claude-7", "haiku")
     await store.set_state("escalated")
     step = await store.add_step(
         StepRow(seq=1, tool_name="Bash", tool_input={"command": "rm -rf build"}, turn=1)

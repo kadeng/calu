@@ -384,7 +384,7 @@ async def test_a_session_is_started_named_listed_renamed_and_attached_again(
                 "name",
                 "directory",
                 "state",
-                "claude_session_id",
+                "conversation_id",
                 "open_escalations",
                 "started_at",
                 "stale",
@@ -399,7 +399,7 @@ async def test_a_session_is_started_named_listed_renamed_and_attached_again(
             assert isinstance(listed["stored"], list)
             for conversation in listed["stored"]:
                 assert set(conversation) == {
-                    "claude_session_id",
+                    "conversation_id",
                     "last_input",
                     "turns",
                     "age_s",
@@ -480,7 +480,7 @@ async def test_attaching_to_a_named_dormant_session_resumes_it_through_the_serve
             await editor.request("ide.detach")
         async with owner_db(db_url) as db:
             row = await db.one(
-                "SELECT claude_session_id FROM sessions WHERE id = %s::uuid", (old_id,)
+                "SELECT conversation_id FROM sessions WHERE id = %s::uuid", (old_id,)
             )
         assert row is not None and row[0]
         conversation = row[0]
@@ -505,12 +505,11 @@ async def test_attaching_to_a_named_dormant_session_resumes_it_through_the_serve
         assert unnamed.value.code == -32011
     async with owner_db(db_url) as db:
         rows = await db.all(
-            "SELECT kind, claude_session_id FROM session_requests WHERE state = 'started' "
-            "ORDER BY id"
+            "SELECT kind, conversation_id FROM session_requests WHERE state = 'started' ORDER BY id"
         )
         assert rows == [("new", None), ("resume", conversation)]
         assert await db.one(
-            "SELECT claude_session_id FROM sessions WHERE id = %s::uuid", (new_id,)
+            "SELECT conversation_id FROM sessions WHERE id = %s::uuid", (new_id,)
         ) == (conversation,)
 
 
@@ -532,7 +531,7 @@ async def test_an_editor_is_told_that_its_session_was_started_again(
     ):
         old = (await one.request("ide.start", {"kind": "new"}))["session_id"]
         await two.request("ide.attach", {"session": old})
-        conversation = (await two.call("state.get"))["claude_session_id"]
+        conversation = (await two.call("state.get"))["conversation_id"]
         await two.call("session.stop")
         await two.call("session.start", {"resume_id": conversation})
         await one.wait_link("lost")
@@ -627,7 +626,7 @@ async def test_a_resume_of_a_conversation_that_runs_elsewhere_attaches_to_it(
         first = await one.request("ide.start", {"kind": "new"})
         resume = {
             "kind": "resume",
-            "claude_session_id": (await one.call("state.get"))["claude_session_id"],
+            "conversation_id": (await one.call("state.get"))["conversation_id"],
         }
         await one.call("session.stop")
         resumed = await one.request("ide.start", resume)
@@ -696,10 +695,10 @@ async def test_a_start_the_server_refuses_says_why_and_an_unnamed_start_has_no_n
         async with bridged(workspace, store, user=USER) as editor:
             with pytest.raises(Failed) as refused:
                 await editor.request(
-                    "ide.start", {"kind": "resume", "claude_session_id": "not-a-uuid"}
+                    "ide.start", {"kind": "resume", "conversation_id": "not-a-uuid"}
                 )
             assert refused.value.code == -32014
-            assert "no Claude session id" in refused.value.message
+            assert "no conversation id" in refused.value.message
 
             started = await editor.request("ide.start", {"kind": "new"})
             assert started["attached"] is True
@@ -1040,7 +1039,7 @@ async def test_a_rule_from_the_editor_is_bound_to_the_attached_session(db_url: s
             str(
                 await db.scalar(
                     "INSERT INTO sessions (project_id, host_id, os_user, directory, pid, state,"
-                    " claude_session_id) VALUES ((SELECT id FROM projects WHERE name = %s),"
+                    " conversation_id) VALUES ((SELECT id FROM projects WHERE name = %s),"
                     " %s, 'u', '/w', 1, 'idle', %s) RETURNING id::text",
                     (project, host, conversation),
                 )

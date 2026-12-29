@@ -60,8 +60,8 @@ Proposal: a clean cut, without the old name beside the new one. There are no use
 3. The grants of the recreated functions and of the column are the same before and after, read from the catalog.
 4. Each recreated function is called once as the role that uses it.
 5. A search over the source finds the old name only in the places listed as "not renamed".
-6. An old client against the new server, over the real protocol: a client that announces version 1 and sends `claude_session_id` in `ide.start` gets
-   an error that names the versions. It must not start a new conversation in place of the one it asked for.
+6. An old client against the new server, over the real protocol: a client that sends `claude_session_id` in `ide.start` gets an error that tells it to
+   update. It must not start a new conversation in place of the one it asked for. (A client does not name its own version.)
 7. The recorded runs (`test-scenarios/harness/runs`) are recorded anew or changed by a script, and the difference is the name only.
 
 ## Order

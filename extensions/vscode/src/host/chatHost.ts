@@ -599,7 +599,7 @@ export class ChatHost implements Disposable {
         await this.forkConversation();
         return;
       case 'startConversation':
-        await this.startConversation(message.claudeSessionId);
+        await this.startConversation(message.conversationId);
         return;
       case 'cancelStart':
         await this.sessions.cancelStart();
@@ -705,7 +705,7 @@ export class ChatHost implements Disposable {
     const entry = state.sessions.list.find((s) => s.id === id);
     if (!entry) return;
     if (entry.stale) {
-      const running = isAttached(state) && stoppedMessage(state) === '' ? state.session.claudeSessionId : null;
+      const running = isAttached(state) && stoppedMessage(state) === '' ? state.session.conversationId : null;
       const gone = goneSession(entry, running);
       if (gone.kind === 'says') {
         this.notice('info', gone.text);
@@ -1143,7 +1143,7 @@ export class ChatHost implements Disposable {
    */
   private async forkBefore(turn: number, uuid: string | undefined, rewind: boolean): Promise<void> {
     const state = this.chat.state;
-    const conversation = state.session.claudeSessionId;
+    const conversation = state.session.conversationId;
     if (!isAttached(state) || !conversation) {
       void this.ui.notify('info', 'calu: attach to a session with a conversation first.');
       return;
@@ -1177,7 +1177,7 @@ export class ChatHost implements Disposable {
    *   shown.
    */
   async forkConversation(): Promise<void> {
-    const conversation = this.chat.state.session.claudeSessionId;
+    const conversation = this.chat.state.session.conversationId;
     if (!conversation) {
       void this.ui.notify('info', 'calu: attach to a session with a conversation first.');
       return;
@@ -1196,14 +1196,14 @@ export class ChatHost implements Disposable {
    * A session of this server in the folder stops when the resumed one starts
    * (`serve.one_session_per_directory`).
    *
-   * @param claudeSessionId The conversation; default: the conversation of this chat (also of
+   * @param conversationId The conversation; default: the conversation of this chat (also of
    *   a session that ended).
    * @returns A promise that resolves when the session started, the failure was shown or the
    *   person declined.
    */
-  async startConversation(claudeSessionId?: string): Promise<void> {
+  async startConversation(conversationId?: string): Promise<void> {
     const state = this.chat.state;
-    const conversation = claudeSessionId ?? state.session.claudeSessionId;
+    const conversation = conversationId ?? state.session.conversationId;
     if (!conversation) {
       void this.ui.notify('info', 'calu: this chat has no conversation to take up. /start <conversation id> names one.');
       return;

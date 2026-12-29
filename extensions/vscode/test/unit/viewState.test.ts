@@ -56,7 +56,7 @@ describe('applyEvent', () => {
       ev('ui.notice', { level: 'info', text: 'x', seq: 99 }),
     ]);
     expect(s.bridge).toEqual({ status: 'running', version: '0.9' });
-    expect(s.session).toMatchObject({ state: 'idle', claudeSessionId: 'C1', backgroundTasks: 1 });
+    expect(s.session).toMatchObject({ state: 'idle', conversationId: 'C1', backgroundTasks: 1 });
     expect(s.usage).toMatchObject({ costUsd: 0.01, numTurns: 2 });
     expect(s.lastSeq).toBe(6);
     expect(s.items[MAIN].map((i) => i.kind)).toEqual(['user', 'assistant', 'turn', 'notice']);
@@ -381,7 +381,7 @@ describe('link and files', () => {
           state: 'idle',
           workspace: '/w',
           project: 'demo',
-          claude_session_id: 'C1',
+          conversation_id: 'C1',
           model: 'sonnet',
           effort: 'high',
           report_verbosity: 'technical',
@@ -418,7 +418,7 @@ describe('link and files', () => {
       });
       expect(honestyChip(ended.honesty, ended.reviewAsked).label).toBe('Honesty: 2 unreviewed, no baseline');
       // The conversation stays known: `/start` takes it up again.
-      expect(ended.session).toMatchObject({ sessionId: 's1', claudeSessionId: 'C1', workspace: '/w', state: before === attached ? 'stopped' : 'failed' });
+      expect(ended.session).toMatchObject({ sessionId: 's1', conversationId: 'C1', workspace: '/w', state: before === attached ? 'stopped' : 'failed' });
     }
     expect(settings(applyEvent(attached, ev('ui.detached')))).toEqual(settings(fresh));
     // A link that is given up for another reason keeps them: the same session may come back.

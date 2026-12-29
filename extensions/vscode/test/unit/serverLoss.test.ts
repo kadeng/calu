@@ -13,7 +13,7 @@ import { applyEvents, initialViewState, type ViewEvent, type ViewState } from '.
 const running: ViewEvent = { method: 'bridge.status', params: { status: 'running' } };
 const attached: ViewEvent = {
   method: 'ui.attached',
-  params: { session_id: 's1', initialize: { workspace: '/w' }, snapshot: { state: 'running', claude_session_id: 'c-1' }, events: [] },
+  params: { session_id: 's1', initialize: { workspace: '/w' }, snapshot: { state: 'running', conversation_id: 'c-1' }, events: [] },
 };
 const said: ViewEvent = { method: 'assistant.text', params: { text: 'hello', agent_id: null } };
 const escalate: ViewEvent = {
@@ -140,7 +140,7 @@ describe('the chat after the server stopped', () => {
 });
 
 describe('the chat after the session said that it stopped', () => {
-  const agy = { state: 'running', claude_session_id: 'c-1', agent_name: 'Antigravity', harness: 'antigravity', capabilities: {} };
+  const agy = { state: 'running', conversation_id: 'c-1', agent_name: 'Antigravity', harness: 'antigravity', capabilities: {} };
   const attachedAgy: ViewEvent = { method: 'ui.attached', params: { session_id: 's1', initialize: { workspace: '/w' }, snapshot: agy, events: [] } };
   const stops = (state: string): ViewEvent => ({ method: 'session.state', params: { state } });
   const reconnecting: ViewEvent = { method: 'ui.link', params: { state: 'reconnecting', message: 'no reason given' } };
@@ -159,7 +159,7 @@ describe('the chat after the session said that it stopped', () => {
     expect(cards[0]).toMatchObject({ primary: { label: 'Resume the conversation', message: { type: 'startConversation' } }, secondary: [{ label: 'New session' }] });
     expect(cards[0].message).toContain(message);
     expect(s.items.main).toHaveLength(1);
-    expect(s.session).toMatchObject({ claudeSessionId: 'c-1', agent: { name: 'Antigravity' } });
+    expect(s.session).toMatchObject({ conversationId: 'c-1', agent: { name: 'Antigravity' } });
     expect(sessionLabel(s)).toMatchObject({ label: 'w', dot: said_ });
     expect(statusBarEntry(s).text).toBe('$(shield) calu: session ended');
   });
@@ -211,7 +211,7 @@ describe('the waiting timer', () => {
       params: {
         session_id: 's1',
         initialize: { workspace: '/w' },
-        snapshot: { state: 'escalated', claude_session_id: 'c-1', escalations: [escalate.params] },
+        snapshot: { state: 'escalated', conversation_id: 'c-1', escalations: [escalate.params] },
         events: [],
       },
     });

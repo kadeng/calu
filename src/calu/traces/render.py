@@ -248,7 +248,7 @@ class Header:
     calu_session: str | None
     """Id of the `sessions` row, or None if the row could not be written."""
     claude_session: str | None
-    """Claude Code's session id, or None while it is not known."""
+    """The conversation id, or None while it is not known."""
     project: str
     started: datetime | None
     """When the trace started, with a time zone; None leaves the time out of the header
@@ -337,17 +337,17 @@ def render_header(header: Header) -> str:
     return "\n".join(lines)
 
 
-def session_marker(claude_session_id: str) -> str:
+def session_marker(conversation_id: str) -> str:
     """Return the text by which a trace file names the Claude session it records.
 
     Args:
-        claude_session_id: Claude Code's session id.
+        conversation_id: The conversation id.
 
     Returns:
         "Claude session: `<id>`", as the header and the later note write it and
         `find_trace_of` searches it.
     """
-    return f"Claude session: `{one_line(claude_session_id)}`"
+    return f"Claude session: `{one_line(conversation_id)}`"
 
 
 class TraceRenderer:
@@ -368,7 +368,7 @@ class TraceRenderer:
         Args:
             narrated: True for the narrated form (Claude's text and thinking as blocks to be
                 narrated), False for the plain form (text and thinking verbatim).
-            claude_session: The Claude session id the header already names, or None.
+            claude_session: The conversation id the header already names, or None.
             turn_numbers: True for "## Turn 3" ... "### End of turn 3"; False for "## Turn"
                 ... "### End of turn" (`traces.turn_numbers`).
         """
@@ -560,7 +560,7 @@ class TraceRenderer:
         return [Block(f"## Turn {self._turn}" if self.turn_numbers else "## Turn", fixed=True)]
 
     def _session_id(self, session_id: str | None) -> list[Block]:
-        """Return a line that names Claude's session id when it becomes known or changes.
+        """Return a line that names the conversation id when it becomes known or changes.
 
         Args:
             session_id: The id an event carries, or None.
@@ -991,7 +991,7 @@ def create_trace_file(workspace: Path, target: Path, random_name: bool = False) 
         raise TraceFileError(f"cannot create a trace file in {target}: {exc}") from exc
 
 
-def find_trace_of(root: Path, claude_session_id: str, skip: Path | None = None) -> Path | None:
+def find_trace_of(root: Path, conversation_id: str, skip: Path | None = None) -> Path | None:
     """Find the newest trace file that records a Claude session.
 
     Reads at most `SEARCHED_FILES` files below `root`, newest first, and of each at most
@@ -999,14 +999,14 @@ def find_trace_of(root: Path, claude_session_id: str, skip: Path | None = None) 
 
     Args:
         root: The trace directory (`<workspace>/<traces.directory>`).
-        claude_session_id: Claude Code's session id.
+        conversation_id: The conversation id.
         skip: A file to leave out (the one being written), or None.
 
     Returns:
-        The file whose text holds `session_marker(claude_session_id)` and that was changed
+        The file whose text holds `session_marker(conversation_id)` and that was changed
         last; None if there is none, or the directory cannot be read.
     """
-    marker = session_marker(claude_session_id).encode()
+    marker = session_marker(conversation_id).encode()
     candidates: list[tuple[float, Path]] = []
     try:
         # Every layout's depth: the layout may have changed between two sessions.

@@ -52,7 +52,7 @@ class NamedStore(MemorySessionStore):
 
 
 def _runner(script: FakeScript, workspace: Path, resumed: list[str]) -> FakeRunner:
-    """Build a fake runner whose Claude session id is that of a resumed conversation, else new.
+    """Build a fake runner whose conversation id is that of a resumed conversation, else new.
 
     `calu serve` refuses to resume an id that is no UUID; the fake's own id is not one.
 
@@ -202,7 +202,7 @@ class Hosting:
             tg: The task group the request's `_host` runs in.
             directory: The session's directory.
             config: The configuration of its session; None for the default.
-            resume: The Claude session id the request resumes; None for a new conversation.
+            resume: The conversation id the request resumes; None for a new conversation.
 
         Returns:
             The request id.
@@ -216,7 +216,7 @@ class Hosting:
             id=key,
             state="claimed",
             kind="resume" if resume is not None else "new",
-            claude_session_id=resume,
+            conversation_id=resume,
         )
         self.server.sessions[key] = request
         if config is not None:
@@ -378,7 +378,7 @@ async def test_a_stopped_sessions_conversation_can_be_resumed_but_a_running_ones
         holders = [
             key
             for key, request in hosting.server.sessions.items()
-            if request.claude_session_id == conversation
+            if request.conversation_id == conversation
         ]
         assert holders == [resumed]
         capsys.readouterr()
@@ -389,7 +389,7 @@ async def test_a_stopped_sessions_conversation_can_be_resumed_but_a_running_ones
             id=99,
             state="claimed",
             kind="resume",
-            claude_session_id=conversation,
+            conversation_id=conversation,
         )
         hosting.server.sessions[99] = request
         with anyio.fail_after(10):
@@ -429,7 +429,7 @@ async def test_a_conversation_is_free_again_when_its_session_began_another_one(
                 directory=str(project),
                 id=99,
                 kind="resume",
-                claude_session_id=wanted,
+                conversation_id=wanted,
             )
             return hosting.server._holders(request)
 

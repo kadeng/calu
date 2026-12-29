@@ -2525,8 +2525,8 @@ def start_card_lines(
     )
     head.append(f"  ·  calu keeps running, {model.agent_name} does not", palette.muted)
     resumes = (
-        f"resumes the conversation {model.claude_session_id[:8]}"
-        if model.claude_session_id
+        f"resumes the conversation {model.conversation_id[:8]}"
+        if model.conversation_id
         else "starts a new conversation"
     )
     chosen = f"{next_model or model.model_name or 'default'} / " + (

@@ -190,13 +190,13 @@ async def test_requests_the_server_refuses_say_why(db_url: str, tmp_path: Path):
     async with owner_db(db_url) as db, serving(session_url, max_sessions=2) as server:
         missing = await ask(db, request(tmp_path / "nowhere"))
         assert missing.state == "failed" and "is not a directory" in missing.message
-        bad = await ask(db, request(tmp_path, kind="fork", claude_session_id="abc"))
-        assert bad.state == "failed" and "no Claude session id" in bad.message
-        one = await ask(db, request(first, kind="resume", claude_session_id=conversation))
+        bad = await ask(db, request(tmp_path, kind="fork", conversation_id="abc"))
+        assert bad.state == "failed" and "no conversation id" in bad.message
+        one = await ask(db, request(first, kind="resume", conversation_id=conversation))
         assert one.state == "started"
-        twice = await ask(db, request(first, kind="resume", claude_session_id=conversation))
+        twice = await ask(db, request(first, kind="resume", conversation_id=conversation))
         assert twice.state == "failed" and "already runs the conversation" in twice.message
-        fork = await ask(db, request(second, kind="fork", claude_session_id=conversation))
+        fork = await ask(db, request(second, kind="fork", conversation_id=conversation))
         assert fork.state == "started"
         full = await ask(db, request(tmp_path))
         assert full.state == "failed" and "its limit" in full.message
@@ -283,7 +283,7 @@ async def test_a_session_survives_a_restart_of_the_server_and_comes_back_on_atta
             assert first.state == "started" and first.session_id
         # The server is gone, and so is its session's process; the conversation is not.
         (before,) = [row for row in await herd.sessions(db, False) if row.id == first.session_id]
-        assert before.ended_at is not None and before.claude_session_id
+        assert before.ended_at is not None and before.conversation_id
         assert [row.id for row in await herd.sessions(db, True)] == []
 
         errors = tmp_path / "attach-stderr.log"
@@ -317,7 +317,7 @@ async def test_a_session_survives_a_restart_of_the_server_and_comes_back_on_atta
         rows = [
             row
             for row in await herd.sessions(db, False)
-            if row.claude_session_id == before.claude_session_id
+            if row.conversation_id == before.conversation_id
         ]
         # The same conversation in a new run of it: Claude Code continues the transcript, and
         # the new session reads the turns of the earlier one (D65).
@@ -475,17 +475,17 @@ async def test_the_web_interface_asks_the_server_for_a_session(
             )
             assert fork.status_code == 303, fork.text
             (filed,) = await db.all(
-                "SELECT kind, claude_session_id, prompt, label FROM session_requests"
+                "SELECT kind, conversation_id, prompt, label FROM session_requests"
                 " ORDER BY id DESC LIMIT 1"
             )
-            conversation = rows[first.session_id or ""].claude_session_id
+            conversation = rows[first.session_id or ""].conversation_id
             assert filed == ("fork", conversation, "go on", "calu web")
 
             # The fork says where it comes from, on its live view and its history page, and
             # the conversation it left names it.
             forked = fork.headers["location"].split("/sessions/")[1].removesuffix("/live")
             origin = await herd.fork_origin(db, forked)
-            assert origin is not None and origin.claude_session_id == conversation
+            assert origin is not None and origin.conversation_id == conversation
             assert origin.before_turn is None and origin.session_id == first.session_id
             live = await web.get(f"/sessions/{forked}/live")
             assert "This session is a <strong>fork</strong>" in live.text

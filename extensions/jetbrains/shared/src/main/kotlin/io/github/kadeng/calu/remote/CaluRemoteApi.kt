@@ -136,7 +136,7 @@ interface CaluRemoteApi : RemoteApi<Unit> {
      *
      * Actions and their arguments (`argsJson` is a JSON object):
      *
-     *     attach {session?}            start {kind, claude_session_id?, fork_before_turn?, prompt?, name?}
+     *     attach {session?}            start {kind, conversation_id?, fork_before_turn?, prompt?, name?}
      *     cancelStart {}               detach {}                    refreshSessions {}
      *     send {text, inject, tab}     decide {key, allow, note?, answer?}
      *     interrupt {}                 setModel {model}             setEffort {effort}

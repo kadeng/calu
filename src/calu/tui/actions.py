@@ -215,7 +215,7 @@ class Actions:
         """Start a Claude session, or resume one (`session.start`).
 
         Args:
-            resume_id: The Claude session id to resume; None starts a new conversation.
+            resume_id: The conversation id to resume; None starts a new conversation.
             model: A model alias or id for this and later starts. With None, a new
                 conversation keeps the setting, and a resumed one takes the model of its
                 last run if that run recorded one.
@@ -389,7 +389,7 @@ class Actions:
         """
         model = None if name in (None, "", "default") else name
         if self.model.state in {"stopped", "failed"}:
-            outcome = await self.start(self.model.claude_session_id, model=model)
+            outcome = await self.start(self.model.conversation_id, model=model)
             if outcome.ok and model is None:
                 outcome = await self.request("model.set", {"model": None})
             done = f"session started with the model {model or 'default'}"
@@ -572,7 +572,7 @@ class Actions:
         the stop; background tasks and subagents of the session are lost.
 
         Args:
-            resume_id: The Claude session id to resume; None starts a new conversation.
+            resume_id: The conversation id to resume; None starts a new conversation.
             model: A model alias or id for the start; None works as for `start`: a new
                 conversation keeps the setting, and a resumed one takes the model of its
                 last run if that run recorded one.

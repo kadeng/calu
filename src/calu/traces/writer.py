@@ -161,7 +161,7 @@ class TraceWriter:
                 exists, when the trace cannot be written, and for the first block that is
                 withheld. The two problems are in calu's log as well; with None they are only
                 there, and the path is told nowhere.
-            continues: (Claude session id, "resumed" or "forked") if this session continues
+            continues: (conversation id, "resumed" or "forked") if this session continues
                 another conversation: `run` looks for that conversation's trace file and
                 names it in the header.
             queue_blocks: How many blocks may wait to be written; further blocks are left
@@ -193,7 +193,7 @@ class TraceWriter:
         self.counted = Counted()
         self.fed = 0
         """Blocks that events of the session added (`feed`), queued or left out. The line that
-        names Claude's session id, from a `session.state` event, and calu's own lines (`note`)
+        names the conversation id, from a `session.state` event, and calu's own lines (`note`)
         are not counted. A file that got none is removed when it is closed."""
         self.removed = False
         """True once the file was removed at its end because no event added a block."""
@@ -243,7 +243,7 @@ class TraceWriter:
             return
         try:
             for block in self.renderer.render(event, resolved_by):
-                # The line with Claude's session id is no step when `session.state` brings
+                # The line with the conversation id is no step when `session.state` brings
                 # it. A `turn.result` that brings a new id counts it (`render` adds it there).
                 self.fed += not isinstance(event, SessionState)
                 self._append(block)
@@ -692,7 +692,7 @@ class TraceWriter:
 
         A block whose text is ready is written; any other block is written as its heading
         with `WITHHELD_AT_END`, never as its own text. If no step of the session added a block
-        (`fed` stays 0; the line with Claude's session id does not count), the file and the
+        (`fed` stays 0; the line with the conversation id does not count), the file and the
         directories left empty by it are removed instead (`_remove_empty`).
         """
         if self._fd is None:

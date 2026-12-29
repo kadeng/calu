@@ -16,7 +16,7 @@ export type SessionChoice =
   | { kind: 'new' }
   | { kind: 'attach'; sessionId: string }
   /** Resume the stored conversation, or (via the entry's button) fork it. */
-  | { kind: 'stored'; claudeSessionId: string };
+  | { kind: 'stored'; conversationId: string };
 
 /** One row of the QuickPick: an entry or a separator line. */
 export type SessionPick =
@@ -134,8 +134,8 @@ function storedPick(c: StoredConversation): SessionPick {
     separator: false,
     label: [c.name ? oneLine(c.name) : '', oneLine(c.last_input)].filter(Boolean).join(': ') || '(no user input)',
     description: `${c.agent ? `${c.agent} · ` : ''}${c.turns} turn${c.turns === 1 ? '' : 's'} · ${formatAge(c.age_s)}`,
-    detail: `${c.claude_session_id}${c.outside ? ' · started without calu' : ''}`,
-    choice: { kind: 'stored', claudeSessionId: c.claude_session_id },
+    detail: `${c.conversation_id}${c.outside ? ' · started without calu' : ''}`,
+    choice: { kind: 'stored', conversationId: c.conversation_id },
     current: false,
   };
 }
@@ -164,7 +164,7 @@ export function withoutCodicons(text: string): string {
 export function buildSessionPicks(sessions: Partial<IdeSessionsResult>, attachedId: string | null): SessionPick[] {
   const running = Array.isArray(sessions.running) ? sessions.running.filter((s) => s && typeof s.id === 'string') : [];
   const stored = Array.isArray(sessions.stored)
-    ? sessions.stored.filter((c) => c && typeof c.claude_session_id === 'string' && !c.running)
+    ? sessions.stored.filter((c) => c && typeof c.conversation_id === 'string' && !c.running)
     : [];
   const picks: SessionPick[] = [
     {

@@ -371,7 +371,7 @@ async def test_an_escalation_of_a_gone_session_says_so(db_url: str) -> None:
 
 
 async def test_the_conversations_of_a_directory_are_listed_freshest_first(db_url: str) -> None:
-    """D203: one line per Claude session id of the directory, however many runs it took,
+    """D203: one line per conversation id of the directory, however many runs it took,
     with the age of the last activity and the last input of the user."""
     owner = await connect(db_url)
     db = Db(owner)
@@ -392,7 +392,7 @@ async def test_the_conversations_of_a_directory_are_listed_freshest_first(db_url
                 SessionIdentity(hostname=host, os_user=user, directory=directory, pid=7)
             )
             if claude_id is not None:
-                await store.set_claude_session(claude_id)
+                await store.set_conversation(claude_id)
             for number, inputs in turns.items():
                 await store.save_turn(TurnRecord(index=number, user_inputs=inputs))
             return session_id
@@ -434,7 +434,7 @@ async def test_the_conversations_of_a_directory_are_listed_freshest_first(db_url
             return await herd.conversations(db, directory, "box", "u", limit)
 
         rows = await listed("/w", 5)
-        assert [row.claude_session_id for row in rows] == ["conv-c", "conv-a", "conv-b"]
+        assert [row.conversation_id for row in rows] == ["conv-c", "conv-a", "conv-b"]
         newest, a, b = rows
         assert (newest.last_input, newest.turns, newest.running) == ("start c", 1, True)
         assert (a.last_input, a.turns, a.running) == ("last of a", 2, False)
@@ -442,11 +442,11 @@ async def test_the_conversations_of_a_directory_are_listed_freshest_first(db_url
         assert (b.last_input, b.turns) == ("only b", 2), "the last turn that holds an input"
         assert 4.9 * 86_400 < b.age_s < 5.1 * 86_400
 
-        assert [r.claude_session_id for r in await listed("/w", 2)] == ["conv-c", "conv-a"]
+        assert [r.conversation_id for r in await listed("/w", 2)] == ["conv-c", "conv-a"]
         assert len(await listed("/w", 0)) == 1, "at least one"
         assert await listed("/nowhere", 5) == []
         (elsewhere,) = await herd.conversations(db, "/w", "other-box", "u", 5)
-        assert elsewhere.claude_session_id == "conv-other-host"
+        assert elsewhere.conversation_id == "conv-other-host"
         # A process that stopped saying it runs is not "running", whatever its row says.
         await db.execute(
             "UPDATE sessions SET last_seen = now() - interval '10 minutes' WHERE id = %s::uuid",
@@ -468,12 +468,12 @@ async def test_a_conversation_stopped_in_its_first_turn_is_listed_with_its_input
         await setup(owner, db_url, "test:model")
         store = DatabaseSessionStore(db)
         await store.start(SessionIdentity(hostname="box", os_user="u", directory="/w", pid=7))
-        await store.set_claude_session("c-cut")
+        await store.set_conversation("c-cut")
         started = TurnRecord(index=1, user_inputs=["look into the parser"])
         await store.save_turn(started)
 
         (row,) = await herd.conversations(db, "/w", "box", "u", 5)
-        assert (row.claude_session_id, row.last_input, row.turns) == (
+        assert (row.conversation_id, row.last_input, row.turns) == (
             "c-cut",
             "look into the parser",
             1,
@@ -513,7 +513,7 @@ async def test_conversations_of_every_harness_can_be_continued(
         ):
             store = DatabaseSessionStore(db)
             await store.start(replace(IDENTITY, harness=harness))
-            await store.set_claude_session(name)
+            await store.set_conversation(name)
             await store.save_turn(TurnRecord(index=1, user_inputs=["hello"]))
         assert await store.last_run_harness("a-kept") == "antigravity"
         assert await store.last_run_harness("unknown") is None
@@ -522,17 +522,17 @@ async def test_conversations_of_every_harness_can_be_continued(
 
         monkeypatch.setattr(herd, "transcripts", lambda *_: [])
         found = await herd.stored_conversations(db, Path("/w"), "box", "u", 5, resumable=True)
-        assert [(row.claude_session_id, row.agent) for row in found] == [
+        assert [(row.conversation_id, row.agent) for row in found] == [
             ("a-kept", "Antigravity CLI")
         ]
         every = await herd.stored_conversations(db, Path("/w"), "box", "u", 5)
-        assert {row.claude_session_id: row.agent for row in every} == {
+        assert {row.conversation_id: row.agent for row in every} == {
             "a-kept": "Antigravity CLI",
             "c-gone": "Claude Code",
         }
         await db.execute("UPDATE sessions SET harness = 'newer' WHERE harness = 'antigravity'")
         found = await herd.stored_conversations(db, Path("/w"), "box", "u", 5, resumable=True)
-        assert [(row.claude_session_id, row.agent) for row in found] == [("a-kept", "newer")]
+        assert [(row.conversation_id, row.agent) for row in found] == [("a-kept", "newer")]
     finally:
         await owner.close()
 
@@ -578,7 +578,7 @@ async def test_a_conversation_is_titled_with_the_users_words_not_calus_relay_req
         await setup(owner, db_url, "test:model")
         store = DatabaseSessionStore(db)
         await store.start(SessionIdentity(hostname="box", os_user="u", directory="/w", pid=7))
-        await store.set_claude_session("c-relay")
+        await store.set_conversation("c-relay")
         wrapped = RELAY_TEMPLATE.format(name="tests", to="a1", text="run them\n\nonce more")
         await store.save_turn(TurnRecord(index=1, user_inputs=[wrapped]))
         (row,) = await herd.conversations(db, "/w", "box", "u", 5)
@@ -1203,7 +1203,7 @@ async def test_the_dormant_session_is_the_newest_of_the_nearest_directory(db_url
                 SessionIdentity(hostname=host, os_user=user, directory=directory, pid=7)
             )
             if claude_id is not None:
-                await store.set_claude_session(claude_id)
+                await store.set_conversation(claude_id)
             await store.end("stopped")
             await db.execute(
                 "UPDATE sessions SET started_at = now() - make_interval(hours => %s)"
@@ -1238,7 +1238,7 @@ async def test_the_dormant_session_is_the_newest_of_the_nearest_directory(db_url
         assert await found(["/w"], elsewhere[:8]) is None, "the hint and the directory both"
 
         row = await herd.dormant_session(db, "box", "u", ["/w"])
-        assert row is not None and row.claude_session_id == "conv-new"
+        assert row is not None and row.conversation_id == "conv-new"
         assert row.ended_at is not None and not row.stale
     finally:
         await owner.close()
@@ -1310,7 +1310,7 @@ async def test_a_resumed_conversation_keeps_its_name(db_url: str) -> None:
             session_id = await store.start(
                 SessionIdentity(hostname="box", os_user="u", directory="/w", pid=7)
             )
-            await store.set_claude_session(conversation)
+            await store.set_conversation(conversation)
             if starts:
                 await store.keep_name()
             await store.save_turn(TurnRecord(index=1, user_inputs=["fix the parser"]))
@@ -1323,7 +1323,7 @@ async def test_a_resumed_conversation_keeps_its_name(db_url: str) -> None:
         async def listed() -> str:
             """Return the name of c1 in the list of conversations."""
             rows = await herd.conversations(db, "/w", "box", "u")
-            (row,) = [row for row in rows if row.claude_session_id == "c1"]
+            (row,) = [row for row in rows if row.conversation_id == "c1"]
             return row.name
 
         first = await run("c1")

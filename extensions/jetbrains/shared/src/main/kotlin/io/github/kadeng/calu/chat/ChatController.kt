@@ -529,7 +529,7 @@ class ChatController(
      * "no-server" hint.
      *
      * @param kind "new", "resume" or "fork".
-     * @param claudeSessionId The conversation to resume or fork; `null` for "new".
+     * @param conversationId The conversation to resume or fork; `null` for "new".
      * @param forkBeforeTurn Cut the conversation before this turn; `null` for all of it.
      * @param prompt First message of the session; `null` for none.
      * @param name Name of the session; `null` or "" for none.
@@ -537,7 +537,7 @@ class ChatController(
      */
     suspend fun startSession(
         kind: String,
-        claudeSessionId: String? = null,
+        conversationId: String? = null,
         forkBeforeTurn: Int? = null,
         prompt: String? = null,
         name: String? = null,
@@ -547,7 +547,7 @@ class ChatController(
             "fork" -> "Forking the conversation"
             else -> "Starting a session"
         },
-        kind, claudeSessionId, forkBeforeTurn, prompt, name,
+        kind, conversationId, forkBeforeTurn, prompt, name,
     )
 
     /**
@@ -557,7 +557,7 @@ class ChatController(
      * @param title What is being done, e.g. "Forking the conversation": shown while the request
      *   waits (`ViewState.starting.title`) and in a failure message.
      * @param kind "new", "resume" or "fork".
-     * @param claudeSessionId The conversation to resume or fork; `null` for "new".
+     * @param conversationId The conversation to resume or fork; `null` for "new".
      * @param forkBeforeTurn Cut the conversation before this turn; `null` for all of it.
      * @param prompt First message of the session; `null` for none.
      * @param name Name of the session; `null` or "" for none.
@@ -566,7 +566,7 @@ class ChatController(
     suspend fun startSessionAs(
         title: String,
         kind: String,
-        claudeSessionId: String? = null,
+        conversationId: String? = null,
         forkBeforeTurn: Int? = null,
         prompt: String? = null,
         name: String? = null,
@@ -579,7 +579,7 @@ class ChatController(
         try {
             val params = buildJsonObject {
                 put("kind", JsonPrimitive(kind))
-                claudeSessionId?.let { put("claude_session_id", JsonPrimitive(it)) }
+                conversationId?.let { put("conversation_id", JsonPrimitive(it)) }
                 forkBeforeTurn?.let { put("fork_before_turn", JsonPrimitive(it)) }
                 prompt?.takeIf { it.isNotBlank() }?.let { put("prompt", JsonPrimitive(it)) }
                 name?.trim()?.takeIf { it.isNotEmpty() }?.let { put("name", JsonPrimitive(it)) }

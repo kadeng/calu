@@ -201,7 +201,7 @@ class EscalationDesk:
         store_failed: Callable[[str, BaseException], Awaitable[None]],
         store_succeeded: Callable[[], None],
         timeout_s: Callable[[], float],
-        claude_session_id: Callable[[], str | None],
+        conversation_id: Callable[[], str | None],
         row_context: Callable[[Step, str], dict[str, Any]],
         step_row: Callable[[Step], int | None],
         stop_session: Callable[[], None],
@@ -221,7 +221,7 @@ class EscalationDesk:
             store_succeeded: Notes that a store write succeeded, which ends a run of failures.
             timeout_s: Returns the configured escalation timeout in seconds at the moment of
                 the call; 0 means no timeout.
-            claude_session_id: Returns Claude Code's session id, or None if it is not known.
+            conversation_id: Returns the conversation id, or None if it is not known.
             row_context: Returns the context to store with a step's escalation row, given the
                 step and its Markdown rendering.
             step_row: Returns the id of a step's `steps` row, or None if it has none.
@@ -239,7 +239,7 @@ class EscalationDesk:
         self._store_failed = store_failed
         self._store_succeeded = store_succeeded
         self._timeout_s = timeout_s
-        self._claude_session_id = claude_session_id
+        self._conversation_id = conversation_id
         self._row_context = row_context
         self._step_row = step_row
         self._stop_session = stop_session
@@ -667,7 +667,7 @@ class EscalationDesk:
 
         The session ends the running turn and Claude Code's process instead of waiting for
         ever. Where a person can come back (`resumes_after_timeout`), the session resumes the
-        conversation at once and waits for a message; otherwise Claude's session id is in the
+        conversation at once and waits for a message; otherwise the conversation id is in the
         database, so `calu run --resume <id>` takes the conversation up again. The escalation
         row is cancelled with the reason. The stop runs in its own task (`stop_session` of the
         constructor), because this call happens inside the tool call that is being held:
@@ -684,7 +684,7 @@ class EscalationDesk:
                 "user's next message."
             )
         else:
-            session_id = self._claude_session_id()
+            session_id = self._conversation_id()
             resume = f"calu run --resume {session_id}" if session_id else "calu sessions"
             message = (
                 f"No decision within {wait_text(seconds)}. The step was denied and the session "

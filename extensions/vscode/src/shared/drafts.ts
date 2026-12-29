@@ -20,7 +20,7 @@ export interface DraftOwner {
  * @returns The attached session, else the one still in view, else the key "_".
  */
 export function draftOwner(state: ViewState): DraftOwner {
-  return { key: state.sessions.attachedId ?? state.session.sessionId ?? '_', conversation: state.session.claudeSessionId };
+  return { key: state.sessions.attachedId ?? state.session.sessionId ?? '_', conversation: state.session.conversationId };
 }
 
 /**

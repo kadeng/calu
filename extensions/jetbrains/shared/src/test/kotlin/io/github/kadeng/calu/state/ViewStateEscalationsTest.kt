@@ -316,7 +316,7 @@ class AttachingTest {
         "snapshot" to jo(
             "state" to "escalated",
             "workspace" to "/w",
-            "claude_session_id" to "C1",
+            "conversation_id" to "C1",
             "model" to "opus",
             "effort" to "high",
             "last_seq" to 9,
@@ -359,7 +359,7 @@ class AttachingTest {
             SessionView(
                 state = "escalated",
                 sessionId = "S1",
-                claudeSessionId = "C1",
+                conversationId = "C1",
                 workspace = "/w",
                 project = "demo",
                 model = "opus",

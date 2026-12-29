@@ -28,7 +28,7 @@ class ServerLossTest {
     private val attached = ev(
         "ui.attached",
         "session_id" to "s1", "initialize" to mapOf("workspace" to "/w"),
-        "snapshot" to mapOf("state" to "running", "claude_session_id" to "c-1"), "events" to emptyList<Any>(),
+        "snapshot" to mapOf("state" to "running", "conversation_id" to "c-1"), "events" to emptyList<Any>(),
     )
     private val said = ev("assistant.text", "text" to "hello", "agent_id" to null)
     private val escalate = ev(

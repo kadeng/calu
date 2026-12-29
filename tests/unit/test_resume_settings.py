@@ -84,7 +84,7 @@ async def test_a_failed_read_of_the_last_run_keeps_the_configured_settings(tmp_p
     store.run_settings["old"] = ("sonnet", "low")
     working = store.last_run_settings
 
-    async def broken(claude_session_id: str) -> tuple[str | None, str | None]:
+    async def broken(conversation_id: str) -> tuple[str | None, str | None]:
         raise RuntimeError("database gone")
 
     store.last_run_settings = broken  # type: ignore[method-assign]

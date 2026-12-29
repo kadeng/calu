@@ -139,7 +139,7 @@ def test_a_list_does_not_show_a_gone_session_as_waiting() -> None:
         state_since=now,
         started_at=now,
         ended_at=None,
-        claude_session_id=None,
+        conversation_id=None,
         open_escalations=0,
         silent_for_s=2220,
     )

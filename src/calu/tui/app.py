@@ -2564,7 +2564,7 @@ class CaluApp(App[None]):
         Args:
             text: The message.
         """
-        resume = self.model.claude_session_id
+        resume = self.model.conversation_id
         self._unsent = text
         outcome = await self.actions.restart(resume, self.next_model, self.next_effort)
         if not outcome.ok:
@@ -3351,21 +3351,21 @@ class CaluApp(App[None]):
         id is resumed with that conversation after a confirmation (`_resume`).
 
         Args:
-            rest: A Claude session id to resume, or `new` for a new conversation; empty
+            rest: A conversation id to resume, or `new` for a new conversation; empty
                 resumes the conversation of this session if it has one.
         """
-        if self.model.connection.status == "detached" and self.model.claude_session_id:
+        if self.model.connection.status == "detached" and self.model.conversation_id:
             if rest:
                 self.flash("not attached: /start continues this conversation; it takes no id here")
             else:
-                self._continue_elsewhere(self.model.claude_session_id)
+                self._continue_elsewhere(self.model.conversation_id)
             return
         running = self.model.state not in {"stopped", "failed"}
         if running and rest and rest != "new":
             self._resume(rest)
             return
-        resume = None if rest == "new" else (rest or self.model.claude_session_id)
-        other = resume != self.model.claude_session_id
+        resume = None if rest == "new" else (rest or self.model.conversation_id)
+        other = resume != self.model.conversation_id
         self._spawn(self._restart(resume, self.next_model, self.next_effort, reload=other))
 
     def _continue_elsewhere(self, conversation: str) -> None:
@@ -3388,7 +3388,7 @@ class CaluApp(App[None]):
             usable = [
                 row
                 for row in rows
-                if row.claude_session_id == conversation
+                if row.conversation_id == conversation
                 and not switch_refusal(row, self.model.calu_session_id, host)
             ]
             if usable:
@@ -3724,7 +3724,7 @@ class CaluApp(App[None]):
         Args:
             rest: The first message for Claude, or "".
         """
-        if not self.model.claude_session_id:
+        if not self.model.conversation_id:
             self.flash(
                 f"nothing to fork yet: {self.model.agent_name} has no session id", error=True
             )
@@ -3745,7 +3745,7 @@ class CaluApp(App[None]):
         """
         word, _, prompt = rest.strip().partition(" ")
         last = self.model.turn + 1
-        if not self.model.claude_session_id:
+        if not self.model.conversation_id:
             self.flash(
                 f"nothing to rewind yet: {self.model.agent_name} has no session id", error=True
             )
@@ -3803,7 +3803,7 @@ class CaluApp(App[None]):
             prompt: The first message for Claude, or "".
             before_turn: With "rewind": the number of the turn the branch starts before.
         """
-        claude_id = self.model.claude_session_id
+        claude_id = self.model.conversation_id
         command = (
             "calu start"
             + {
@@ -3822,7 +3822,7 @@ class CaluApp(App[None]):
             os_user=client_os_user(),
             directory=self.model.workspace,
             kind="resume" if kind == "rewind" else kind,
-            claude_session_id=None if kind == "new" else claude_id,
+            conversation_id=None if kind == "new" else claude_id,
             fork_before_turn=before_turn if kind == "rewind" else None,
             prompt=prompt.strip() or None,
             model=self.model.model_name or None,
@@ -4035,7 +4035,7 @@ class CaluApp(App[None]):
         self.next_effort = efforts[0] if efforts else self.next_effort
         self.next_model = models[0] if models else self.next_model
         model, effort = self.next_model, self.next_effort
-        resume = self.model.claude_session_id
+        resume = self.model.conversation_id
         if self.model.state in {"stopped", "failed"}:
             self._spawn(self._restart(resume, model, effort))
             return
@@ -4080,7 +4080,7 @@ class CaluApp(App[None]):
         card tries again with them.
 
         Args:
-            resume: The Claude session id to resume; None starts a new conversation.
+            resume: The conversation id to resume; None starts a new conversation.
             model: The model for the start; None keeps the setting.
             effort: The effort for the start; None keeps the setting.
             reload: The start shows another conversation: forget the transcript and load the
@@ -4097,15 +4097,15 @@ class CaluApp(App[None]):
         self.report(outcome)
         self.render_all()
 
-    def _resume(self, claude_session_id: str) -> None:
+    def _resume(self, conversation_id: str) -> None:
         """Resume another stored conversation, after a yes if a session runs.
 
         Args:
-            claude_session_id: The Claude session id of the conversation.
+            conversation_id: The id of the conversation.
         """
         if self.model.state in {"stopped", "failed"}:
             self._spawn(
-                self._restart(claude_session_id, self.next_model, self.next_effort, reload=True)
+                self._restart(conversation_id, self.next_model, self.next_effort, reload=True)
             )
             return
 
@@ -4117,12 +4117,12 @@ class CaluApp(App[None]):
             """
             if confirmed:
                 self._spawn(
-                    self._restart(claude_session_id, self.next_model, self.next_effort, reload=True)
+                    self._restart(conversation_id, self.next_model, self.next_effort, reload=True)
                 )
 
         self.push_screen(
             ConfirmScreen(
-                f"Stop this session and resume the conversation {claude_session_id[:8]}?",
+                f"Stop this session and resume the conversation {conversation_id[:8]}?",
                 [
                     "the running turn ends; tool calls that run now are interrupted",
                     "background tasks and subagents of this session are lost",
@@ -4363,7 +4363,7 @@ class CaluApp(App[None]):
             ("model / effort", f"{model.model_name or 'default'} / {model.effort or 'default'}"),
             ("supervision level", model.level()),
             ("permission mode", model.permission_mode or "not known yet"),
-            (f"{model.agent_name} session", model.claude_session_id or "none yet"),
+            (f"{model.agent_name} session", model.conversation_id or "none yet"),
             ("calu session", model.calu_session_id or "none yet"),
             ("open decisions", str(len(model.decisions))),
             ("queued messages", str(len(model.queue))),
@@ -4984,10 +4984,10 @@ class CaluApp(App[None]):
             listed = (outcome.data or {}).get("sessions") or []
             entries = []
             for entry in listed:
-                claude_id = entry.get("claude_session_id")
+                claude_id = entry.get("conversation_id")
                 if not claude_id:
                     continue
-                current = " (shown now)" if claude_id == self.model.claude_session_id else ""
+                current = " (shown now)" if claude_id == self.model.conversation_id else ""
                 if not current and not str(entry.get("first_input") or "").strip():
                     continue  # nothing was said in it: there is nothing to continue
                 title = render.cut(
@@ -5012,7 +5012,7 @@ class CaluApp(App[None]):
         """Show the stored turns and steps of a session (`/history [id]`).
 
         Args:
-            rest: A Claude session id; empty is the running session.
+            rest: A conversation id; empty is the running session.
         """
 
         def shape(data: Any) -> list[Text]:
@@ -5026,7 +5026,7 @@ class CaluApp(App[None]):
             """
             return render.history_lines(data, self.size.width - 6, self.palette)
 
-        params = {"claude_session_id": rest} if rest else {}
+        params = {"conversation_id": rest} if rest else {}
         self._read_page(
             "Stored history (as recorded in the database)", "session.history", shape, params
         )

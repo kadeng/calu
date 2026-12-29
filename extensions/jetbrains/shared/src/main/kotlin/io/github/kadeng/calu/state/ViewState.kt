@@ -1077,7 +1077,7 @@ data class LinkView(val status: String, val message: String? = null, val cause: 
  * @property state The session state as the protocol names it (`session.state`), e.g. "idle",
  *   "running", "escalated", "stopped", "failed".
  * @property sessionId calu's session id; `null` if none is attached.
- * @property claudeSessionId Claude Code's session id; `null` if unknown.
+ * @property conversationId The conversation id; `null` if unknown.
  * @property workspace The directory the session works in.
  * @property project The session's project in calu; `null` if unknown.
  * @property model Claude Code model (alias or id); `null` = Claude Code's default.
@@ -1088,7 +1088,7 @@ data class LinkView(val status: String, val message: String? = null, val cause: 
 data class SessionView(
     val state: String = "stopped",
     val sessionId: String? = null,
-    val claudeSessionId: String? = null,
+    val conversationId: String? = null,
     val workspace: String? = null,
     val project: String? = null,
     val model: String? = null,

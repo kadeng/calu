@@ -253,7 +253,7 @@ class MemoryArcStore:
         """List the channels a conversation is in (`ArcStore.memberships`).
 
         Args:
-            conversation: Claude's session id.
+            conversation: The conversation id.
             ended: True to include the memberships that have ended.
 
         Returns:
@@ -299,7 +299,7 @@ class MemoryArcStore:
             channel: The channel's name.
             nick: The member's nick.
             by: Who joins it in.
-            conversation: Claude's session id, for an agent.
+            conversation: The conversation id, for an agent.
             user_name: The person's name, for a person.
             wake: When the channel may start a turn in the member's idle session.
             max_channels: The most channels the conversation may be in, or None.

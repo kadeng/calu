@@ -17,7 +17,7 @@
 
 {% if ended %}
 <div class="card notice" id="ended">
-  {% if session.claude_session_id %}
+  {% if session.conversation_id %}
   <form class="inline" method="post" action="{{ url_for('request_session', session_id=session.id) }}">
     <button name="kind" value="resume" class="primary">Continue this conversation</button>
   </form>
@@ -34,7 +34,7 @@
 <p class="notice">
   This session is a <strong>fork</strong> of
   {% if origin.session_id %}<a href="{{ url_for('session', session_id=origin.session_id) }}">another conversation</a>{% else %}another conversation{% endif %}
-  (<span class="mono">{{ origin.claude_session_id }}</span>): it took over {{ origin.kept() }}
+  (<span class="mono">{{ origin.conversation_id }}</span>): it took over {{ origin.kept() }}
   and continues from there under its own id. The conversation it was forked from is unchanged.
   The turns it took over are under "Recorded turns" below.
 </p>

@@ -67,9 +67,7 @@ async def test_a_requested_session_keeps_the_project_of_the_page(
 
     async def session(_db: Any, _session_id: str) -> Any:
         """The session of the page."""
-        return SimpleNamespace(
-            hostname="box", os_user="ann", directory="/w", claude_session_id="c-1"
-        )
+        return SimpleNamespace(hostname="box", os_user="ann", directory="/w", conversation_id="c-1")
 
     async def project_of(_db: Any, _session_id: str) -> tuple[str, str]:
         """The session's project."""
@@ -94,7 +92,7 @@ async def test_a_requested_session_keeps_the_project_of_the_page(
     assert answer.headers["location"].endswith(f"/sessions/{NEW_SESSION}/live")
     assert len(filed) == 1
     assert filed[0].project == "calu"
-    assert filed[0].kind == "fork" and filed[0].claude_session_id == "c-1"
+    assert filed[0].kind == "fork" and filed[0].conversation_id == "c-1"
     # The session row records neither, so the configuration decides them.
     assert filed[0].model is None and filed[0].effort is None
 
@@ -107,7 +105,7 @@ async def test_a_session_without_a_project_requests_one_without_a_project(
 
     async def session(_db: Any, _session_id: str) -> Any:
         """The session of the page."""
-        return SimpleNamespace(hostname="box", os_user="ann", directory="/w", claude_session_id="")
+        return SimpleNamespace(hostname="box", os_user="ann", directory="/w", conversation_id="")
 
     async def no_project(_db: Any, _session_id: str) -> None:
         """The session has no project row."""
@@ -218,7 +216,7 @@ async def commit_links(
         state_since=now,
         started_at=now,
         ended_at=now,
-        claude_session_id=None,
+        conversation_id=None,
         open_escalations=0,
     )
 

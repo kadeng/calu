@@ -345,7 +345,7 @@ def test_run_checks_its_options_before_it_may_run_again_through_sudo(
     monkeypatch.setattr(cli, "_client_user", lambda args: called.append(args))
     for argv, message in (
         (["run", str(tmp_path), "--sudo", "--background-timeout", "5"], "needs --batch"),
-        (["run", str(tmp_path), "--sudo", "--resume", "x"], "takes a Claude session id"),
+        (["run", str(tmp_path), "--sudo", "--resume", "x"], "takes a conversation id"),
         (["start", str(tmp_path), "--sudo", "--no-attach", "--plain"], "--no-attach"),
         (["start", str(tmp_path), "--sudo", "--no-attach", "--thinking"], "--no-attach"),
         (["web", "--sudo", "--port", "70000"], "from 1 to 65535"),
@@ -382,7 +382,7 @@ def _fake_start(monkeypatch: pytest.MonkeyPatch, wait: Any, claude_id: str = "")
     Args:
         monkeypatch: Used for the replacements.
         wait: Replaces `session_requests.wait_for`.
-        claude_id: The Claude session id the fake `sessions` row holds.
+        claude_id: The conversation id the fake `sessions` row holds.
 
     Returns:
         The list the fake `withdraw` appends the request ids to.
@@ -415,14 +415,14 @@ def _fake_start(monkeypatch: pytest.MonkeyPatch, wait: Any, claude_id: str = "")
         return True
 
     async def one(query: str, params: Any) -> tuple[str, str]:
-        """Answer the query for the session's address and Claude session id.
+        """Answer the query for the session's address and conversation id.
 
         Args:
             query: The SQL (ignored).
             params: Its parameters (ignored).
 
         Returns:
-            The address and the Claude session id.
+            The address and the conversation id.
         """
         return ("ws://127.0.0.1:1", claude_id)
 

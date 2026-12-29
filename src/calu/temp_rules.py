@@ -4,7 +4,7 @@ The design is `agent/records/notes/temporary-rules-design.md`. A rule widens or 
 command, edit and changeset checkers approve, for a limited time and a scope:
 
     scope     applies to                                       stored as
-    session   one conversation (Claude's session id), so it    conversation
+    session   one conversation (the conversation id), so it    conversation
               survives a resume of that conversation
     project   every session of one registered project          project_id
     global    every session                                    -
@@ -67,7 +67,7 @@ class TemporaryRule:
     project: str | None
     """The project's name for scope "project"; None otherwise."""
     conversation: str | None
-    """Claude's session id for scope "session"; None otherwise."""
+    """The conversation id for scope "session"; None otherwise."""
     created_at: datetime
     expires_at: datetime
     created_by: str
@@ -275,7 +275,7 @@ async def add(
         duration: How long it counts (`parse_duration`).
         scope: "session", "project" or "global".
         project: The project's name, for scope "project".
-        conversation: Claude's session id, for scope "session".
+        conversation: The conversation id, for scope "session".
         origin: "manual", or "escalation <id>" for a rule from an escalation dialog.
 
     Returns:
@@ -333,7 +333,7 @@ async def active(
     Args:
         db: A connection with read access to `temporary_rules`.
         project: The session's project, or None if it has none.
-        conversation: The session's conversation (Claude's session id), or None.
+        conversation: The session's conversation (the conversation id), or None.
 
     Returns:
         The rules that were not removed and do not expire before the database's present
@@ -397,7 +397,7 @@ def applies_to(rule: TemporaryRule, conversation: str | None) -> bool:
 
     Args:
         rule: The rule.
-        conversation: The session's conversation (Claude's session id), or None before it is
+        conversation: The session's conversation (the conversation id), or None before it is
             known.
 
     Returns:
@@ -444,7 +444,7 @@ async def session_scope(db: Db, session_id: str | None) -> tuple[str | None, str
     if not session_id:
         return None, None
     row = await db.one(
-        "SELECT s.claude_session_id, p.name FROM sessions s"
+        "SELECT s.conversation_id, p.name FROM sessions s"
         " LEFT JOIN projects p ON p.id = s.project_id WHERE s.id = %s::uuid",
         (session_id,),
     )

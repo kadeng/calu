@@ -60,7 +60,7 @@ class MemorySessionStore:
 
     session_id: str | None = None
     identity: SessionIdentity | None = None
-    claude_session_id: str | None = None
+    conversation_id: str | None = None
     model: str | None = None
     states: list[State] = field(default_factory=list)
     ended: State | None = None
@@ -149,26 +149,26 @@ class MemorySessionStore:
         """
         self.states.append(state)
 
-    async def set_fork_origin(self, claude_session_id: str, before_turn: int | None) -> None:
+    async def set_fork_origin(self, conversation_id: str, before_turn: int | None) -> None:
         """Remember what this session is a fork of (see `SessionStore.set_fork_origin`).
 
         Args:
-            claude_session_id: The Claude session id of the conversation that was copied.
+            conversation_id: The id of the conversation that was copied.
             before_turn: The first turn the fork dropped, or None.
         """
-        self.fork_origin = (claude_session_id, before_turn)
+        self.fork_origin = (conversation_id, before_turn)
 
     async def keep_name(self) -> None:
         """Do nothing: this store knows one session and no names."""
 
-    async def set_claude_session(self, claude_session_id: str, model: str | None = None) -> None:
-        """Record Claude Code's session id and model.
+    async def set_conversation(self, conversation_id: str, model: str | None = None) -> None:
+        """Record the conversation id and model.
 
         Args:
-            claude_session_id: The id Claude Code reports.
+            conversation_id: The id Claude Code reports.
             model: The Claude model, or None to leave it unchanged.
         """
-        self.claude_session_id = claude_session_id
+        self.conversation_id = conversation_id
         self.model = model or self.model
 
     async def set_address(self, address: str) -> None:
@@ -309,16 +309,16 @@ class MemorySessionStore:
         """
         return self.summaries[-1][0] if self.summaries else ""
 
-    async def load_previous(self, claude_session_id: str) -> tuple[list[TurnRecord], str]:
+    async def load_previous(self, conversation_id: str) -> tuple[list[TurnRecord], str]:
         """Return the prepared context of a resumed session.
 
         Args:
-            claude_session_id: The Claude session id that is resumed.
+            conversation_id: The conversation id that is resumed.
 
         Returns:
             The entry of `previous` for that id, or `([], "")`.
         """
-        return self.previous.get(claude_session_id, ([], ""))
+        return self.previous.get(conversation_id, ([], ""))
 
     async def add_comment(self, comment: Comment, turn: int | None = None) -> int:
         """Record a user comment.
@@ -335,12 +335,12 @@ class MemorySessionStore:
         return comment_id
 
     async def load_history(
-        self, claude_session_id: str | None = None, limit: int = 500
+        self, conversation_id: str | None = None, limit: int = 500
     ) -> SessionHistoryResult:
         """Return the prepared history.
 
         Args:
-            claude_session_id: Which session; None is this one.
+            conversation_id: Which session; None is this one.
             limit: Maximum number of steps returned.
 
         Returns:
@@ -350,41 +350,41 @@ class MemorySessionStore:
             return self.history.model_copy(update={"steps": self.history.steps[-limit:]})
         return SessionHistoryResult(
             calu_session_id=self.session_id,
-            claude_session_id=claude_session_id or self.claude_session_id,
+            conversation_id=conversation_id or self.conversation_id,
             # Every stored turn, also one that has not ended (as the database store).
             turns=[self.turns[number] for number in sorted(self.turns)],
             chat_summary=self.summaries[-1][0] if self.summaries else "",
         )
 
-    async def conversation_origins(self, claude_session_id: str) -> list[str]:
+    async def conversation_origins(self, conversation_id: str) -> list[str]:
         """Name the conversations a conversation was forked from.
 
         Args:
-            claude_session_id: The conversation.
+            conversation_id: The conversation.
 
         Returns:
             `origins` of that conversation if a test filled it; else, for this session's own
             conversation, the origin `set_fork_origin` recorded; else nothing.
         """
-        if claude_session_id in self.origins:
-            return list(self.origins[claude_session_id])
-        if self.fork_origin is not None and claude_session_id == self.claude_session_id:
+        if conversation_id in self.origins:
+            return list(self.origins[conversation_id])
+        if self.fork_origin is not None and conversation_id == self.conversation_id:
             return [self.fork_origin[0]]
         return []
 
-    async def highest_turn(self, claude_session_id: str) -> int:
+    async def highest_turn(self, conversation_id: str) -> int:
         """Return the highest turn number of a conversation.
 
         Args:
-            claude_session_id: The conversation.
+            conversation_id: The conversation.
 
         Returns:
             `highest` of that conversation if a test filled it; else the highest number among
             the turns `previous` holds for it; 0 without any.
         """
-        if claude_session_id in self.highest:
-            return self.highest[claude_session_id]
-        turns, _summary = self.previous.get(claude_session_id, ([], ""))
+        if conversation_id in self.highest:
+            return self.highest[conversation_id]
+        turns, _summary = self.previous.get(conversation_id, ([], ""))
         return max((turn.index for turn in turns), default=0)
 
     async def set_model(self, model: str | None) -> None:
@@ -404,38 +404,38 @@ class MemorySessionStore:
         """
         self.own_settings = dict(settings)
 
-    async def conversation_settings(self, claude_session_id: str) -> object:
+    async def conversation_settings(self, conversation_id: str) -> object:
         """Return the settings of a conversation's newest run.
 
         Args:
-            claude_session_id: The conversation.
+            conversation_id: The conversation.
 
         Returns:
             `stored_settings` of that conversation if a test filled it; else None.
         """
-        return self.stored_settings.get(claude_session_id)
+        return self.stored_settings.get(conversation_id)
 
-    async def last_run_settings(self, claude_session_id: str) -> tuple[str | None, str | None]:
+    async def last_run_settings(self, conversation_id: str) -> tuple[str | None, str | None]:
         """Return the model and the effort of a conversation's newest run.
 
         Args:
-            claude_session_id: The conversation.
+            conversation_id: The conversation.
 
         Returns:
             `run_settings` of that conversation if a test filled it; else (None, None).
         """
-        return self.run_settings.get(claude_session_id, (None, None))
+        return self.run_settings.get(conversation_id, (None, None))
 
-    async def last_run_harness(self, claude_session_id: str) -> str | None:
+    async def last_run_harness(self, conversation_id: str) -> str | None:
         """Return the harness a conversation ran on last.
 
         Args:
-            claude_session_id: The conversation.
+            conversation_id: The conversation.
 
         Returns:
             `run_harness` of that conversation if a test filled it; else None.
         """
-        return self.run_harness.get(claude_session_id)
+        return self.run_harness.get(conversation_id)
 
     async def add_client_token(self, token_sha256: str, address: str) -> int:
         """Record a client token's hash.

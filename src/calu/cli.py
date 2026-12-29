@@ -3242,7 +3242,7 @@ def _check_conversation_choice(args: argparse.Namespace) -> None:
         except ValueError:
             # calu reads a conversation back by this id, and prints it as the session's id.
             raise CliError(
-                f"{option} takes a Claude session id (a UUID); `calu list-sessions` shows "
+                f"{option} takes a conversation id (a UUID); `calu list-sessions` shows "
                 "those of this directory"
             ) from None
 
@@ -3779,7 +3779,7 @@ def cmd_start(args: argparse.Namespace, store: CredentialStore) -> None:
         os_user=user,
         directory=str(workspace),
         kind="resume" if args.resume else "fork" if args.fork else "new",
-        claude_session_id=args.resume or args.fork,
+        conversation_id=args.resume or args.fork,
         fork_before_turn=args.fork_before_turn,
         prompt=prompt,
         model=args.model,
@@ -3796,7 +3796,7 @@ def cmd_start(args: argparse.Namespace, store: CredentialStore) -> None:
             db: The connection.
 
         Returns:
-            The endpoint (without a token for `--no-attach`) and the Claude session id.
+            The endpoint (without a token for `--no-attach`) and the conversation id.
 
         Raises:
             CliError: If no server answered or the session was not started.
@@ -3813,7 +3813,7 @@ def cmd_start(args: argparse.Namespace, store: CredentialStore) -> None:
             ),
         )
         row = await db.one(
-            "SELECT coalesce(address, ''), coalesce(claude_session_id, '') "
+            "SELECT coalesce(address, ''), coalesce(conversation_id, '') "
             "FROM sessions WHERE id = %s::uuid",
             (session_id,),
         )
@@ -3830,7 +3830,7 @@ def cmd_start(args: argparse.Namespace, store: CredentialStore) -> None:
     if claude_id:
         print(f"[session] {claude_id}", flush=True)
     else:
-        print("[session] the Claude session id is not known yet", flush=True)
+        print("[session] the conversation id is not known yet", flush=True)
     if args.no_attach:
         print(f"[clients] attach with: calu attach --session {endpoint.session_id}", flush=True)
         return
@@ -3920,7 +3920,7 @@ def _start_through_relay(args: argparse.Namespace, store: CredentialStore) -> No
     params: dict[str, Any] = {
         "kind": "resume" if args.resume else "fork" if args.fork else "new",
         "directory": args.directory,
-        "claude_session_id": args.resume or args.fork,
+        "conversation_id": args.resume or args.fork,
         "fork_before_turn": args.fork_before_turn,
         "prompt": prompt or None,
         "model": args.model,
@@ -4655,14 +4655,14 @@ async def _wake_dormant(db: Db, hint: str | None, missing: NoRunningSession, lab
     directories = None if hint else [str(here), *(str(parent) for parent in here.parents)]
     host, user = socket.gethostname(), serve_os_user()
     row = await herd.dormant_session(db, host, user, directories, hint)
-    if row is None or row.claude_session_id is None:
+    if row is None or row.conversation_id is None:
         raise missing
     if row.ended_at is None and not row.stale:
         raise CliError(
             f"the newest session of {row.directory}, {row.id}, is running but serves no "
             "clients (`calu sessions` shows it)"
         )
-    claude_id = row.claude_session_id
+    claude_id = row.conversation_id
     print(
         f"[session] resuming the dormant session {row.id} of {row.directory} (Claude "
         f"{claude_id}) through `calu serve` …",
@@ -4674,7 +4674,7 @@ async def _wake_dormant(db: Db, hint: str | None, missing: NoRunningSession, lab
         os_user=user,
         directory=row.directory,
         kind="resume",
-        claude_session_id=claude_id,
+        conversation_id=claude_id,
         label=f"{label} ({user})",
     )
     return await _served_session(
@@ -6178,7 +6178,7 @@ def cmd_list_sessions(args: argparse.Namespace, store: CredentialStore) -> None:
     The directory is the resolved current directory, which is what `calu run` records for a
     session started here; only sessions of this host and of this OS user are listed, because
     Claude Code keeps their transcripts in that user's home directory. Each line names the
-    age of the last activity, the Claude session id and the last message of the user; the
+    age of the last activity, the conversation id and the last message of the user; the
     lines after the list say how to continue one.
 
     Args:
@@ -6216,7 +6216,7 @@ def cmd_list_sessions(args: argparse.Namespace, store: CredentialStore) -> None:
             """Return the last message the user typed in a transcript.
 
             Args:
-                session_id: The Claude session id.
+                session_id: The conversation id.
 
             Returns:
                 The message, or "" if the transcript holds none.
@@ -8347,7 +8347,7 @@ def cmd_rule(args: argparse.Namespace, store: CredentialStore) -> None:
             scope = "global"
         else:
             row = _pick_session(await herd.sessions(db, active_only=True), args.session or None)
-            conversation = row.claude_session_id
+            conversation = row.conversation_id
             if not conversation:
                 raise CliError(
                     f"session {row.id} has no conversation yet; send it a message first, or "
@@ -8703,7 +8703,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--resume",
         metavar="SESSION_ID",
-        help="Claude session id to resume (`calu list-sessions` shows those of this directory)",
+        help="conversation id to resume (`calu list-sessions` shows those of this directory)",
     )
     p.add_argument(
         "--continue",
@@ -8863,7 +8863,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--resume",
         metavar="SESSION_ID",
-        help="Claude session id to resume (`calu list-sessions` shows those of this directory)",
+        help="conversation id to resume (`calu list-sessions` shows those of this directory)",
     )
     p.add_argument(
         "--fork",

@@ -1479,8 +1479,8 @@ async def _session_view(
             },
             "forks": {point.turn: point for point in await herd.fork_points(state.db, session_id)},
             "origin": await herd.fork_origin(state.db, session_id),
-            "forked_into": await herd.forks_of(state.db, row.claude_session_id)
-            if row.claude_session_id
+            "forked_into": await herd.forks_of(state.db, row.conversation_id)
+            if row.conversation_id
             else [],
             "by_turn": by_turn,
             "agents": agents,
@@ -1649,7 +1649,7 @@ async def request_session(request: Request, state: _State) -> Response:
 
     Returns:
         A redirect to the new session's live view; a 404 page if no session has that id; a
-        400 page if the form is not usable or this conversation has no Claude session id; a
+        400 page if the form is not usable or this conversation has no conversation id; a
         503 page if no server answered or the server did not start the session, with the
         reason.
     """
@@ -1666,10 +1666,10 @@ async def request_session(request: Request, state: _State) -> Response:
     turn_text = str(form.get("fork_before_turn") or "")
     if turn_text and (kind != "resume" or not turn_text.isdigit() or int(turn_text) < 2):
         return _bad(request, "a fork before a turn takes kind=resume and a turn of 2 or more")
-    if kind != "new" and not row.claude_session_id:
+    if kind != "new" and not row.conversation_id:
         return _bad(
             request,
-            "this session has no Claude session id yet, so there is no "
+            "this session has no conversation id yet, so there is no "
             "conversation to continue or fork",
         )
     project = await herd.project_of(state.db, session_id)
@@ -1687,7 +1687,7 @@ async def request_session(request: Request, state: _State) -> Response:
         os_user=row.os_user,
         directory=row.directory,
         kind=kind,  # type: ignore[arg-type]  # checked above
-        claude_session_id=row.claude_session_id if kind != "new" else None,
+        conversation_id=row.conversation_id if kind != "new" else None,
         fork_before_turn=int(turn_text) if turn_text else None,
         prompt=str(form.get("prompt") or "").strip() or None,
         project=project[0] if project else None,
@@ -1721,7 +1721,7 @@ async def start_page(request: Request, state: _State) -> Response:
     machine and of the user the interface works for (`calu.web.start`), and the conversations
     of that folder that can be continued (`herd.stored_conversations`: calu's, and those of
     `claude` itself). POST takes the form `at` (the folder), `name` (a new folder in it),
-    `url` (a git address to clone into it), `resume` (a Claude session id to continue, typed
+    `url` (a git address to clone into it), `resume` (a conversation id to continue, typed
     or chosen from the list), `agent` (the coding agent and model of a new session,
     `AgentChoice.key`; offered if the folder's settings leave a choice), `prompt` (the first
     message), and the checkboxes `start` (start a session) and `pane` (open the chat pane in
@@ -1824,7 +1824,7 @@ async def start_page(request: Request, state: _State) -> Response:
                     os_user=server.os_user,
                     directory=str(target),
                     kind="resume" if chosen["resume"] else "new",
-                    claude_session_id=chosen["resume"] or None,
+                    conversation_id=chosen["resume"] or None,
                     prompt=chosen["prompt"].strip() or None,
                     label="calu web",
                     harness=agent.harness if agent else None,
@@ -1863,7 +1863,7 @@ async def start_page(request: Request, state: _State) -> Response:
         here = await anyio.to_thread.run_sync(start.folder, projects, values["at"])
         values["agents"] = await choices_in(state.db, here, server.hostname)
         values["conversations"] = [
-            {"id": row.claude_session_id, "label": _conversation_label(row)}
+            {"id": row.conversation_id, "label": _conversation_label(row)}
             for row in await herd.stored_conversations(
                 state.db, here, server.hostname, server.os_user, RESUME_LISTED, resumable=True
             )
@@ -1956,13 +1956,13 @@ async def _running_successor(state: _State, row: herd.SessionRow) -> herd.Sessio
     Raises:
         psycopg.OperationalError: If the database cannot be reached.
     """
-    if not row.claude_session_id:
+    if not row.conversation_id:
         return None
     running = [
         other
         for other in await herd.sessions(state.db, active_only=True)
         if other.id != row.id
-        and other.claude_session_id == row.claude_session_id
+        and other.conversation_id == row.conversation_id
         and (other.hostname, other.os_user) == (row.hostname, row.os_user)
         and other.address
         and other.ended_at is None
@@ -3052,7 +3052,7 @@ def _searchable(row: herd.SessionRow) -> str:
         row: The session.
 
     Returns:
-        The session's name, host, user, directory, state, Claude's session id and the
+        The session's name, host, user, directory, state, the conversation id and the
         session's own id, lower case.
     """
     return " ".join(
@@ -3063,7 +3063,7 @@ def _searchable(row: herd.SessionRow) -> str:
             row.os_user,
             row.directory,
             row.state,
-            row.claude_session_id or "",
+            row.conversation_id or "",
             row.id,
         )
     )
@@ -3100,8 +3100,8 @@ def _connect(row: herd.SessionRow, token: str) -> list[tuple[str, str]]:
         ),
         ("Escalations of this session", f"calu escalations {row.id}"),
     ]
-    if row.claude_session_id:
-        commands.append(("Resume after a stop", f"calu run --resume {row.claude_session_id}"))
+    if row.conversation_id:
+        commands.append(("Resume after a stop", f"calu run --resume {row.conversation_id}"))
     return commands
 
 

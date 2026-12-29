@@ -1138,7 +1138,7 @@
       // Before the cards, which say whether a checker saw the step.
       renderSupervision(data.snapshot.auto_escalate);
       for (const request of data.snapshot.escalations || []) addEscalation(request);
-      conversation = data.snapshot.claude_session_id || null;
+      conversation = data.snapshot.conversation_id || null;
       onState(data.snapshot.state);
       renderChoices(data.snapshot.capabilities, data.snapshot.model);
       renderPermission(data.snapshot.permission_mode, null);

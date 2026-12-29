@@ -1330,7 +1330,7 @@ tmux new-session -A -s calu 'calu serve'      # a server; detach with Ctrl-B D
 calu start -p "fix the failing test"          # in the project directory: a session, attached
 ```
 
-**The terminal of `calu run` and `calu serve` is quiet.** It prints the Claude session id,
+**The terminal of `calu run` and `calu serve` is quiet.** It prints the conversation id,
 escalations and their outcome, warnings, errors, usage limits and the end of the session. It
 does not print the conversation. A client shows the conversation:
 
@@ -1955,7 +1955,7 @@ where the browser blocks popups):
   you give one). Folders are made and repositories cloned as you, and only inside the
   projects directory, never in a hidden folder.
 - **Start a session now** (with an optional first message): the server starts it there.
-- **Continue a conversation:** type a Claude session id, or pick one from the list of the
+- **Continue a conversation:** type a conversation id, or pick one from the list of the
   chosen folder's conversations: those Calu ran and those started with `claude` itself, each
   with its age and the last message. The session then continues that conversation instead of
   starting a new one. A conversation continues only in the folder it was started in, because
@@ -4200,11 +4200,11 @@ off before an earlier turn. Read it when a session has ended or went in a wrong 
 | You want to | Command | Result |
 |---|---|---|
 | continue the newest conversation of this directory | `calu attach` (with a running `calu serve`) or `calu run --continue` | the same conversation, with its calu history |
-| continue a conversation | `--resume <session id>` | the same conversation, under the same Claude session id |
+| continue a conversation | `--resume <session id>` | the same conversation, under the same conversation id |
 | continue a copy | `--fork <session id>` | a copy under a new id; the original stays as it was |
 | branch off before turn N (the undo) | `--resume <session id> --fork-before-turn N` | a copy that keeps turns 1 to N-1, under a new id |
 
-**Find the session id.** `calu run` prints the Claude session id of its conversation on a
+**Find the session id.** `calu run` prints the id of its conversation on a
 line of its own when it starts:
 
 ```
@@ -4269,7 +4269,7 @@ consistent and is not. Use git to restore files.
 |---|---|---|---|
 | Full-screen client | `/new [first message]` | `/fork [first message]` | `/rewind <turn> [first message]`; the line that ends each turn shows the turn's number |
 | VSCode | **calu: New Session...** | **calu: Fork Conversation**, "Fork from here" on a message | "Rewind" on a message |
-| Web interface | "New session in this directory"; the **New session…** dialog, which can also continue a conversation of a folder by its Claude session id | "Fork this conversation"; one button per fork point | the fork-point buttons; "Continue this conversation" for an ended session |
+| Web interface | "New session in this directory"; the **New session…** dialog, which can also continue a conversation of a folder by its conversation id | "Fork this conversation"; one button per fork point | the fork-point buttons; "Continue this conversation" for an ended session |
 
 These controls ask the running `calu serve` for the new session, and the client switches to it.
 The session you left keeps running.
@@ -5593,7 +5593,7 @@ for Claude. A `/word` that Calu does not know goes to Claude Code as typed.
 | `/sessions`, `/history` | stored sessions; the stored turns of a session |
 | `/running`, `/switch <id>`, `/new [text]`, `/fork [text]` | other sessions (line client: through a relay only). The full-screen client asks before `/new` and `/fork` while a turn or a background task runs, because `calu serve` then ends this session |
 | `/interrupt` | end Claude's current turn |
-| `/stop`, `/start [resume id \| new]` | stop the Claude session inside the running Calu session, and start it again. `/start` goes on with the same conversation, `/start <id>` with the stored conversation of that Claude session id, and `/start new` begins a new one. While a session runs, the full-screen client stops it first; the line client's `/start` is refused until `/stop` |
+| `/stop`, `/start [resume id \| new]` | stop the Claude session inside the running Calu session, and start it again. `/start` goes on with the same conversation, `/start <id>` with the stored conversation of that conversation id, and `/start new` begins a new one. While a session runs, the full-screen client stops it first; the line client's `/start` is refused until `/stop` |
 | `/shutdown` | stop the session and end its process |
 | `/quit`, `ctrl+d` | detach; the session keeps running |
 | `/inject <text>` | the text reaches Claude inside the running turn |

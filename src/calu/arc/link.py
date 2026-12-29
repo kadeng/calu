@@ -225,7 +225,7 @@ class ArcLink:
         """Create a link without a store; `store` is set by whoever has the database.
 
         Args:
-            conversation: Gives Claude's session id of the session's conversation, or None
+            conversation: Gives the conversation id of the session's conversation, or None
                 while it has none.
             settings: Gives the `arc` settings in force.
             leaks: Tells whether a text holds a known secret value or a key shape.
@@ -552,7 +552,7 @@ class ArcLink:
 
         Args:
             store: The store.
-            conversation: Claude's session id.
+            conversation: The conversation id.
             line: What follows "/arc" on the line.
 
         Returns:
@@ -795,7 +795,7 @@ class ArcLink:
         before the failure.
 
         Args:
-            origin: Claude's session id of the conversation that was forked.
+            origin: The id of the conversation that was forked.
         """
         store, conversation = self.store, self._conversation()
         if store is None or not conversation or conversation == origin:

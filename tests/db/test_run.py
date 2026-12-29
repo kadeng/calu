@@ -168,7 +168,7 @@ async def test_a_batch_run_records_the_session_and_waits_for_the_operator(
     owner = await connect(db_url)
     try:
         cur = await owner.execute(
-            "SELECT state, claude_session_id, ended_at IS NOT NULL FROM sessions"
+            "SELECT state, conversation_id, ended_at IS NOT NULL FROM sessions"
         )
         assert await cur.fetchall() == [("stopped", session_id, True)]
         cur = await owner.execute(
@@ -404,11 +404,11 @@ async def test_the_checkers_still_see_the_conversation_after_two_resumes(
         )
 
     async def first_session_id() -> str:
-        """Return the Claude session id of the conversation, which the first run chose."""
+        """Return the id of the conversation, which the first run chose."""
         owner = await connect(db_url)
         try:
             cur = await owner.execute(
-                "SELECT claude_session_id FROM sessions ORDER BY started_at LIMIT 1"
+                "SELECT conversation_id FROM sessions ORDER BY started_at LIMIT 1"
             )
             row = await cur.fetchone()
         finally:
@@ -870,7 +870,7 @@ async def test_a_session_finds_a_fork_point(
     try:
         store = DatabaseSessionStore(Db(earlier))
         await store.start(SessionIdentity(hostname="box", os_user="u", directory="/w", pid=1))
-        await store.set_claude_session("claude-xyz")
+        await store.set_conversation("claude-xyz")
         for number, (prompt, last) in enumerate([("p1", "a1"), ("p2", "a2")], start=1):
             await store.save_turn(
                 TurnRecord(
@@ -893,9 +893,7 @@ async def test_a_session_finds_a_fork_point(
         # A turn that does not exist is reported with both possible causes.
         missing = RunOptions(workspace=tmp_path, resume_id="claude-xyz", fork_before_turn=7)
         assert await _fork_point(Db(fresh), missing, Console()) is None
-        assert "knows no conversation with that Claude session id or no such turn" in (
-            capsys.readouterr().out
-        )
+        assert "knows no conversation with that id or no such turn" in (capsys.readouterr().out)
     finally:
         await fresh.close()
 
@@ -1284,7 +1282,7 @@ async def test_a_conversation_is_listed_resumed_and_forked_by_its_printed_id(
         try:
             cur = await owner.execute(
                 "SELECT t.number, t.user_inputs->>0 FROM turns t JOIN sessions s"
-                " ON s.id = t.session_id WHERE s.claude_session_id = %s ORDER BY t.number",
+                " ON s.id = t.session_id WHERE s.conversation_id = %s ORDER BY t.number",
                 (session_id,),
             )
             return [(row[0], row[1]) for row in await cur.fetchall()]
@@ -1294,7 +1292,7 @@ async def test_a_conversation_is_listed_resumed_and_forked_by_its_printed_id(
     original = await run("write the parser")
     assert await run("now the tests", resume_id=original) == original, "a resume keeps its id"
     (row,) = await listed()
-    assert (row.claude_session_id, row.last_input, row.turns) == (original, "now the tests", 2)
+    assert (row.conversation_id, row.last_input, row.turns) == (original, "now the tests", 2)
     assert not row.running and row.age_s < 120
 
     fork = await run("try another design", fork_id=original)
@@ -1306,7 +1304,7 @@ async def test_a_conversation_is_listed_resumed_and_forked_by_its_printed_id(
         (3, "try another design"),
     ]
     rows = await listed()
-    assert [r.claude_session_id for r in rows] == [fork, original], "the freshest first"
+    assert [r.conversation_id for r in rows] == [fork, original], "the freshest first"
     assert rows[0].last_input == "try another design"
     assert rows[1].last_input == "now the tests", "the original is as it was"
 

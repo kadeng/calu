@@ -43,7 +43,7 @@ async def populate(db: Db) -> tuple[str, int]:
     session_id = await store.start(IDENTITY)
     await store.set_state("escalated")
     await store.set_address("ws://127.0.0.1:8765")
-    await store.set_claude_session("claude-abc")
+    await store.set_conversation("claude-abc")
     first = await store.add_step(
         StepRow(seq=1, tool_name="Bash", tool_input={"command": "make test"}, turn=1)
     )
@@ -157,7 +157,7 @@ async def test_the_fleet_page_lists_the_ten_sessions_that_ended_last_greyed(db_u
         for number in range(RECENT_ENDED + 2):
             store = DatabaseSessionStore(db)
             ended.append(await store.start(here))
-            await store.set_claude_session(f"claude-{number}")
+            await store.set_conversation(f"claude-{number}")
             await store.end("stopped")
         async with await client_for(db) as client:
             page = (await client.get("/")).text
@@ -342,7 +342,7 @@ async def test_a_suggested_rule_is_not_added_unless_its_box_is_ticked(db_url: st
         db = Db(conn)
         session_id, escalation = await populate(db)
         await db.execute(
-            "UPDATE sessions SET claude_session_id = 'c1' WHERE id = %s::uuid", (session_id,)
+            "UPDATE sessions SET conversation_id = 'c1' WHERE id = %s::uuid", (session_id,)
         )
         await db.execute(
             "UPDATE escalations SET context = context || %s::jsonb WHERE id = %s",
@@ -375,7 +375,7 @@ async def test_a_decision_on_the_escalation_page_can_add_a_temporary_rule(db_url
         db = Db(conn)
         session_id, escalation = await populate(db)
         await db.execute(
-            "UPDATE sessions SET claude_session_id = 'c1' WHERE id = %s::uuid", (session_id,)
+            "UPDATE sessions SET conversation_id = 'c1' WHERE id = %s::uuid", (session_id,)
         )
         await db.execute(
             "UPDATE escalations SET context = context || %s::jsonb WHERE id = %s",
@@ -1096,7 +1096,7 @@ async def test_the_fork_points_of_a_session_are_offered_per_turn(db_url: str) ->
         db = Db(conn)
         store = DatabaseSessionStore(db)
         session_id = await store.start(IDENTITY)
-        await store.set_claude_session("claude-xyz")
+        await store.set_conversation("claude-xyz")
         for number, (prompt, last) in enumerate([("p1", "a1"), ("p2", "a2"), ("p3", "")], start=1):
             await store.save_turn(
                 TurnRecord(
@@ -1114,7 +1114,7 @@ async def test_the_fork_points_of_a_session_are_offered_per_turn(db_url: str) ->
         assert points[0].resume_at == "a1" and points[0].drops_turn == "p2"
         assert points[0].command() == "calu run --resume claude-xyz --fork-before-turn 2"
 
-        # The same by Claude's session id, which is what `calu run --resume` takes.
+        # The same by the conversation id, which is what `calu run --resume` takes.
         by_claude = await herd.fork_point(db, "claude-xyz", 3)
         assert by_claude is not None
         assert by_claude.resume_at == "a2" and by_claude.drops_turn == "p3"
@@ -1141,7 +1141,7 @@ async def test_a_fork_point_spans_the_runs_of_one_conversation(db_url: str) -> N
         db = Db(conn)
         first = DatabaseSessionStore(db)
         await first.start(IDENTITY)
-        await first.set_claude_session("claude-same")
+        await first.set_conversation("claude-same")
         await first.save_turn(
             TurnRecord(index=1, user_inputs=["one"], prompt_uuid="p1", last_entry_uuid="a1")
         )
@@ -1150,7 +1150,7 @@ async def test_a_fork_point_spans_the_runs_of_one_conversation(db_url: str) -> N
         # `calu run --resume claude-same` opens a second row for the same conversation.
         second = DatabaseSessionStore(db)
         second_id = await second.start(IDENTITY)
-        await second.set_claude_session("claude-same")
+        await second.set_conversation("claude-same")
         await second.save_turn(
             TurnRecord(index=2, user_inputs=["two"], prompt_uuid="p2", last_entry_uuid="a2")
         )
@@ -1179,7 +1179,7 @@ async def test_the_page_of_a_fork_shows_the_conversation_it_inherited(db_url: st
         db = Db(conn)
         origin = DatabaseSessionStore(db)
         await origin.start(IDENTITY)
-        await origin.set_claude_session("claude-long")
+        await origin.set_conversation("claude-long")
         for number in (1, 2, 3):
             await origin.save_turn(
                 TurnRecord(
@@ -1210,7 +1210,7 @@ async def test_the_page_of_a_fork_shows_the_conversation_it_inherited(db_url: st
         fork = DatabaseSessionStore(db)
         fork_id = await fork.start(IDENTITY)
         turns, _ = await fork.load_previous("claude-long")
-        await fork.set_claude_session("claude-fork")
+        await fork.set_conversation("claude-fork")
         await fork.set_fork_origin("claude-long", 3)
         for turn in turns:
             if turn.index < 3:
@@ -2078,7 +2078,7 @@ async def test_the_web_forms_ask_which_agent_a_session_runs_on_if_there_is_a_cho
             directory=str(projects / "shop"),
         )
         started_id = await DatabaseSessionStore(db).start(identity)
-        await db.execute("UPDATE sessions SET claude_session_id = gen_random_uuid()")
+        await db.execute("UPDATE sessions SET conversation_id = gen_random_uuid()")
         monkeypatch.setattr(session_requests, "wait_for", answered)
         dialog = "/start?at=shop"
         page = f"/sessions/{started_id}"
@@ -2175,7 +2175,7 @@ async def test_the_new_session_dialog_continues_a_conversation_of_the_folder(
 
     async def answered(db_: Db, request_id: int, *_a: object) -> session_requests.SessionRequest:
         row = await db_.one(
-            "SELECT directory, kind, claude_session_id FROM session_requests WHERE id = %s",
+            "SELECT directory, kind, conversation_id FROM session_requests WHERE id = %s",
             (request_id,),
         )
         assert row is not None
@@ -2204,7 +2204,7 @@ async def test_the_new_session_dialog_continues_a_conversation_of_the_folder(
                 os="Linux",
             )
         )
-        await gone.set_claude_session("9c8b7a65-4321-4fed-8cba-0123456789ab")
+        await gone.set_conversation("9c8b7a65-4321-4fed-8cba-0123456789ab")
         await gone.save_turn(TurnRecord(index=1, user_inputs=["the old request"]))
         # A conversation calu continued without a message: its transcript has one.
         quiet = DatabaseSessionStore(db)
@@ -2217,7 +2217,7 @@ async def test_the_new_session_dialog_continues_a_conversation_of_the_folder(
                 os="Linux",
             )
         )
-        await quiet.set_claude_session(continued)
+        await quiet.set_conversation(continued)
         await quiet.save_turn(TurnRecord(index=1, user_inputs=[]))
         await servers.record_start(db, socket.gethostname(), start.web_user(), "", str(projects))
         app = create_app(db, git_url_template="")

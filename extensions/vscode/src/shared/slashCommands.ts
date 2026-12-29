@@ -342,7 +342,7 @@ export function resolveSlash(text: string, attachedId: string | null): SlashResu
       // No attached session is needed: the conversation of a session that ended can be named.
       if (!arg) return { kind: 'message', message: { type: 'startConversation' } };
       return isConversationId(arg)
-        ? { kind: 'message', message: { type: 'startConversation', claudeSessionId: arg } }
+        ? { kind: 'message', message: { type: 'startConversation', conversationId: arg } }
         : { kind: 'error', text: '/start takes a conversation id (a UUID), or nothing for the conversation of this chat.' };
     case 'fork':
       return needsSession({ type: 'forkConversation' });

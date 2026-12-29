@@ -23,7 +23,7 @@ private fun covered(uuids: List<String> = emptyList(), inputs: List<String> = em
 /** The history of session s2 has three recorded turns. Two are inherited by a fork (their steps are only in the turn records); one belongs to s2 itself. */
 private val HISTORY: JsonObject = jo(
     "calu_session_id" to "s2",
-    "claude_session_id" to "c2",
+    "conversation_id" to "c2",
     "chat_summary" to "",
     "turns" to listOf(
         jo(

@@ -75,7 +75,7 @@ async def run(
     await store.start(IDENTITY)
     if resume is not None:
         await store.load_previous(resume)
-    await store.set_claude_session(claude_id)
+    await store.set_conversation(claude_id)
     if fork_of is not None:
         await store.set_fork_origin(fork_of, None)
     for number, prompt in enumerate(prompts, start=1):
@@ -132,7 +132,7 @@ async def test_repeated_turn_numbers_are_renumbered_in_the_order_the_turns_ran(
 
         found = await renumber.plan(db)
         report = found.report(applied=False)
-        assert [item.claude_session_id for item in found.conversations] == ["conv", "fork"]
+        assert [item.conversation_id for item in found.conversations] == ["conv", "fork"]
         assert "conversation conv: 3 run(s), 7 turn(s), 2 number(s) repeated" in report
         assert "fork of conv fork: 1 run(s), 2 turn(s)" in report
         assert "Nothing was changed" in report
@@ -197,11 +197,11 @@ async def test_the_repair_refuses_while_a_session_of_the_conversation_runs(db_ur
         await run(db, "busy", ["a1"], fold=1)
         running = DatabaseSessionStore(db)
         await running.start(IDENTITY)
-        await running.set_claude_session("busy")
+        await running.set_conversation("busy")
         await running.save_turn(TurnRecord(index=1, user_inputs=["b1"], prompt_uuid="b1"))
 
         found = await renumber.plan(db)
-        assert [item.claude_session_id for item in found.conversations] == ["busy"]
+        assert [item.conversation_id for item in found.conversations] == ["busy"]
         with pytest.raises(renumber.RepairRefused, match="busy"):
             await renumber.apply(db, found)
         cur = await conn.execute("SELECT max(number) FROM turns")

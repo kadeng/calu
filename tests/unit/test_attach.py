@@ -79,7 +79,7 @@ async def test_plain_text_is_sent_as_a_chat_message():
 
 
 async def test_commands_become_requests():
-    con, client = console({"session.start": {"claude_session_id": "c1"}})
+    con, client = console({"session.start": {"conversation_id": "c1"}})
     await con.line("/start resume-me")
     await con.line("/start new")
     await con.line("/stop")
@@ -169,14 +169,14 @@ async def test_a_bare_start_takes_the_stopped_conversation_up_again(
 async def test_a_start_begins_a_new_conversation_when_asked_or_when_there_is_none() -> None:
     """`/start new` resumes nothing although the session has a conversation. A bare `/start`
     of a session without one sends no id."""
-    con, client = console({"state.get": {"claude_session_id": "c1"}})
+    con, client = console({"state.get": {"conversation_id": "c1"}})
     await con.line("/start")
     await con.line("/start new")
     assert [params for method, params in client.sent if method == "session.start"] == [
         {"resume_id": "c1"},
         {},
     ]
-    con, client = console({"state.get": {"claude_session_id": None}})
+    con, client = console({"state.get": {"conversation_id": None}})
     await con.line("/start")
     assert client.sent == [("state.get", {}), ("session.start", {})]
 
@@ -372,7 +372,7 @@ async def test_history_prints_the_recorded_conversation(capsys):
     con, client = console(
         {
             "session.history": {
-                "claude_session_id": "claude-old",
+                "conversation_id": "claude-old",
                 "turns": [
                     {
                         "index": 1,
@@ -388,7 +388,7 @@ async def test_history_prints_the_recorded_conversation(capsys):
         }
     )
     await con.line("/history claude-old")
-    assert client.sent == [("session.history", {"claude_session_id": "claude-old"})]
+    assert client.sent == [("session.history", {"conversation_id": "claude-old"})]
     out = capsys.readouterr().out
     assert "> fix the typo" in out
     assert "[Edit, pass] Fixes a typo." in out
@@ -459,13 +459,13 @@ async def test_the_read_commands_format_what_they_get(capsys):
             "session.list": {
                 "sessions": [
                     {
-                        "claude_session_id": "c1",
+                        "conversation_id": "c1",
                         "state": "stopped",
                         "started_at": "2026-11-10T00:00:00Z",
                         "first_input": "fix the test",
                     },
                     {
-                        "claude_session_id": None,
+                        "conversation_id": None,
                         "state": "running",
                         "started_at": "2026-11-10T01:00:00Z",
                         "first_input": "",
@@ -473,7 +473,7 @@ async def test_the_read_commands_format_what_they_get(capsys):
                 ]
             },
             "session.history": {
-                "claude_session_id": "c1",
+                "conversation_id": "c1",
                 "turns": [
                     {
                         "user_inputs": ["fix the test"],
@@ -511,7 +511,7 @@ async def test_the_read_commands_format_what_they_get(capsys):
     # `/history <id>` asks for another conversation; `/sessions` and `/checkers` take nothing.
     client.sent.clear()
     await con.line("/history other-id")
-    assert client.sent == [("session.history", {"claude_session_id": "other-id"})]
+    assert client.sent == [("session.history", {"conversation_id": "other-id"})]
 
 
 async def test_a_message_to_a_subagent_needs_both_an_id_and_a_text(capsys):
@@ -996,7 +996,7 @@ async def test_an_unreachable_relay_is_printed_and_the_client_goes_on(
         raise error
 
     monkeypatch.setattr(attach, "relay_call", relay_call)
-    con, _client = console({"state.get": {"claude_session_id": "c1", "workspace": "/w"}})
+    con, _client = console({"state.get": {"conversation_id": "c1", "workspace": "/w"}})
     con.relay = RelayTarget("ws://127.0.0.1:8811", "t")
     await con.line(command)
     assert f"[error] the relay ws://127.0.0.1:8811 cannot be reached: {error}" in (
@@ -1018,7 +1018,7 @@ async def test_a_new_session_runs_on_the_harness_of_this_one(
 
     monkeypatch.setattr(attach, "relay_call", relay_call)
     state = {
-        "claude_session_id": "c1",
+        "conversation_id": "c1",
         "workspace": "/w",
         "model": "fireworks:some-model",
         "harness": "pydantic_ai",

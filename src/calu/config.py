@@ -1182,7 +1182,7 @@ class Config(ConfigModel):
     session should end the turn and Claude Code instead of waiting for ever. On the timeout
     the step is denied and the session stops. A session of `calu serve`, or of `calu run` in a
     terminal, then resumes the same conversation at once and waits for the user's next message
-    ("continue" goes on from there). An unattended run stays stopped, with Claude's session id
+    ("continue" goes on from there). An unattended run stays stopped, with the conversation id
     recorded, so that `calu run --resume <id>` takes the conversation up again. 0 waits
     without a limit.
     """

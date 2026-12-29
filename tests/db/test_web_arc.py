@@ -28,7 +28,7 @@ async def test_the_arc_tab_shows_a_channel_and_carries_out_typed_lines(db_url: s
         await row.start(
             SessionIdentity(hostname="box", os_user="u", directory="/w/calu", pid=7, os="Linux")
         )
-        await row.set_claude_session("aaaa1111-0000-4000-8000-000000000001")
+        await row.set_conversation("aaaa1111-0000-4000-8000-000000000001")
         await row.set_state("idle")
         store = DatabaseArcStore(db)
         agent = await store.join(

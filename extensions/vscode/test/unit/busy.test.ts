@@ -39,7 +39,7 @@ const sessions: ViewEvent = {
 };
 const attached: ViewEvent = {
   method: 'ui.attached',
-  params: { session_id: 'here-1', initialize: { workspace: '/home/me/app' }, snapshot: { state: 'idle', claude_session_id: 'c-1' }, events: [] },
+  params: { session_id: 'here-1', initialize: { workspace: '/home/me/app' }, snapshot: { state: 'idle', conversation_id: 'c-1' }, events: [] },
 };
 
 describe('ui.busy', () => {

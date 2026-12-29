@@ -203,7 +203,7 @@ def test_the_protocol_schema_is_written_without_a_credential(
     assert document["results"]["state.get"]
     out = tmp_path / "protocol.json"
     assert run_cli(monkeypatch, store, ["protocol", "--out", str(out)], "") == 0
-    assert json.loads(out.read_text(encoding="utf-8"))["version"] == 1
+    assert json.loads(out.read_text(encoding="utf-8"))["version"] == 2
     assert run_cli(monkeypatch, store, ["protocol", "--out", "/no/such/dir/x.json"], "") == 1
     assert "cannot write" in capsys.readouterr().err
 

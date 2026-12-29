@@ -345,7 +345,7 @@ def row(session_id: str, directory: str, name: str = "", waiting: int = 0) -> he
         state_since=now,
         started_at=now,
         ended_at=None,
-        claude_session_id=None,
+        conversation_id=None,
         open_escalations=waiting,
         address="127.0.0.1:7000",
         name=name,
@@ -496,11 +496,11 @@ async def test_sessions_lists_only_conversations_in_which_something_was_said() -
     entry = {"state": "stopped", "directory": "/w", "started_at": "2026-11-18T10:00:00"}
     session.results["session.list"] = {
         "sessions": [
-            {**entry, "calu_session_id": "s1", "claude_session_id": "c-empty"},
+            {**entry, "calu_session_id": "s1", "conversation_id": "c-empty"},
             {
                 **entry,
                 "calu_session_id": "s2",
-                "claude_session_id": "c-real",
+                "conversation_id": "c-real",
                 "first_input": "fix the login test",
             },
         ]
@@ -559,7 +559,7 @@ async def test_a_client_that_lost_its_session_goes_on_with_the_conversation() ->
         access = FakeAdmin(session)
         access.running = [row("other", "/w/one")]
         async with running("escalation", session=session, admin=access) as run:
-            conversation = run.app.model.claude_session_id
+            conversation = run.app.model.conversation_id
             session.drop(1001)
             await run.pilot.pause(0.2)
             assert "if the session ended too, this step was cancelled" in run.line("card")
@@ -569,7 +569,7 @@ async def test_a_client_that_lost_its_session_goes_on_with_the_conversation() ->
             else:
                 await run.press("enter")
             await run.pilot.pause(0.2)
-            assert [(r.kind, r.claude_session_id) for r in access.requests] == [
+            assert [(r.kind, r.conversation_id) for r in access.requests] == [
                 ("resume", conversation)
             ]
             assert run.app.switch_to == "started-1"
@@ -584,11 +584,11 @@ async def test_a_client_that_lost_its_session_switches_to_the_one_that_goes_on()
         model = run.app.model
         assert model.calu_session_id is not None
         access.running = [
-            replace(row(name, "/w/one"), claude_session_id=conversation)
+            replace(row(name, "/w/one"), conversation_id=conversation)
             for name, conversation in (
-                (model.calu_session_id, model.claude_session_id),
+                (model.calu_session_id, model.conversation_id),
                 ("another", "c-other"),
-                ("follower", model.claude_session_id),
+                ("follower", model.conversation_id),
             )
         ]
         session.drop(1001)
@@ -810,7 +810,7 @@ async def test_rewind_asks_for_a_branch_before_a_turn_and_refuses_other_numbers(
         await run.pilot.pause()
         (wanted,) = access.requests
         assert (wanted.kind, wanted.fork_before_turn) == ("resume", ended + 1)
-        assert wanted.claude_session_id == session.claude_session_id
+        assert wanted.conversation_id == session.conversation_id
         assert wanted.prompt == "try it another way"
         assert run.app.switch_to is not None, "the client switches to the branch"
 

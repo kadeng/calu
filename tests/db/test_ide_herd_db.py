@@ -228,7 +228,7 @@ async def test_the_history_of_a_session_is_its_turns_as_markdown(
         recorder = DatabaseSessionStore(db)
         identity = SessionIdentity(hostname="buildbox", os_user="u", directory="/w/app", pid=7)
         session_id = await recorder.start(identity)
-        await recorder.set_claude_session("11111111-1111-4111-8111-111111111111")
+        await recorder.set_conversation("11111111-1111-4111-8111-111111111111")
         for index, (asked, answered) in enumerate(
             [("add a test", "Added it."), ("run it", "It passes.")], start=1
         ):

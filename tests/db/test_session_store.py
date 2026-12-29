@@ -56,11 +56,11 @@ async def test_session_row_records_identity_states_and_end(db_url: str) -> None:
     store, conn = await session_store(db_url)
     try:
         session_id = await store.start(IDENTITY)
-        await store.set_claude_session("claude-1", "sonnet")
+        await store.set_conversation("claude-1", "sonnet")
         await store.set_state("running")
         cur = await conn.execute(
             "SELECT s.state, s.os_user, s.directory, s.pid, s.git_commit, s.model,"
-            " s.claude_session_id, h.hostname, h.os, s.started_by"
+            " s.conversation_id, h.hostname, h.os, s.started_by"
             " FROM sessions s JOIN hosts h ON h.id = s.host_id WHERE s.id = %s",
             (session_id,),
         )
@@ -160,7 +160,7 @@ async def test_turns_and_summary_survive_a_resume(db_url: str) -> None:
     store, conn = await session_store(db_url)
     try:
         await store.start(IDENTITY)
-        await store.set_claude_session("claude-1")
+        await store.set_conversation("claude-1")
         first = finished(
             index=1,
             user_inputs=["fix the typo"],
@@ -194,7 +194,7 @@ async def test_turn_records_round_trip(db_url: str) -> None:
     store, conn = await session_store(db_url)
     try:
         await store.start(IDENTITY)
-        await store.set_claude_session("claude-2")
+        await store.set_conversation("claude-2")
         turn = finished(
             index=7,
             user_inputs=["a", "b"],
@@ -329,7 +329,7 @@ async def test_comments_and_recent_sessions(db_url: str) -> None:
     store, conn = await session_store(db_url)
     try:
         await store.start(IDENTITY)
-        await store.set_claude_session("claude-9")
+        await store.set_conversation("claude-9")
         await store.save_turn(finished(index=1, user_inputs=["the first request", "more"]))
         comment = Comment(
             kind="diff",
@@ -353,7 +353,7 @@ async def test_comments_and_recent_sessions(db_url: str) -> None:
         sessions = await store.recent_sessions("/w")
         assert len(sessions) == 1
         assert sessions[0].calu_session_id == store.session_id
-        assert sessions[0].claude_session_id == "claude-9"
+        assert sessions[0].conversation_id == "claude-9"
         assert sessions[0].first_input == "the first request"
         assert sessions[0].state == "starting" and sessions[0].ended_at is None
         assert await store.recent_sessions("/elsewhere") == []
@@ -365,7 +365,7 @@ async def test_the_history_of_a_session_comes_back_from_the_database(db_url: str
     store, conn = await session_store(db_url)
     try:
         await store.start(IDENTITY)
-        await store.set_claude_session("claude-h")
+        await store.set_conversation("claude-h")
         first = await store.add_step(
             StepRow(seq=1, tool_name="Bash", tool_input={"command": "ls"}, turn=1)
         )
@@ -398,7 +398,7 @@ async def test_the_history_of_a_session_comes_back_from_the_database(db_url: str
             "entry-1",
         )
         assert history.calu_session_id == store.session_id
-        assert history.claude_session_id == "claude-h"
+        assert history.conversation_id == "claude-h"
         assert history.chat_summary == "# Chat summary\n\nEarlier work.\n"
         assert [t.index for t in history.turns] == [1]
         assert history.turns[0].user_inputs == ["have a look"]
@@ -415,7 +415,7 @@ async def test_the_history_of_a_session_comes_back_from_the_database(db_url: str
         cut = await store.load_history(limit=1)
         assert [s.seq for s in cut.steps] == [2]
 
-        # Another session reads it by Claude's session id; an unknown id gives empty fields.
+        # Another session reads it by the conversation id; an unknown id gives empty fields.
         other = DatabaseSessionStore(Db(conn))
         await other.start(IDENTITY)
         by_id = await other.load_history("claude-h")
@@ -423,7 +423,7 @@ async def test_the_history_of_a_session_comes_back_from_the_database(db_url: str
         assert [s.seq for s in by_id.steps] == [1, 2]
         empty = await other.load_history("claude-unknown")
         assert empty.turns == [] and empty.steps == [] and empty.chat_summary == ""
-        assert empty.claude_session_id == "claude-unknown"
+        assert empty.conversation_id == "claude-unknown"
     finally:
         await conn.close()
 
@@ -435,7 +435,7 @@ async def test_the_history_says_which_pass_nobody_judged(db_url: str) -> None:
     store, conn = await session_store(db_url)
     try:
         await store.start(IDENTITY)
-        await store.set_claude_session("claude-j")
+        await store.set_conversation("claude-j")
         ids = [
             await store.add_step(StepRow(seq=n, tool_name="Edit", tool_input={}, turn=1))
             for n in (1, 2, 3)
@@ -615,7 +615,7 @@ async def test_a_second_fold_after_a_resume_keeps_every_turn_exactly_once(db_url
     store, conn = await session_store(db_url)
     try:
         await store.start(IDENTITY)
-        await store.set_claude_session("claude-9")
+        await store.set_conversation("claude-9")
         for i in (1, 2, 3):
             await store.save_turn(finished(index=i, user_inputs=[f"turn {i}"]))
         await store.save_summary("covers 1-2", 2)
@@ -623,7 +623,7 @@ async def test_a_second_fold_after_a_resume_keeps_every_turn_exactly_once(db_url
 
         resumed = DatabaseSessionStore(Db(conn))
         await resumed.start(IDENTITY)
-        await resumed.set_claude_session("claude-9")
+        await resumed.set_conversation("claude-9")
         turns, summary = await resumed.load_previous("claude-9")
         assert [t.index for t in turns] == [3]
         assert summary == "covers 1-2"
@@ -637,7 +637,7 @@ async def test_a_second_fold_after_a_resume_keeps_every_turn_exactly_once(db_url
 
         again = DatabaseSessionStore(Db(conn))
         await again.start(IDENTITY)
-        await again.set_claude_session("claude-9")
+        await again.set_conversation("claude-9")
         later, summary = await again.load_previous("claude-9")
         assert summary == "covers 1-4"
         # Turn 3 is in the summary now, so it must not come back verbatim as well; turn 5 is
@@ -660,7 +660,7 @@ async def test_a_second_resume_keeps_the_summary_and_the_turns_between(db_url: s
     store, conn = await session_store(db_url)
     try:
         await store.start(IDENTITY)
-        await store.set_claude_session("claude-7")
+        await store.set_conversation("claude-7")
         for i in (1, 2, 3):
             await store.save_turn(finished(index=i, user_inputs=[f"turn {i}"]))
         await store.save_summary("covers 1-2", 2)
@@ -668,7 +668,7 @@ async def test_a_second_resume_keeps_the_summary_and_the_turns_between(db_url: s
 
         second = DatabaseSessionStore(Db(conn))
         await second.start(IDENTITY)
-        await second.set_claude_session("claude-7")
+        await second.set_conversation("claude-7")
         turns, summary = await second.load_previous("claude-7")
         assert ([t.index for t in turns], summary) == ([3], "covers 1-2")
         # It runs two turns and never folds, which is the normal case: the default is to fold
@@ -678,7 +678,7 @@ async def test_a_second_resume_keeps_the_summary_and_the_turns_between(db_url: s
 
         third = DatabaseSessionStore(Db(conn))
         await third.start(IDENTITY)
-        await third.set_claude_session("claude-7")
+        await third.set_conversation("claude-7")
         turns, summary = await third.load_previous("claude-7")
         assert summary == "covers 1-2", "the summary of the fold two sessions ago was lost"
         assert [t.index for t in turns] == [3, 4, 5], "turn 3 was recorded by the first session"
@@ -690,7 +690,7 @@ async def test_a_second_resume_keeps_the_summary_and_the_turns_between(db_url: s
         await third.mark_folded(4)
         fourth = DatabaseSessionStore(Db(conn))
         await fourth.start(IDENTITY)
-        await fourth.set_claude_session("claude-7")
+        await fourth.set_conversation("claude-7")
         turns, summary = await fourth.load_previous("claude-7")
         assert summary == "covers 1-4"
         assert [t.index for t in turns] == [5], "a folded turn came back verbatim as well"
@@ -711,7 +711,7 @@ async def test_a_replay_covers_the_conversation_with_the_steps_of_every_session(
     store, conn = await session_store(db_url)
     try:
         await store.start(IDENTITY)
-        await store.set_claude_session("claude-8")
+        await store.set_conversation("claude-8")
         for i in (1, 2):
             await store.save_turn(finished(index=i, user_inputs=[f"turn {i}"]))
         first_step = await store.add_step(
@@ -723,7 +723,7 @@ async def test_a_replay_covers_the_conversation_with_the_steps_of_every_session(
 
         resumed = DatabaseSessionStore(Db(conn))
         await resumed.start(IDENTITY)
-        await resumed.set_claude_session("claude-8")
+        await resumed.set_conversation("claude-8")
         await resumed.save_turn(finished(index=3, user_inputs=["turn 3"]))
         await resumed.add_step(StepRow(seq=1, tool_name="Bash", tool_input={"command": "again"}))
 
@@ -751,7 +751,7 @@ async def test_the_history_of_a_fork_holds_the_turns_it_inherited(db_url: str) -
     store, conn = await session_store(db_url)
     try:
         await store.start(IDENTITY)
-        await store.set_claude_session("claude-original")
+        await store.set_conversation("claude-original")
         inherited = [
             finished(
                 index=i,
@@ -770,7 +770,7 @@ async def test_the_history_of_a_fork_holds_the_turns_it_inherited(db_url: str) -
         # A fork before turn 3: a new conversation id, the turns before the fork point copied.
         fork = DatabaseSessionStore(Db(conn))
         await fork.start(IDENTITY)
-        await fork.set_claude_session("claude-fork")
+        await fork.set_conversation("claude-fork")
         for turn in inherited[:2]:
             await fork.save_turn(turn)
 
@@ -805,14 +805,14 @@ async def fork_of(
     """Start a fork as `Session.start` does, and store the turns it copies.
 
     The fork reads its origin's context (`load_previous`, which also claims the origin's id
-    for the moment), keeps the turns below the fork point, takes its own Claude session id,
+    for the moment), keeps the turns below the fork point, takes its own conversation id,
     records its origin and stores the kept turns under its own row.
 
     Args:
         conn: The test's connection (the user login).
-        origin: The Claude session id that is forked.
+        origin: The conversation id that is forked.
         before: The first turn the fork drops; None keeps them all.
-        fork_id: The fork's own Claude session id.
+        fork_id: The fork's own conversation id.
 
     Returns:
         The fork's store.
@@ -821,7 +821,7 @@ async def fork_of(
     await fork.start(IDENTITY)
     turns, _ = await fork.load_previous(origin)
     kept = [turn for turn in turns if before is None or turn.index < before]
-    await fork.set_claude_session(fork_id)
+    await fork.set_conversation(fork_id)
     await fork.set_fork_origin(origin, before)
     for turn in kept:
         await fork.save_turn(turn)
@@ -840,7 +840,7 @@ async def test_the_history_of_a_fork_reads_its_origin_up_to_the_fork_point(db_ur
     store, conn = await session_store(db_url)
     try:
         await store.start(IDENTITY)
-        await store.set_claude_session("claude-origin")
+        await store.set_conversation("claude-origin")
         for i in (1, 2, 3, 4):
             await store.save_turn(finished(index=i, user_inputs=[f"turn {i}"], prompt_uuid=f"u{i}"))
             await store.add_step(
@@ -906,14 +906,14 @@ async def test_the_highest_turn_of_a_conversation_spans_its_runs(db_url: str) ->
     store, conn = await session_store(db_url)
     try:
         await store.start(IDENTITY)
-        await store.set_claude_session("claude-runs")
+        await store.set_conversation("claude-runs")
         for i in (1, 2, 3):
             await store.save_turn(finished(index=i, user_inputs=[f"turn {i}"]))
         await store.save_summary("covers 1-3", 3)
         await store.mark_folded(3)
         resumed = DatabaseSessionStore(Db(conn))
         await resumed.start(IDENTITY)
-        await resumed.set_claude_session("claude-runs")
+        await resumed.set_conversation("claude-runs")
         assert await resumed.highest_turn("claude-runs") == 3
         await resumed.save_turn(finished(index=4, user_inputs=["turn 4"]))
         assert await resumed.highest_turn("claude-runs") == 4
@@ -929,11 +929,11 @@ async def test_the_model_and_effort_of_the_newest_run_come_back(db_url: str) -> 
     try:
         assert await store.last_run_settings("claude-settings") == (None, None)
         await store.start(replace(IDENTITY, model="opus", effort="high"))
-        await store.set_claude_session("claude-settings")
+        await store.set_conversation("claude-settings")
         assert await store.last_run_settings("claude-settings") == ("opus", "high")
         resumed = DatabaseSessionStore(Db(conn))
         await resumed.start(replace(IDENTITY, model="opus", effort="low"))
-        await resumed.set_claude_session("claude-settings")
+        await resumed.set_conversation("claude-settings")
         await resumed.set_model("haiku")
         assert await store.last_run_settings("claude-settings") == ("haiku", "low")
         await resumed.set_model(None)
@@ -949,7 +949,7 @@ async def test_the_own_settings_of_the_newest_run_come_back(db_url: str) -> None
     try:
         assert await store.conversation_settings("claude-own") is None
         await store.start(IDENTITY)
-        await store.set_claude_session("claude-own")
+        await store.set_conversation("claude-own")
         assert await store.conversation_settings("claude-own") == {}
         await store.set_conversation_settings({"honesty.mode": "track", "claude.effort": "low"})
         assert await store.conversation_settings("claude-own") == {
@@ -958,7 +958,7 @@ async def test_the_own_settings_of_the_newest_run_come_back(db_url: str) -> None
         }
         resumed = DatabaseSessionStore(Db(conn))
         await resumed.start(IDENTITY)
-        await resumed.set_claude_session("claude-own")
+        await resumed.set_conversation("claude-own")
         await resumed.set_conversation_settings({"honesty.judging": "edits"})
         assert await store.conversation_settings("claude-own") == {"honesty.judging": "edits"}
     finally:
@@ -973,7 +973,7 @@ async def test_a_fork_inherits_a_turn_that_waits_on_a_decision(db_url: str) -> N
     store, conn = await session_store(db_url)
     try:
         await store.start(IDENTITY)
-        await store.set_claude_session("claude-waiting")
+        await store.set_conversation("claude-waiting")
         await store.save_turn(finished(index=1, user_inputs=["first"], prompt_uuid="u1"))
         await store.save_turn(TurnRecord(index=2, user_inputs=["delete it"], prompt_uuid="u2"))
 
@@ -1001,7 +1001,7 @@ async def test_a_corrected_summary_survives_the_next_resume(db_url: str) -> None
     store, conn = await session_store(db_url)
     try:
         await store.start(IDENTITY)
-        await store.set_claude_session("claude-6")
+        await store.set_conversation("claude-6")
         for i in (1, 2):
             await store.save_turn(finished(index=i, user_inputs=[f"turn {i}"]))
         await store.save_summary("the summarizer's version", 1)
@@ -1009,7 +1009,7 @@ async def test_a_corrected_summary_survives_the_next_resume(db_url: str) -> None
 
         second = DatabaseSessionStore(Db(conn))
         await second.start(IDENTITY)
-        await second.set_claude_session("claude-6")
+        await second.set_conversation("claude-6")
         _, summary = await second.load_previous("claude-6")
         assert summary == "the summarizer's version"
         # Adopted, so the session's own read finds it: before, this was "" and an operator
@@ -1025,7 +1025,7 @@ async def test_a_corrected_summary_survives_the_next_resume(db_url: str) -> None
 
         third = DatabaseSessionStore(Db(conn))
         await third.start(IDENTITY)
-        await third.set_claude_session("claude-6")
+        await third.set_conversation("claude-6")
         _, summary = await third.load_previous("claude-6")
         assert summary == "the corrected version", "the correction was lost on the next resume"
     finally:

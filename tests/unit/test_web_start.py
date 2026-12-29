@@ -169,7 +169,7 @@ def test_a_conversation_is_described_in_one_line() -> None:
     from calu.web.app import _conversation_label
 
     row = herd.ConversationRow(
-        claude_session_id="0b2a6a8e-3c1d-4f5e-9a7b-1c2d3e4f5a6b",
+        conversation_id="0b2a6a8e-3c1d-4f5e-9a7b-1c2d3e4f5a6b",
         age_s=7200,
         last_input="fix the\ncart " + "x" * 100,
         turns=3,

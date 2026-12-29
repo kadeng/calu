@@ -154,7 +154,7 @@ async def start(
     A start that is rejected because a session runs writes nothing. A start whose runner
     fails or is not ready in time leaves its `sessions` row, which `_run` ends as "failed"
     or "stopped". It records no fork origin and no inherited turns, and for a new
-    conversation no Claude session id. The row of a failed resume or fork has the id of the
+    conversation no conversation id. The row of a failed resume or fork has the id of the
     conversation it read (`_restore_context`).
 
     If the agent would not get all of the project's `AGENTS.md`, a person is asked once the
@@ -169,11 +169,11 @@ async def start(
     Args:
         session: The session.
         tg: Task group that runs the session; it must outlive the session.
-        resume_id: Claude session id to resume, or None for a new session.
+        resume_id: Conversation id to resume, or None for a new session.
         fork: Where to branch off the resumed conversation (agent/records/PLAN.md D36); None
             resumes it whole. Needs `resume_id`; the forked conversation gets its own session
             id, so the one that was forked from is left untouched.
-        session_id: The Claude session id a new or forked conversation gets, a UUID
+        session_id: The conversation id a new or forked conversation gets, a UUID
             (D203); None lets Claude Code choose, and the id is then known with the first
             turn. Ignored for a plain resume, which keeps `resume_id`.
         model: Claude model alias or id for this and later sessions. None takes, for a
@@ -329,13 +329,13 @@ async def start(
             f"{session._harness.agent_name} session was not ready within {START_TIMEOUT_S} s"
         )
     # As early as possible: a session that stops before its first turn (an escalation that
-    # timed out, for example) must still be resumable by its Claude session id (D27). An
+    # timed out, for example) must still be resumable by its conversation id (D27). An
     # id calu chose is known now, and so is the id of a plain resume, which Claude Code
     # keeps; Claude Code reports it with the first turn only. Without the resumed id, a
     # timeout in the first turn of a resumed run named `calu sessions` instead of
     # `calu run --resume <id>` (test plan M15).
     plain_resume = resume_id if fork is None else None
-    await events._record_claude_session(session, runner.session_id or chosen or plain_resume)
+    await events._record_conversation(session, runner.session_id or chosen or plain_resume)
     if plain_resume:
         await session.recorder.attempt_later("keeping the session's name", session.store.keep_name)
     await session.recorder.written()  # a session that has started has its id in the database
@@ -394,7 +394,7 @@ async def _run(
     Args:
         session: The session.
         runner: The runner of this session.
-        resume_id: Claude session id to resume, or None.
+        resume_id: Conversation id to resume, or None.
         fork: Where to branch off the resumed conversation, or None (agent/records/PLAN.md D36).
         session_id: The id a new or forked conversation gets, or None (D203).
     """
@@ -644,7 +644,7 @@ async def _resume_after_end(session: Session, tg: TaskGroup, stops: int, why: st
 async def _resume_now(session: Session, tg: TaskGroup, cause: str) -> None:
     """Start the stopped session's conversation again at once, waiting for the user (D282).
 
-    `start` with the Claude session id only, which takes the model of the last run and the
+    `start` with the conversation id only, which takes the model of the last run and the
     effort the conversation chose for itself, else that of the last run: a new
     `sessions` row that reads the turns of the earlier ones (D65), in state "idle". Nothing
     is sent to Claude, so the session waits for the user's next message. `cause` appears
@@ -652,7 +652,7 @@ async def _resume_now(session: Session, tg: TaskGroup, cause: str) -> None:
 
     Side effects: those of `start`; emits a `log` warning that names `cause` and says that
     the conversation was resumed, or a `log` error if the start failed, naming how to
-    resume by hand. Nothing happens without a Claude session id.
+    resume by hand. Nothing happens without a conversation id.
 
     Args:
         session: The session.
@@ -695,7 +695,7 @@ async def _restore_context(
 
     Side effects: sets the turns, the next turn number and the summary of
     `session.context`. `SessionStore.load_previous` writes `resume_id` into this session's
-    `sessions` row while that has no Claude session id.
+    `sessions` row while that has no conversation id.
 
     A resume, and a fork that keeps the whole conversation, number their first turn after
     the highest turn the conversation recorded (`SessionStore.highest_turn`). The restored
@@ -727,7 +727,7 @@ async def _restore_context(
 
     Args:
         session: The session.
-        resume_id: Claude session id to resume, or None for a new session.
+        resume_id: Conversation id to resume, or None for a new session.
         fork: Where the resumed conversation is branched off, or None.
 
     Returns:

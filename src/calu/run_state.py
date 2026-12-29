@@ -175,7 +175,7 @@ class RunState:
     run_error: str | None = None
     """Why the runner failed, or None if it has not failed."""
     session_id: str | None = None
-    """Claude Code's own session id, once known."""
+    """The conversation id, once known."""
     busy: bool = False  # Claude works on a turn
     checking: int = 0  # checker and narrator calls in flight
     step_seq: itertools.count[int] = field(default_factory=lambda: itertools.count(1))

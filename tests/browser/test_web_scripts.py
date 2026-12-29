@@ -102,7 +102,7 @@ async def base(
             os_user="ann",
             directory="/w",
             address="127.0.0.1:1",
-            claude_session_id="c-1",
+            conversation_id="c-1",
             ended_at=None,
             stale=False,
         )
@@ -514,7 +514,7 @@ async def test_a_stopped_session_resumes_its_conversation_or_begins_a_new_one(
     """As in the other clients, the first button goes on with the conversation (the owner,
     2026-12-26). It began a new one before, and said only "Start"."""
     conversation, later = (f"{n}2345678-0000-4000-8000-000000000000" for n in "12")
-    live.snapshot |= {"state": "stopped", "claude_session_id": conversation}
+    live.snapshot |= {"state": "stopped", "conversation_id": conversation}
     await attached(page, base)
     assert await page.inner_text("#start") == "Resume the conversation"
     await page.click("#start")
@@ -533,7 +533,7 @@ async def test_a_session_without_a_conversation_offers_only_to_start(
     page: Any, base: str, live: Live
 ) -> None:
     """There is nothing to resume before the first conversation."""
-    live.snapshot |= {"state": "stopped", "claude_session_id": None}
+    live.snapshot |= {"state": "stopped", "conversation_id": None}
     await attached(page, base)
     assert await page.inner_text("#start") == "Start"
     assert not await page.is_visible("#start-new")
@@ -549,14 +549,14 @@ async def test_start_opens_the_live_view_of_the_session_it_began(
     await attached(page, base)
     await page.click("#start")
     await page.wait_for_function("document.getElementById('note').textContent === 'attached'")
-    live.result("session.start", {"claude_session_id": None, "calu_session_id": SESSION})
+    live.result("session.start", {"conversation_id": None, "calu_session_id": SESSION})
     live.event("log", level="info", message="the same session: the page stays")
     await page.wait_for_function(
         "document.getElementById('stream').textContent.includes('the page stays')"
     )
     assert page.url == f"{base}/sessions/{SESSION}/live"
     began = "99999999-2222-3333-4444-555555555555"
-    live.result("session.start", {"claude_session_id": None, "calu_session_id": began})
+    live.result("session.start", {"conversation_id": None, "calu_session_id": began})
     await page.wait_for_url(f"{base}/sessions/{began}/live")
     history = await page.get_attribute("a:has-text('recorded history')", "href")
     assert history is not None and history.endswith(f"/sessions/{began}")

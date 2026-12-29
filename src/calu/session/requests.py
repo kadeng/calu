@@ -284,7 +284,6 @@ def snapshot(session: Session) -> SessionSnapshot:
         state=session.state,
         harness=session.harness_name,
         agent_name=session._harness.agent_name,
-        claude_session_id=session.session_id,
         conversation_id=session.session_id,
         calu_session_id=session.store.session_id,
         capabilities=wire_caps,
@@ -355,7 +354,7 @@ async def recent_sessions(session: Session, limit: int = 20) -> list[SessionSumm
 
 
 async def history(
-    session: Session, claude_session_id: str | None = None, limit: int = 500
+    session: Session, conversation_id: str | None = None, limit: int = 500
 ) -> SessionHistoryResult:
     """Return the recorded conversation of a session (`session.history`).
 
@@ -382,7 +381,7 @@ async def history(
 
     Args:
         session: The session.
-        claude_session_id: Which session; None is the one that runs now.
+        conversation_id: Which session; None is the one that runs now.
         limit: Maximum number of steps returned (the newest ones).
 
     Returns:
@@ -392,10 +391,10 @@ async def history(
     """
     await events._wait_stored(session)
     try:
-        result = await session.store.load_history(claude_session_id, limit)
+        result = await session.store.load_history(conversation_id, limit)
     except Exception:
-        log.exception("reading the history of %s failed", claude_session_id or "this session")
-        return SessionHistoryResult(claude_session_id=claude_session_id)
+        log.exception("reading the history of %s failed", conversation_id or "this session")
+        return SessionHistoryResult(conversation_id=conversation_id)
     for step in result.steps:
         call = session._harness.tools.call(step.tool_name, step.tool_input)
         step.kind, step.subject, step.path = call.kind.value, call.subject, call.path
@@ -425,7 +424,7 @@ async def _with_texts(session: Session, result: SessionHistoryResult) -> Session
         session id, or if reading the conversation's own transcript fails. A failure is
         logged; one of an origin's transcript only leaves its turns without texts.
     """
-    if session.transcript_texts is None or not result.claude_session_id or not result.turns:
+    if session.transcript_texts is None or not result.conversation_id or not result.turns:
         return result
     by_uuid = {turn.prompt_uuid: turn.index for turn in result.turns if turn.prompt_uuid}
     ends = {
@@ -435,19 +434,17 @@ async def _with_texts(session: Session, result: SessionHistoryResult) -> Session
     }
     read = functools.partial(session.transcript_texts, last_entries=ends)
     try:
-        texts = await anyio.to_thread.run_sync(read, result.claude_session_id, list(by_uuid))
+        texts = await anyio.to_thread.run_sync(read, result.conversation_id, list(by_uuid))
     except Exception:
-        log.exception(
-            "reading the texts of %s from its transcript failed", result.claude_session_id
-        )
+        log.exception("reading the texts of %s from its transcript failed", result.conversation_id)
         return result
     missing = set(by_uuid) - {text.prompt_uuid for text in texts}
     origins: list[str] = []
     if missing:
         try:
-            origins = await session.store.conversation_origins(result.claude_session_id)
+            origins = await session.store.conversation_origins(result.conversation_id)
         except Exception:
-            log.exception("reading the origins of %s failed", result.claude_session_id)
+            log.exception("reading the origins of %s failed", result.conversation_id)
     for origin in origins:
         if not missing:
             break

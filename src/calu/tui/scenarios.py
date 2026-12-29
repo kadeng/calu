@@ -693,7 +693,7 @@ def stored_history() -> dict[str, Any]:
     """
     return {
         "calu_session_id": "calu-7d41",
-        "claude_session_id": "5f0c2a9e-claude",
+        "conversation_id": "5f0c2a9e-claude",
         "chat_summary": "",
         "turns": [
             {

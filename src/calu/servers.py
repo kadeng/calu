@@ -374,7 +374,7 @@ async def file_request(db: Db, server_id: str, sha: str, wanted: SessionRequest)
             sha,
             wanted.directory,
             wanted.kind,
-            wanted.claude_session_id,
+            wanted.conversation_id,
             wanted.fork_before_turn,
             wanted.prompt,
             wanted.model,

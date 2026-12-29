@@ -451,7 +451,7 @@ async def test_the_user_login_runs_a_session_through_every_statement_the_store_u
         first_id = await first.start(
             SessionIdentity(hostname="box", os_user="u", directory="/w", pid=1, os="Linux")
         )
-        await first.set_claude_session("conversation-1")
+        await first.set_conversation("conversation-1")
         await first.add_step(
             StepRow(seq=1, tool_name="Bash", tool_input={"command": "deploy"}, turn=1)
         )

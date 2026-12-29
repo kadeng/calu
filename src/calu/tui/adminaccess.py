@@ -1076,7 +1076,7 @@ class RelayAdmin:
                     state_since=datetime.fromisoformat(str(since)) if since else started,
                     started_at=started,
                     ended_at=None,
-                    claude_session_id=entry.get("claude_session_id"),
+                    conversation_id=entry.get("conversation_id"),
                     open_escalations=int(entry.get("open_escalations") or 0),
                     address=self.relay.session_address(session_id),
                     name=str(entry.get("name") or ""),
@@ -1129,7 +1129,7 @@ class RelayAdmin:
         params = {
             "kind": wanted.kind,
             "directory": wanted.directory,
-            "claude_session_id": wanted.claude_session_id,
+            "conversation_id": wanted.conversation_id,
             "fork_before_turn": wanted.fork_before_turn,
             "prompt": wanted.prompt,
             "model": wanted.model,

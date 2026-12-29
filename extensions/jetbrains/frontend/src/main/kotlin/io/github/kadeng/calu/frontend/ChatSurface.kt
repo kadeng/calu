@@ -908,7 +908,7 @@ class NativeChatSurface(private val project: Project, private val host: ChatHost
                     .setNamerForFiltering { it.label + " " + it.description }
                     .setItemChosenCallback { pick ->
                         focusComposerOnAttach = true
-                        host.act("start", buildJsonObject { put("kind", JsonPrimitive("resume")); put("claude_session_id", JsonPrimitive((pick.choice as SessionChoice.Stored).claudeSessionId)) })
+                        host.act("start", buildJsonObject { put("kind", JsonPrimitive("resume")); put("conversation_id", JsonPrimitive((pick.choice as SessionChoice.Stored).conversationId)) })
                     }
                     .createPopup().showUnderneathOf(sessionLink)
             }

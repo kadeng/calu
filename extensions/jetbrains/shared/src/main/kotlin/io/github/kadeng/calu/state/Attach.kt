@@ -104,7 +104,7 @@ fun applyAttach(state: ViewState, p: JsonObject): ViewState {
         session = SessionView(
             state = snapshot.str("state") ?: "idle",
             sessionId = sessionId,
-            claudeSessionId = nonEmptyStr(snapshot, "claude_session_id") ?: next.session.claudeSessionId,
+            conversationId = nonEmptyStr(snapshot, "conversation_id") ?: next.session.conversationId,
             workspace = nonEmptyStr(snapshot, "workspace") ?: nonEmptyStr(init, "workspace"),
             project = nonEmptyStr(snapshot, "project") ?: nonEmptyStr(init, "project"),
             model = nonEmptyStr(snapshot, "model"),

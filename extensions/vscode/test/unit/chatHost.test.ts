@@ -129,7 +129,7 @@ function fakeUi(script: Script): HostUi & SessionsUi {
     handle: async () => undefined,
     error: () => undefined,
     info: () => undefined,
-    pickSession: async () => (script.attachTo ? { choice: { kind: 'attach', sessionId: script.attachTo }, fork: false } : script.forkOf ? { choice: { kind: 'stored', claudeSessionId: script.forkOf }, fork: true } : undefined),
+    pickSession: async () => (script.attachTo ? { choice: { kind: 'attach', sessionId: script.attachTo }, fork: false } : script.forkOf ? { choice: { kind: 'stored', conversationId: script.forkOf }, fork: true } : undefined),
     pickAgent: async (agents) => {
       script.asked.push(...agents.map((a) => `${a.name} · ${a.model}`));
       return agents[script.agent ?? agents.length];
@@ -797,16 +797,16 @@ describe('ChatHost', () => {
   });
 
   it('/start resumes the conversation of the stopped session, or the one named, in this folder', async () => {
-    const attach = { ...ATTACH, snapshot: { state: 'stopped', workspace: '/w', claude_session_id: 'C1' } };
+    const attach = { ...ATTACH, snapshot: { state: 'stopped', workspace: '/w', conversation_id: 'C1' } };
     const { bridge, host, script } = await started({ 'ide.attach': () => attach, 'ide.start': () => ({ ...ATTACH, session_id: 's2' }) });
     await host.handle({ type: 'startConversation' });
-    expect(bridge.last('ide.start')).toEqual({ kind: 'resume', claude_session_id: 'C1' });
+    expect(bridge.last('ide.start')).toEqual({ kind: 'resume', conversation_id: 'C1' });
     expect(host.sessions.attachedId).toBe('s2');
     expect(script.asked).toEqual([]);
     // s2 runs: the person is asked first (and confirms here).
-    await host.handle({ type: 'startConversation', claudeSessionId: 'C9' });
+    await host.handle({ type: 'startConversation', conversationId: 'C9' });
     expect(script.asked).toEqual(['calu: take up the conversation C9?']);
-    expect(bridge.last('ide.start')).toEqual({ kind: 'resume', claude_session_id: 'C9' });
+    expect(bridge.last('ide.start')).toEqual({ kind: 'resume', conversation_id: 'C9' });
     host.dispose();
   });
 
@@ -867,7 +867,7 @@ describe('ChatHost', () => {
     ['it was killed, the server cannot be asked', false, undefined, ['session-stopped', 'server-stopped'], [serverGone]],
     ['it was killed with its server', false, 0, ['session-stopped', 'server-stopped'], [serverGone]],
   ])('an ended session keeps its card after its connection is lost, and it resumes: %s', async (_when, said, servers, cards, asked) => {
-    const attach = { ...ATTACH, snapshot: { state: 'idle', workspace: '/w', claude_session_id: 'C1' } };
+    const attach = { ...ATTACH, snapshot: { state: 'idle', workspace: '/w', conversation_id: 'C1' } };
     const { bridge, view, host, script } = await started({
       // Another session took the directory over: the editor's own reattach is refused.
       'ide.attach': (p) => {
@@ -884,15 +884,15 @@ describe('ChatHost', () => {
     expect(setupCards(view.state).map((c) => c.id)).toEqual(cards);
     expect(script.asked).toEqual(asked);
     await host.handle({ type: 'startConversation' });
-    expect(bridge.last('ide.start')).toEqual({ kind: 'resume', claude_session_id: 'C1' });
+    expect(bridge.last('ide.start')).toEqual({ kind: 'resume', conversation_id: 'C1' });
     expect(host.sessions.attachedId).toBe('s2');
     expect(stoppedMessage(view.state)).toBe('');
     host.dispose();
   });
 
   describe('a chosen session whose process is gone', () => {
-    const row = (id: string, conversation: string | null, stale = true) => ({ id, name: '', directory: `/w/${id}`, state: 'idle', claude_session_id: conversation, open_escalations: 0, started_at: '', stale, here: true });
-    const attached = { ...ATTACH, snapshot: { state: 'idle', workspace: '/w', claude_session_id: 'C1' } };
+    const row = (id: string, conversation: string | null, stale = true) => ({ id, name: '', directory: `/w/${id}`, state: 'idle', conversation_id: conversation, open_escalations: 0, started_at: '', stale, here: true });
+    const attached = { ...ATTACH, snapshot: { state: 'idle', workspace: '/w', conversation_id: 'C1' } };
     const list = [row('s1', 'C1', false), row('same', 'C1'), row('none', null), row('other', 'C5'), row('late', 'C6', false)];
     /** Attached to s1; an attach by another id gives the session that continues that conversation. */
     const start = (script: Partial<Script> = {}) =>
@@ -953,20 +953,20 @@ describe('ChatHost', () => {
     };
     const whole = await started(answers, { forkOf: 'C7', inputs: [''] });
     await whole.host.sessions.pick();
-    expect(whole.bridge.last('ide.start')).toEqual({ kind: 'fork', claude_session_id: 'C7', name: 'fork of demo' });
+    expect(whole.bridge.last('ide.start')).toEqual({ kind: 'fork', conversation_id: 'C7', name: 'fork of demo' });
     whole.host.dispose();
 
     // `ide.start` refuses `fork_before_turn` with any kind but "resume".
     const cut = await started(answers, { forkOf: 'C7', inputs: [' 3 '] });
     await cut.host.sessions.pick();
-    expect(cut.bridge.last('ide.start')).toEqual({ kind: 'resume', claude_session_id: 'C7', fork_before_turn: 3, name: 'fork of demo' });
+    expect(cut.bridge.last('ide.start')).toEqual({ kind: 'resume', conversation_id: 'C7', fork_before_turn: 3, name: 'fork of demo' });
     cut.host.dispose();
   });
 
   it('/start asks first while the attached session runs, and needs a conversation', async () => {
-    const running = { ...ATTACH, snapshot: { state: 'idle', workspace: '/w', claude_session_id: 'C1' } };
+    const running = { ...ATTACH, snapshot: { state: 'idle', workspace: '/w', conversation_id: 'C1' } };
     const { bridge, host, script } = await started({ 'ide.attach': () => running, 'ide.start': () => ({ ...ATTACH, session_id: 's2' }) }, { confirm: false });
-    await host.handle({ type: 'startConversation', claudeSessionId: 'C9' });
+    await host.handle({ type: 'startConversation', conversationId: 'C9' });
     expect(script.asked).toEqual(['calu: take up the conversation C9?']);
     expect(bridge.last('ide.start')).toBeUndefined();
     await host.handle({ type: 'detach' });
@@ -1141,7 +1141,7 @@ describe('the "no-server" hint', () => {
 
 describe('"Rewind to before this message"', () => {
   it('says before it starts that the current session stops, and how to take it up again', async () => {
-    const attach = { ...ATTACH, snapshot: { state: 'idle', workspace: '/w', claude_session_id: 'C1' } };
+    const attach = { ...ATTACH, snapshot: { state: 'idle', workspace: '/w', conversation_id: 'C1' } };
     const { bridge, host } = await started({ 'ide.attach': () => attach });
     const details: string[] = [];
     (host as unknown as { ui: HostUi }).ui.confirm = async (_question, detail) => {

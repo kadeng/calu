@@ -49,7 +49,7 @@ def row(
         state_since=when,
         started_at=when,
         ended_at=None,
-        claude_session_id=None,
+        conversation_id=None,
         open_escalations=0,
         address=address,
         last_seen=when,
@@ -374,7 +374,7 @@ def test_a_dormant_session_of_this_directory_is_resumed_through_the_server(
     monkeypatch.chdir(inner)
     ended = dataclasses.replace(
         row(str(tmp_path / "project"), id=DORMANT_ID, address=""),
-        claude_session_id=CLAUDE_ID,
+        conversation_id=CLAUDE_ID,
         ended_at=datetime(2026, 11, 10, 13, 0, tzinfo=UTC),
         state="stopped",
     )
@@ -389,7 +389,7 @@ def test_a_dormant_session_of_this_directory_is_resumed_through_the_server(
     # from a subdirectory of it, as a running one is.
     assert user == "me" and hint is None
     assert directories[:2] == [str(inner), str(inner.parent)] and directories[-1] == "/"
-    assert (wanted.kind, wanted.claude_session_id) == ("resume", CLAUDE_ID)
+    assert (wanted.kind, wanted.conversation_id) == ("resume", CLAUDE_ID)
     assert wanted.directory == str(tmp_path / "project"), "the session's directory, not here"
     assert (wanted.hostname, wanted.os_user) == (socket.gethostname(), "me")
     assert DORMANT_ID in capsys.readouterr().err, "the user is told what is being resumed"
@@ -401,7 +401,7 @@ def test_a_named_dormant_session_is_looked_up_by_its_id_in_any_directory(
     monkeypatch.chdir(tmp_path)
     gone = dataclasses.replace(
         row("/srv/other", id=DORMANT_ID, silent_for_s=STALE_AFTER_S + 1),
-        claude_session_id=CLAUDE_ID,
+        conversation_id=CLAUDE_ID,
     )
     calls = dormant_lookup(monkeypatch, gone)
     asyncio.run(cli._wake_dormant(NO_DB, "dddd", cli.NoRunningSession("x"), "calu attach"))
@@ -422,7 +422,7 @@ def test_nothing_is_resumed_without_a_dormant_session_or_for_a_running_one(
     # The newest session still runs, without clients (`calu run --batch`): a second process
     # on the same conversation would write the same transcript.
     busy = dataclasses.replace(
-        row(str(tmp_path), id=DORMANT_ID, address=""), claude_session_id=CLAUDE_ID
+        row(str(tmp_path), id=DORMANT_ID, address=""), conversation_id=CLAUDE_ID
     )
     calls = dormant_lookup(monkeypatch, busy)
     with pytest.raises(CliError, match="serves no clients") as raised:

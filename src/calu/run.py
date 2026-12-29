@@ -280,7 +280,7 @@ class RunOptions:
     prompt: str | None = None
     resume_id: str | None = None
     fork_id: str | None = None
-    """Claude session id of a conversation to copy: the session continues the copy under a new
+    """The id of a conversation to copy: the session continues the copy under a new
     session id and leaves the original as it was (D203). Not together with `resume_id`."""
     fork_before_turn: int | None = None
     """With `resume_id`: branch the conversation off before this turn instead of continuing it
@@ -1458,9 +1458,7 @@ async def _run(
     resume_id = options.resume_id or options.fork_id
     # calu chooses the id of a new conversation and of a fork, so that it is known before the
     # first turn; a plain resume keeps its id (D203).
-    claude_session_id = (
-        options.resume_id if options.resume_id and fork is None else str(uuid.uuid4())
-    )
+    conversation_id = options.resume_id if options.resume_id and fork is None else str(uuid.uuid4())
 
     clock = settings.config.clock
     watch = ClockWatch(
@@ -1550,11 +1548,11 @@ async def _run(
         try:
             with work:
                 await session.start(
-                    tg, resume_id, options.model, options.effort, fork, claude_session_id
+                    tg, resume_id, options.model, options.effort, fork, conversation_id
                 )
                 # On a line of its own and first, for a person and for a script: this is the
                 # id `calu run --resume` and `calu run --fork` take.
-                say(f"[session] {claude_session_id}")
+                say(f"[session] {conversation_id}")
                 if options.serve:
                     # After the start, so that the session row and its id exist when the first
                     # client asks; the events of the start are in the bus and are replayed.
@@ -1623,7 +1621,7 @@ async def _run(
 async def _continued(db: Db, options: RunOptions, console: Console) -> RunOptions | None:
     """Resolve `--continue` into the conversation to resume (D280).
 
-    The newest session of `options.workspace` on this host with a Claude session id is
+    The newest session of `options.workspace` on this host with a conversation id is
     continued, whether it ended or its process is gone; a directory without one starts a new
     conversation. A newest session that still runs is not continued a second time.
 
@@ -1652,7 +1650,7 @@ async def _continued(db: Db, options: RunOptions, console: Console) -> RunOption
     row = await herd.dormant_session(
         db, socket.gethostname(), session_os_user(), [str(options.workspace)]
     )
-    if row is None or row.claude_session_id is None:
+    if row is None or row.conversation_id is None:
         await console(
             Log(
                 level="info",
@@ -1672,10 +1670,10 @@ async def _continued(db: Db, options: RunOptions, console: Console) -> RunOption
     await console(
         Log(
             level="info",
-            message=f"continuing the conversation {row.claude_session_id} of the session {row.id}",
+            message=f"continuing the conversation {row.conversation_id} of the session {row.id}",
         )
     )
-    return dataclasses.replace(options, continue_last=False, resume_id=row.claude_session_id)
+    return dataclasses.replace(options, continue_last=False, resume_id=row.conversation_id)
 
 
 async def _fork_point(db: Db, options: RunOptions, console: Console) -> Fork | None:
@@ -1738,7 +1736,7 @@ async def _fork_point(db: Db, options: RunOptions, console: Console) -> Fork | N
                 level="error",
                 message=(
                     f"no fork point for turn {turn} of {options.resume_id}: either the database "
-                    "knows no conversation with that Claude session id or no such turn in it, "
+                    "knows no conversation with that id or no such turn in it, "
                     "or the turn's transcript uuids were not recorded (calu records them "
                     "only for turns it saw itself)"
                 ),

@@ -482,13 +482,13 @@ async def _after_event(session: Session, event: Event) -> None:
 
 
 async def _on_turn_result(session: Session, event: TurnResult) -> None:
-    """Record Claude's session id, send the honesty state if it changed, close the turn.
+    """Record the conversation id, send the honesty state if it changed, close the turn.
 
     Args:
         session: The session.
         event: The turn result.
     """
-    await _record_claude_session(session, event.session_id)
+    await _record_conversation(session, event.session_id)
     # The clients see the honesty state as it is when the turn ends (a command may have
     # written files since the last step was judged).
     await session.announce_honesty()
@@ -504,8 +504,8 @@ async def _on_turn_result(session: Session, event: TurnResult) -> None:
         _spawn(session, partial(_finish_turn, session), turn, outputs)
 
 
-async def _record_claude_session(session: Session, claude_session_id: str | None) -> None:
-    """Write Claude's own session id to the `sessions` row, once and on every change.
+async def _record_conversation(session: Session, conversation_id: str | None) -> None:
+    """Write the conversation id to the `sessions` row, once and on every change.
 
     The id is what `calu run --resume` and `session.history` need, so it is recorded as soon
     as Claude Code reports it (at the start, not only after the first turn): a session that
@@ -513,16 +513,16 @@ async def _record_claude_session(session: Session, claude_session_id: str | None
 
     Args:
         session: The session.
-        claude_session_id: The id Claude Code reports, or None if it is not known yet.
+        conversation_id: The id Claude Code reports, or None if it is not known yet.
     """
-    if not claude_session_id or claude_session_id == session.session_id:
+    if not conversation_id or conversation_id == session.session_id:
         return
-    session.session_id = claude_session_id
+    session.session_id = conversation_id
     await session.recorder.attempt_later(
-        "recording Claude's session id",
+        "recording the conversation id",
         partial(
-            session.store.set_claude_session,
-            claude_session_id,
+            session.store.set_conversation,
+            conversation_id,
             session._harness.settings.agent(session.config).model,
         ),
     )

@@ -208,9 +208,9 @@ export type WebviewMessage =
   /**
    * `/start [conversation id]`: take a conversation up again in a new session in this folder
    * (`ide.start {kind: "resume"}`), as `/start` of the terminal clients does. Without
-   * `claudeSessionId` it is the conversation of this chat.
+   * `conversationId` it is the conversation of this chat.
    */
-  | { type: 'startConversation'; claudeSessionId?: string }
+  | { type: 'startConversation'; conversationId?: string }
   /** Take back the session request that waits for the server (`state.starting`). */
   | { type: 'cancelStart' }
   /** Change `honesty.mode` of the attached conversation (`conversation_settings.set`). */
@@ -473,8 +473,8 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
     case 'renameSession':
       return text(m.sessionId) ? { type: m.type, sessionId: m.sessionId } : undefined;
     case 'startConversation':
-      if (m.claudeSessionId === undefined) return { type: 'startConversation' };
-      return isConversationId(m.claudeSessionId) ? { type: 'startConversation', claudeSessionId: m.claudeSessionId } : undefined;
+      if (m.conversationId === undefined) return { type: 'startConversation' };
+      return isConversationId(m.conversationId) ? { type: 'startConversation', conversationId: m.conversationId } : undefined;
     case 'editChecker': {
       const name = optional(m.name);
       const route = optional(m.route);

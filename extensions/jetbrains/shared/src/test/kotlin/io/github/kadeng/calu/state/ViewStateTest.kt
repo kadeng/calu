@@ -50,7 +50,7 @@ class ApplyEventTest {
         )
         assertEquals(BridgeView(status = "running", version = "0.9"), s.bridge)
         assertEquals("idle", s.session.state)
-        assertEquals("C1", s.session.claudeSessionId)
+        assertEquals("C1", s.session.conversationId)
         assertEquals(1, s.session.backgroundTasks)
         assertEquals(0.01, s.usage.costUsd)
         assertEquals(2, s.usage.numTurns)

@@ -198,10 +198,10 @@ class BridgeHerdTest {
         val (herd, bridge) = herd(
             "ide.herd.sessions" to """{"sessions":[
                 {"id":"s1","name":"release","where":"box:/work","state":"running","open_escalations":2,
-                 "started_at":"2026-12-03T09:00:00+00:00","ended_at":null,"stale":false,"claude_session_id":"c1"},
+                 "started_at":"2026-12-03T09:00:00+00:00","ended_at":null,"stale":false,"conversation_id":"c1"},
                 {"id":"s2","name":"","where":"box:/old","state":"ended","open_escalations":0,
                  "started_at":"2026-12-02T09:00:00+00:00","ended_at":"2026-12-02T10:00:00+00:00","stale":true,
-                 "claude_session_id":null}]}""",
+                 "conversation_id":null}]}""",
         )
         val sessions = herd.sessions(all = true)
         assertEquals(true, bridge.requests.single().second.getValue("all").jsonPrimitive.content.toBoolean())

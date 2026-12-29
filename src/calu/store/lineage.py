@@ -1,6 +1,6 @@
 """Which recorded rows make up the history of a conversation, across resumes and forks.
 
-A conversation is every `sessions` row with one Claude session id: a resume continues it
+A conversation is every `sessions` row with one conversation id: a resume continues it
 under a new row. A fork starts a new conversation from an earlier one (D36, D219). The first
 row of the fork names the conversation it came from (`sessions.forked_from`) and the first
 turn it dropped (`forked_before_turn`, NULL when it kept them all). The history of a fork is
@@ -45,7 +45,7 @@ SCOPE = (
 class Hop:
     """One conversation in the line of a history, with what of it belongs to the history."""
 
-    claude_session_id: str
+    conversation_id: str
     below_turn: int | None
     """Only turns with a smaller number belong to the history; None: every turn."""
     before: datetime | None
@@ -75,12 +75,12 @@ class Scope:
         return (self.session_ids, self.ranks, self.below, self.before)
 
 
-async def lineage(conn: psycopg.AsyncConnection, claude_session_id: str) -> list[Hop]:
+async def lineage(conn: psycopg.AsyncConnection, conversation_id: str) -> list[Hop]:
     """Follow a conversation back through the forks it came from.
 
     Args:
         conn: A connection with read access to `sessions`.
-        claude_session_id: The conversation.
+        conversation_id: The conversation.
 
     Returns:
         The conversation itself without bounds, then its origin, the origin's origin and so
@@ -90,15 +90,15 @@ async def lineage(conn: psycopg.AsyncConnection, claude_session_id: str) -> list
     Raises:
         psycopg.Error: On database errors.
     """
-    hops = [Hop(claude_session_id, None, None)]
-    seen = {claude_session_id}
+    hops = [Hop(conversation_id, None, None)]
+    seen = {conversation_id}
     below: int | None = None
     before: datetime | None = None
-    current = claude_session_id
+    current = conversation_id
     while len(hops) < MAX_HOPS:
         cur = await conn.execute(
             b"SELECT forked_from, forked_before_turn, started_at FROM sessions"
-            b" WHERE claude_session_id = %s AND forked_from IS NOT NULL"
+            b" WHERE conversation_id = %s AND forked_from IS NOT NULL"
             b" ORDER BY started_at LIMIT 1",
             (current,),
         )
@@ -116,13 +116,13 @@ async def lineage(conn: psycopg.AsyncConnection, claude_session_id: str) -> list
 
 
 async def scope(
-    conn: psycopg.AsyncConnection, claude_session_id: str, until: datetime | None = None
+    conn: psycopg.AsyncConnection, conversation_id: str, until: datetime | None = None
 ) -> Scope:
     """Name the `sessions` rows of a conversation's history with their bounds.
 
     Args:
         conn: A connection with read access to `sessions`.
-        claude_session_id: The conversation.
+        conversation_id: The conversation.
         until: Of the conversation's own rows, take only those started at or before this
             time (the history as one of its runs saw it); None takes all of them.
 
@@ -132,14 +132,14 @@ async def scope(
     Raises:
         psycopg.Error: On database errors.
     """
-    hops = await lineage(conn, claude_session_id)
+    hops = await lineage(conn, conversation_id)
     found = Scope([], [], [], [])
     for rank, hop in enumerate(hops):
         cur = await conn.execute(
-            b"SELECT id::text FROM sessions WHERE claude_session_id = %s"
+            b"SELECT id::text FROM sessions WHERE conversation_id = %s"
             b" AND (%s::timestamptz IS NULL OR started_at <= %s::timestamptz)"
             b" ORDER BY started_at",
-            (hop.claude_session_id, until if rank == 0 else None, until if rank == 0 else None),
+            (hop.conversation_id, until if rank == 0 else None, until if rank == 0 else None),
         )
         for row in await cur.fetchall():
             found.session_ids.append(str(row[0]))

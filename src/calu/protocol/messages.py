@@ -37,7 +37,11 @@ from calu.context.turns import TurnRecord
 __all__ = ["AutoEscalate"]  # defined in `calu.config`, which Config embeds it in; re-exported
 """Names this module re-exports, so that a client imports the whole protocol from here."""
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
+"""The version calu names to its clients. Version 2 calls the conversation's id `conversation_id`;
+in version 1 it was `claude_session_id`. A client does not name its own version. If it differs, the
+VSCode extension shows a warning, the PyCharm plugin writes a line to its log, and the Android app
+says nothing."""
 
 CLOSE_TOKEN_REVOKED = 4001
 """WebSocket close code: the session closed the connection because the client's token was
@@ -88,7 +92,7 @@ class InitializeResult(BaseModel):
 class SessionStartParams(BaseModel):
     """Start a Claude session, or resume the session `resume_id`.
 
-    Result: `{"claude_session_id": ..., "calu_session_id": ...}`, the ids of the Claude session
+    Result: `{"conversation_id": ..., "calu_session_id": ...}`, the ids of the Claude session
     and of the session row that runs now. A start after a stop runs a new row, for which a
     client that attached with a minted token needs a token of its own (`ENDED_WITH_SESSION`).
 
@@ -891,7 +895,7 @@ class SessionHistoryParams(BaseModel):
     (`events.subscribe`). The result is a `SessionHistoryResult`.
     """
 
-    claude_session_id: str | None = None
+    conversation_id: str | None = None
     """Which session; None is the one that runs now."""
     limit: int = Field(default=500, ge=1, le=5_000)
     """Maximum number of steps returned (the newest ones)."""
@@ -933,7 +937,7 @@ class SessionHistoryResult(BaseModel):
     """
 
     calu_session_id: str | None = None
-    claude_session_id: str | None = None
+    conversation_id: str | None = None
     chat_summary: str = ""
     turns: list[TurnRecord] = Field(default_factory=list)
     steps: list[StoredStep] = Field(default_factory=list)
@@ -1019,7 +1023,7 @@ class SessionSummary(BaseModel):
     """A stored session of this project, for a "resume session" list in a client."""
 
     calu_session_id: str
-    claude_session_id: str | None = None
+    conversation_id: str | None = None
     state: str
     directory: str
     started_at: datetime
@@ -1032,7 +1036,7 @@ class SessionListParams(BaseModel):
     """`session.list`: the stored sessions of this project directory, newest first.
 
     Result: `SessionListResult`. The ids come from the database, so a client can offer
-    `session.start {resume_id: <claude_session_id>}` after a restart of calu.
+    `session.start {resume_id: <conversation_id>}` after a restart of calu.
     """
 
     limit: int = Field(default=20, ge=1, le=200)
@@ -1157,9 +1161,8 @@ class SessionSnapshot(BaseModel):
     """Coding harness adapter running this session (e.g. `"claude"`, `"antigravity"`)."""
     agent_name: str = "Claude"
     """Display name of the coding agent (e.g. `"Claude"`, `"Antigravity"`)."""
-    claude_session_id: str | None = None
     conversation_id: str | None = None
-    """Harness-neutral alias of `claude_session_id` (both carry the conversation id)."""
+    """The coding agent's own id of the conversation; None until the agent has said it."""
     calu_session_id: str | None = None
     capabilities: HarnessCapabilities | None = None
     """Capabilities of the active harness/runner; None from older servers."""
@@ -1303,7 +1306,7 @@ class RelaySession(BaseModel):
     directory: str
     state: str
     """The session's state (`State`), or "unknown" if it did not answer in time."""
-    claude_session_id: str | None = None
+    conversation_id: str | None = None
     model: str | None = None
     open_escalations: int = 0
     started_at: datetime
@@ -1324,7 +1327,7 @@ class RelaySessionsResult(BaseModel):
 class RelayStartParams(BaseModel):
     """Ask the relay's server for a session (`relay.start`), as `calu start` asks (D208).
 
-    `kind` "new" needs no `claude_session_id`; "resume" continues it (with `fork_before_turn`:
+    `kind` "new" needs no `conversation_id`; "resume" continues it (with `fork_before_turn`:
     a branch before that turn); "fork" continues a copy of it. `directory` is a directory on
     the server's machine, inside the server's projects directory (`RelayServer`). The result
     is a `RelayStartResult` once the session can be attached to; a refusal or failure of the
@@ -1333,7 +1336,7 @@ class RelayStartParams(BaseModel):
 
     kind: Literal["new", "resume", "fork"] = "new"
     directory: str = Field(min_length=1, max_length=4096)
-    claude_session_id: str | None = Field(default=None, max_length=100)
+    conversation_id: str | None = Field(default=None, max_length=100)
     fork_before_turn: int | None = Field(default=None, ge=2)
     prompt: str | None = Field(default=None, max_length=100_000)
     model: str | None = Field(default=None, min_length=1, max_length=100)

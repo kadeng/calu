@@ -65,7 +65,7 @@ class _Turn:
 class ConversationRepair:
     """What the repair changes in one conversation."""
 
-    claude_session_id: str
+    conversation_id: str
     origin: str | None
     """The conversation this one was forked from, if it is a fork."""
     runs: int
@@ -101,7 +101,7 @@ class ConversationRepair:
         """
         kind = f"fork of {self.origin}" if self.origin else "conversation"
         found = [
-            f"{kind} {self.claude_session_id}: {self.runs} run(s), {self.turns} turn(s), "
+            f"{kind} {self.conversation_id}: {self.runs} run(s), {self.turns} turn(s), "
             f"{self.repeated} number(s) repeated"
         ]
         if self.numbers:
@@ -158,16 +158,16 @@ async def _load(
         conn: A connection of the user login.
 
     Returns:
-        (Claude session id -> its rows, oldest first; session row id -> its turns, in the
-        order of their numbers). Rows without a Claude session id are left out.
+        (conversation id -> its rows, oldest first; session row id -> its turns, in the
+        order of their numbers). Rows without a conversation id are left out.
 
     Raises:
         psycopg.Error: On database errors.
     """
     runs: dict[str, list[_Run]] = defaultdict(list)
     cur = await conn.execute(
-        b"SELECT id::text, claude_session_id, started_at, forked_from, forked_before_turn"
-        b" FROM sessions WHERE claude_session_id IS NOT NULL ORDER BY started_at, id"
+        b"SELECT id::text, conversation_id, started_at, forked_from, forked_before_turn"
+        b" FROM sessions WHERE conversation_id IS NOT NULL ORDER BY started_at, id"
     )
     for row in await cur.fetchall():
         runs[str(row[1])].append(_Run(str(row[0]), row[2], row[3], row[4]))
@@ -175,7 +175,7 @@ async def _load(
     cur = await conn.execute(
         b"SELECT t.session_id::text, t.number, coalesce(t.prompt_uuid, ''), t.created_at"
         b" FROM turns t JOIN sessions s ON s.id = t.session_id"
-        b" WHERE s.claude_session_id IS NOT NULL ORDER BY t.session_id, t.number"
+        b" WHERE s.conversation_id IS NOT NULL ORDER BY t.session_id, t.number"
     )
     for row in await cur.fetchall():
         turns[str(row[0])].append(_Turn(str(row[0]), row[1], row[2], row[3]))
@@ -189,7 +189,7 @@ def _origin(rows: list[_Run]) -> tuple[_Run, str] | None:
         rows: The conversation's rows, oldest first.
 
     Returns:
-        (that row, the Claude session id it was forked from), or None for no fork.
+        (that row, the conversation id it was forked from), or None for no fork.
     """
     for row in rows:
         if row.forked_from:
@@ -219,7 +219,7 @@ def plan_from(
     fork of a repaired conversation is repaired with it, origins before their forks.
 
     Args:
-        runs: Claude session id -> its rows, oldest first.
+        runs: Conversation id -> its rows, oldest first.
         turns: Session row id -> its turns, in the order of their numbers.
 
     Returns:
@@ -268,7 +268,7 @@ def plan_from(
             cid: The conversation.
 
         Returns:
-            The Claude session ids.
+            The conversation ids.
         """
         line, seen = [cid], {cid}
         while (origin := origin_of.get(line[-1])) and origin in runs and origin not in seen:
@@ -340,7 +340,7 @@ def plan_from(
     for repair in repairs:
         repair.candidates = [
             (rank, row.started_at, turn, number_of(turn))
-            for rank, cid in enumerate(lineage(repair.claude_session_id))
+            for rank, cid in enumerate(lineage(repair.conversation_id))
             for row in runs.get(cid, [])
             for turn in turns.get(row.session_id, [])
         ]
@@ -395,8 +395,8 @@ async def plan(db: Db) -> RepairPlan:
         runs, turns = await _load(conn)
         repairs = plan_from(runs, turns)
         for repair in repairs:
-            rows = [row.session_id for row in runs[repair.claude_session_id]]
-            started = {row.session_id: row.started_at for row in runs[repair.claude_session_id]}
+            rows = [row.session_id for row in runs[repair.conversation_id]]
+            started = {row.session_id: row.started_at for row in runs[repair.conversation_id]}
             cur = await conn.execute(
                 b"SELECT session_id::text, covered_turns, updated_at FROM chat_summaries"
                 b" WHERE session_id = ANY(%s::uuid[])",
@@ -490,11 +490,11 @@ async def apply(db: Db, found: RepairPlan) -> None:
     """
     if not found.conversations:
         return
-    ids = [item.claude_session_id for item in found.conversations]
+    ids = [item.conversation_id for item in found.conversations]
     async with db.exclusive() as conn, conn.transaction():
         await conn.execute(b"LOCK TABLE turns IN SHARE ROW EXCLUSIVE MODE")
         cur = await conn.execute(
-            b"SELECT claude_session_id FROM sessions WHERE claude_session_id = ANY(%s)"
+            b"SELECT conversation_id FROM sessions WHERE conversation_id = ANY(%s)"
             b" AND ended_at IS NULL AND last_seen > now() - %s",
             (ids, LIVE_WITHIN),
         )

@@ -17,7 +17,7 @@ function stateOf(...events: ViewEvent[]): ViewState {
 
 const attached: ViewEvent = {
   method: 'ui.attached',
-  params: { session_id: 's1', initialize: { workspace: '/w' }, snapshot: { state: 'running', claude_session_id: 'c-1' }, events: [] },
+  params: { session_id: 's1', initialize: { workspace: '/w' }, snapshot: { state: 'running', conversation_id: 'c-1' }, events: [] },
 };
 const use = (id: string, agent: string | null, name = 'Bash'): ViewEvent => ({
   method: 'tool.use',

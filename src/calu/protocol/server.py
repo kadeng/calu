@@ -1401,7 +1401,7 @@ class Client:
                     self.server.task_group, params.resume_id, params.model, params.effort
                 )
                 return {
-                    "claude_session_id": session.session_id,
+                    "conversation_id": session.session_id,
                     "calu_session_id": session.store.session_id,
                 }
             case "session.stop":
@@ -1412,7 +1412,7 @@ class Client:
                 return SessionListResult(sessions=await session.recent_sessions(params.limit))
             case "session.history":
                 assert isinstance(params, SessionHistoryParams)
-                return await session.history(params.claude_session_id, params.limit)
+                return await session.history(params.conversation_id, params.limit)
             case "chat.send":
                 assert isinstance(params, ChatSendParams)
                 await session.send_chat(params)

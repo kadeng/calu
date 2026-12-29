@@ -18,7 +18,7 @@ import io.github.kadeng.calu.json.strings
 import kotlinx.serialization.json.JsonElement
 
 /** Version of the session protocol this plugin was written against (`calu protocol`). */
-const val PROTOCOL_VERSION: Int = 1
+const val PROTOCOL_VERSION: Int = 2
 
 /** Name the plugin sends as `client` in `ide.initialize`. */
 const val CLIENT_NAME: String = "jetbrains"

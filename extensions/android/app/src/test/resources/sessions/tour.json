@@ -1547,7 +1547,7 @@
     "unchecked": false
    },
    "calu_session_id": "23708ef3-e187-46a2-9dbe-f4033be4e832",
-   "claude_session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+   "conversation_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
    "conversation_settings": {
     "effort": null,
     "honesty_judging": "units",
@@ -1609,7 +1609,7 @@
  "history": {
   "calu_session_id": "23708ef3-e187-46a2-9dbe-f4033be4e832",
   "chat_summary": "",
-  "claude_session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+  "conversation_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
   "steps": [
    {
     "agent_id": null,

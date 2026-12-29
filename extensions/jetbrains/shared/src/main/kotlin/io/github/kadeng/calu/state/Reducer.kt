@@ -320,7 +320,7 @@ private fun reduceSession(state: ViewState, method: String, p: JsonObject): View
             state
         } else {
             val next = state.copy(
-                session = state.session.copy(state = name, claudeSessionId = p.str("session_id") ?: state.session.claudeSessionId),
+                session = state.session.copy(state = name, conversationId = p.str("session_id") ?: state.session.conversationId),
             )
             if (name == "stopped" || name == "failed") finishStreaming(cancelOpenEscalations(next)) else next
         }
@@ -620,7 +620,7 @@ private fun onEscalationResolved(state: ViewState, p: JsonObject): ViewState {
  * Reducer case `turn.result`: a turn of the main agent ended.
  *
  * Finishes what still streams, appends a "turn" item to Main, increments `turnCount`, and takes
- * the number of background tasks, Claude's session id, the cost and the turn count from the
+ * the number of background tasks, the conversation id, the cost and the turn count from the
  * event (cost, session id and turn count keep their value if the event does not give them).
  * `cost_usd` is Claude Code's running total of the session; the item's `costDelta` is the
  * difference to `usage.costUsd` before the event (`null` if one of the two is unknown or the
@@ -645,7 +645,7 @@ private fun onTurnResult(state: ViewState, p: JsonObject): ViewState {
         turnCount = next.turnCount + 1,
         session = next.session.copy(
             backgroundTasks = backgroundTasks,
-            claudeSessionId = p.str("session_id") ?: next.session.claudeSessionId,
+            conversationId = p.str("session_id") ?: next.session.conversationId,
         ),
         usage = next.usage.copy(
             costUsd = costUsd ?: next.usage.costUsd,

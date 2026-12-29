@@ -97,7 +97,7 @@ class Member:
     nick: str
     kind: MemberKind
     conversation: str | None
-    """The coding agent's own id of the conversation (`sessions.claude_session_id`) for an
+    """The coding agent's own id of the conversation (`sessions.conversation_id`) for an
     agent; None for a person."""
     user_name: str | None
     """The person's name; None for an agent."""

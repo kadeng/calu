@@ -244,14 +244,14 @@ async def test_the_command_line_from_join_to_archive(db_url: str) -> None:
         row = await first.start(
             SessionIdentity(hostname="box", os_user="u", directory="/w/calu", pid=7, os="Linux")
         )
-        await first.set_claude_session("aaaa1111-0000-4000-8000-000000000001")
+        await first.set_conversation("aaaa1111-0000-4000-8000-000000000001")
         await db.execute("UPDATE sessions SET name = 'Backend work' WHERE id = %s", (row,))
         await first.set_state("idle")
         second = DatabaseSessionStore(Db(owner))
         await second.start(
             SessionIdentity(hostname="box", os_user="u", directory="/w/web", pid=8, os="Linux")
         )
-        await second.set_claude_session("bbbb2222-0000-4000-8000-000000000002")
+        await second.set_conversation("bbbb2222-0000-4000-8000-000000000002")
         await second.end("stopped")
 
         assert "no channel yet" in await arc("list")
@@ -335,7 +335,7 @@ async def test_the_terminal_clients_actions_on_the_database(db_url: str) -> None
         await row.start(
             SessionIdentity(hostname="box", os_user="u", directory="/w/calu", pid=7, os="Linux")
         )
-        await row.set_claude_session("aaaa1111-0000-4000-8000-000000000001")
+        await row.set_conversation("aaaa1111-0000-4000-8000-000000000001")
         await row.set_state("running")
         client = ArcClient(
             DatabaseArcStore(db),
@@ -372,7 +372,7 @@ async def test_the_command_line_sends_direct_messages_and_tells_about_members(
         session_id = await row.start(
             SessionIdentity(hostname="box", os_user="u", directory="/w/calu", pid=7, os="Linux")
         )
-        await row.set_claude_session("aaaa1111-0000-4000-8000-000000000001", "claude-haiku-5-5")
+        await row.set_conversation("aaaa1111-0000-4000-8000-000000000001", "claude-haiku-5-5")
         await row.set_state("idle")
 
         async def arc(user: str, *words: str) -> str:
@@ -460,7 +460,7 @@ async def test_an_older_run_of_a_conversation_leads_to_its_newest_run(db_url: st
                     )
                 )
             )
-            await row.set_claude_session("aaaa1111-0000-4000-8000-000000000001")
+            await row.set_conversation("aaaa1111-0000-4000-8000-000000000001")
             await db.execute("UPDATE sessions SET name = %s WHERE id = %s::uuid", (name, ids[-1]))
         await db.execute(
             "UPDATE sessions SET ended_at = now(), started_at = now() - interval '1 hour'"

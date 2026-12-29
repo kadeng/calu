@@ -59,7 +59,7 @@ const sessions: ViewEvent = {
 };
 const attached: ViewEvent = {
   method: 'ui.attached',
-  params: { session_id: 'here-1', initialize: { workspace: '/home/me/work/app' }, snapshot: { state: 'idle', claude_session_id: 'c-1' }, events: [] },
+  params: { session_id: 'here-1', initialize: { workspace: '/home/me/work/app' }, snapshot: { state: 'idle', conversation_id: 'c-1' }, events: [] },
 };
 
 describe('texts', () => {
@@ -354,7 +354,7 @@ describe.skipIf(!BROWSER)('the header of a stopped session', () => {
     ['after the link was given up', [reconnecting, lost]],
   ];
   it.each(moments)('still says how honesty stood, and offers no change, %s', { timeout: PAGE_TIMEOUT }, async (_when, links) => {
-    const snapshot = { state: 'stopped', workspace: '/w', claude_session_id: 'c1', model: 'opus', honesty: { mode: 'enforce', unreviewed_count: 3, baseline: 'abc' } };
+    const snapshot = { state: 'stopped', workspace: '/w', conversation_id: 'c1', model: 'opus', honesty: { mode: 'enforce', unreviewed_count: 3, baseline: 'abc' } };
     const seen = await inPage(
       `await import('./webview/main');
       send({ type: 'reset', state: input });

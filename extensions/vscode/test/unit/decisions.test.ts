@@ -49,7 +49,7 @@ describe('a PASS that nobody judged in the chat', () => {
 
   it('is UNJUDGED when it comes back from the record', () => {
     const raw = {
-      claude_session_id: 'c',
+      conversation_id: 'c',
       turns: [{ index: 1, prompt_uuid: 'u1', user_inputs: ['edit it'], steps: [], answer: 'Done.', ended_at: '2026-12-04T10:00:00Z' }],
       steps: [
         { seq: 1, turn: 1, tool_use_id: 's1', tool_name: 'Edit', tool_input: {}, decision: 'pass', judged: false },

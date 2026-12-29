@@ -274,7 +274,7 @@ def _snapshot(
     ]
     raw = {
         "states": list(store.states),
-        "claude_session_id": store.claude_session_id,
+        "conversation_id": store.conversation_id,
         "fork_origin": list(store.fork_origin) if store.fork_origin else None,
         "events": events,
         "state_events": state_events,

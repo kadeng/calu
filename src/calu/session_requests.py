@@ -40,7 +40,7 @@ POLL_S = 0.25
 """Time between two reads of a request a requester waits for."""
 
 COLUMNS = (
-    "id, hostname, os_user, directory, kind, claude_session_id, fork_before_turn, prompt, "
+    "id, hostname, os_user, directory, kind, conversation_id, fork_before_turn, prompt, "
     "model, effort, project, label, state, session_id::text, message, harness"
 )
 
@@ -58,9 +58,9 @@ clients that both return after a restart ask for the same one."""
 class SessionRequest:
     """One request for a session.
 
-    `kind`: "new" starts a new conversation; "resume" continues `claude_session_id` (with
+    `kind`: "new" starts a new conversation; "resume" continues `conversation_id` (with
     `fork_before_turn`: a branch of it that starts before that turn); "fork" continues a copy
-    of `claude_session_id`. `id`, `state`, `session_id` and `message` are filled by the
+    of `conversation_id`. `id`, `state`, `session_id` and `message` are filled by the
     database and the server: a request that is being filed needs none of them.
     """
 
@@ -68,7 +68,7 @@ class SessionRequest:
     os_user: str
     directory: str
     kind: Kind = "new"
-    claude_session_id: str | None = None
+    conversation_id: str | None = None
     fork_before_turn: int | None = None
     prompt: str | None = None
     model: str | None = None
@@ -98,7 +98,7 @@ def _request(row: tuple) -> SessionRequest:
         os_user,
         directory,
         kind,
-        claude_session_id,
+        conversation_id,
         fork_before_turn,
         prompt,
         model,
@@ -115,7 +115,7 @@ def _request(row: tuple) -> SessionRequest:
         os_user=os_user,
         directory=directory,
         kind=kind,
-        claude_session_id=claude_session_id,
+        conversation_id=conversation_id,
         fork_before_turn=fork_before_turn,
         prompt=prompt,
         model=model,
@@ -142,12 +142,12 @@ async def file(db: Db, request: SessionRequest) -> int:
 
     Raises:
         psycopg.Error: On database errors, among them a combination of `kind`,
-            `claude_session_id` and `fork_before_turn` that the table refuses.
+            `conversation_id` and `fork_before_turn` that the table refuses.
     """
     return int(
         await db.scalar(
             """INSERT INTO session_requests
-                   (hostname, os_user, directory, kind, claude_session_id, fork_before_turn,
+                   (hostname, os_user, directory, kind, conversation_id, fork_before_turn,
                     prompt, model, effort, project, label, harness)
                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                RETURNING id""",
@@ -156,7 +156,7 @@ async def file(db: Db, request: SessionRequest) -> int:
                 request.os_user,
                 request.directory,
                 request.kind,
-                request.claude_session_id,
+                request.conversation_id,
                 request.fork_before_turn,
                 request.prompt,
                 request.model,

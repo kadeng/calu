@@ -168,7 +168,7 @@ Observed in the run of 2026-12-19 (`test-plan.md` AV10):
   2. `sc_say sm5 /stop`, wait 5 s, `sc_say sm5 /start`, then
      `sc_say sm5 "Reply with the codeword only."`. Wait for idle.
   3. `sc_end sm5`. Read the Claude session id:
-     `sc_db "select claude_session_id from sessions where id = '$(sc_sid ~/work/sc-sm5)'"`
+     `sc_db "select conversation_id from sessions where id = '$(sc_sid ~/work/sc-sm5)'"`
      (also shown by `calu list-sessions` in the project directory).
   4. Resume: a new tmux session with `calu start --plain --resume ID .`, then
      `Reply with the codeword only.`. End it.

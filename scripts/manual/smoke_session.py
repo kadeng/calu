@@ -57,7 +57,7 @@ from calu.testing import fake_models
 
 TEST_SERVER = "postgresql://calu_owner:calu-dev@127.0.0.1:55432/calu"
 REPORT = (
-    "SELECT state, model, claude_session_id, address FROM sessions",
+    "SELECT state, model, conversation_id, address FROM sessions",
     "SELECT seq, tool_name, decision, rules_outcome, left(reason, 60) FROM steps ORDER BY seq",
     "SELECT checker_name, checker_version, decision, duration_ms IS NOT NULL FROM checker_runs"
     " ORDER BY id",

@@ -174,8 +174,8 @@ def test_one_password_serves_the_whole_run_across_a_switch(
     monkeypatch.setattr(cli.tui_start, "wants_full_screen", lambda plain: True)
     given: list[Any] = []
     exits = [
-        TuiExit(code=0, state="idle", claude_session_id=None, open_decisions=0, switch_to="b"),
-        TuiExit(code=0, state="idle", claude_session_id=None, open_decisions=0),
+        TuiExit(code=0, state="idle", conversation_id=None, open_decisions=0, switch_to="b"),
+        TuiExit(code=0, state="idle", conversation_id=None, open_decisions=0),
     ]
 
     def run_tui(address: str, token: str, after_seq: int = 0, **kwargs: Any) -> TuiExit:

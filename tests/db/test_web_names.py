@@ -193,7 +193,7 @@ async def test_the_live_view_of_an_ended_session_goes_on_or_offers_to_continue(
         db = Db(conn)
         ended = DatabaseSessionStore(db)
         ended_id = await ended.start(IDENTITY)
-        await ended.set_claude_session("claude-1", "haiku")
+        await ended.set_conversation("claude-1", "haiku")
         await ended.set_address("ws://127.0.0.1:1")
         await ended.end("stopped")
         blank = DatabaseSessionStore(db)
@@ -211,7 +211,7 @@ async def test_the_live_view_of_an_ended_session_goes_on_or_offers_to_continue(
             # Once another session continues the conversation, the old live view leads there.
             later = DatabaseSessionStore(db)
             later_id = await later.start(IDENTITY)
-            await later.set_claude_session("claude-1", "haiku")
+            await later.set_conversation("claude-1", "haiku")
             await later.set_address("ws://127.0.0.1:2")
             moved = await client.get(f"/sessions/{ended_id}/live")
             assert moved.status_code == 303

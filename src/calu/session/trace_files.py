@@ -165,7 +165,7 @@ def _start_traces(
         resume_id: The Claude session this run resumes or forks, or None; the header then
             names that conversation's trace file if one is found.
         forked: True if `resume_id` is forked, not resumed.
-        claude_session: The Claude session id of this run if it is known already.
+        claude_session: The conversation id of this run if it is known already.
         note: A sentence for the header, e.g. that the trace starts in mid-session.
         after: The writer this one follows in the same run, or None; the new file is
             created after that writer's file, so that it gets the higher number, and its
@@ -316,7 +316,7 @@ def _arc_names(session: Session) -> list[str]:
         session: The session.
 
     Returns:
-        Claude's session id of the conversation and its first eight characters; empty
+        The id of the conversation and its first eight characters; empty
         while the session has no conversation.
     """
     conversation = session.session_id

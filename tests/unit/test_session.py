@@ -134,7 +134,7 @@ async def test_chat_turn_with_checked_tool_calls(tmp_path: Path):
 
     # The store holds one step row per tool call, with its decision and its result.
     assert store.identity is not None and store.identity.directory == str(tmp_path)
-    assert store.claude_session_id == "fake-session"
+    assert store.conversation_id == "fake-session"
     assert store.ended == "stopped"
     steps = [store.steps[i] for i in sorted(store.steps)]
     assert [s.row.tool_name for s in steps] == ["Read", "Bash", "Edit", "Bash"]
@@ -986,8 +986,8 @@ async def test_an_escalation_nobody_answers_stops_the_session(tmp_path: Path):
     )
     async with anyio.create_task_group() as tg:
         await session.start(tg)
-        # Claude's session id is recorded at the start, so the session stays resumable (D27).
-        assert store.claude_session_id == "fake-session"
+        # the conversation id is recorded at the start, so the session stays resumable (D27).
+        assert store.conversation_id == "fake-session"
         await session.send_chat(ChatSendParams(text="ship it"))
         request = (await rec.wait_for(EscalationRequest))[0]
         with anyio.fail_after(10):
@@ -1712,7 +1712,7 @@ async def test_a_fork_of_a_whole_conversation_keeps_its_turns_under_its_own_id(t
         runner = session.runner
         assert isinstance(runner, FakeRunner)
         assert runner.fork == Fork() and runner.session_id == "chosen-id"
-        assert session.session_id == "chosen-id" and store.claude_session_id == "chosen-id"
+        assert session.session_id == "chosen-id" and store.conversation_id == "chosen-id"
         assert sorted(store.turns) == [1, 2], "the inherited turns are stored with the fork"
         assert [turn.index for turn in session.context.turns] == [1, 2]
         assert session.context.summary == "an earlier summary"
@@ -1759,7 +1759,7 @@ async def test_a_fork_that_does_not_start_leaves_no_conversation_behind(tmp_path
     async with anyio.create_task_group() as tg:
         with pytest.raises(SessionError, match="ended during start"):
             await session.start(tg, resume_id="claude-1", fork=Fork(), session_id="chosen-id")
-        assert not store.turns and store.claude_session_id != "chosen-id"
+        assert not store.turns and store.conversation_id != "chosen-id"
         tg.cancel_scope.cancel()
 
 
@@ -1832,7 +1832,7 @@ async def test_a_chosen_session_id_names_a_new_conversation_and_never_a_resumed_
         await session.start(tg, session_id="chosen-id")
         runner = session.runner
         assert isinstance(runner, FakeRunner) and runner.session_id == "chosen-id"
-        assert store.claude_session_id == "chosen-id", "recorded before the first turn"
+        assert store.conversation_id == "chosen-id", "recorded before the first turn"
         await session.stop()
         await session.start(tg, resume_id="claude-1", session_id="ignored")
         runner = session.runner

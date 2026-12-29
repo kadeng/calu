@@ -173,7 +173,7 @@ export interface RunningSession {
   hostname?: string;
   /** Session state as in `session.state`. */
   state: string;
-  claude_session_id: string | null;
+  conversation_id: string | null;
   open_escalations: number;
   started_at: string;
   /** True if the session's process seems to be gone. */
@@ -187,7 +187,7 @@ export interface RunningSession {
 
 /** A stored conversation of the workspace (`ide.sessions`.stored). */
 export interface StoredConversation {
-  claude_session_id: string;
+  conversation_id: string;
   /** The last thing the user wrote in it. */
   last_input: string;
   turns: number;
@@ -235,7 +235,7 @@ export interface AgentChoice {
 export interface IdeStartParams {
   kind: 'new' | 'resume' | 'fork';
   /** The conversation to resume or fork. */
-  claude_session_id?: string | null;
+  conversation_id?: string | null;
   /**
    * Only with kind "resume": continue in a branch of the conversation that is cut before this
    * turn. The bridge refuses it with any other kind.
@@ -360,7 +360,7 @@ export interface IdeTemporaryRule {
   scope: 'session' | 'project' | 'global';
   /** The project's name for scope "project". */
   project: string | null;
-  /** Claude's session id for scope "session". */
+  /** The conversation id for scope "session". */
   conversation: string | null;
   created_by: string;
   origin: string;

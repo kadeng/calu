@@ -84,7 +84,7 @@ def session_json(row: herd.SessionRow) -> dict[str, Any]:
 
     Returns:
         `{id, name, where, state, open_escalations, started_at, ended_at, stale,
-        claude_session_id}`; the times are ISO 8601, `ended_at` and `claude_session_id` null
+        conversation_id}`; the times are ISO 8601, `ended_at` and `conversation_id` null
         if there is none.
     """
     return {
@@ -96,7 +96,7 @@ def session_json(row: herd.SessionRow) -> dict[str, Any]:
         "started_at": row.started_at.isoformat(),
         "ended_at": row.ended_at.isoformat() if row.ended_at else None,
         "stale": row.stale,
-        "claude_session_id": row.claude_session_id,
+        "conversation_id": row.conversation_id,
     }
 
 

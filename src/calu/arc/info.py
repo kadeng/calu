@@ -14,7 +14,7 @@ and never interpreted.
     folder       -                     the session's directory
     host         -                     the machine it runs on
     session-id   -                     the `sessions` row of the newest run
-    conversation -                     Claude's session id
+    conversation -                     The conversation id
     wake         -                     off | mention | all
     joined       the time it joined    the time it joined
     extra        the attached object   the attached object

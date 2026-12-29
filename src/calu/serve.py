@@ -659,7 +659,7 @@ class Server:
             os_user=self.user,
             directory=str(workspace),
             kind=params.kind,
-            claude_session_id=params.claude_session_id,
+            conversation_id=params.conversation_id,
             fork_before_turn=params.fork_before_turn,
             prompt=params.prompt,
             model=params.model,
@@ -729,12 +729,12 @@ class Server:
             raise Refused(str(exc)) from None
         if not workspace.is_dir():
             raise Refused(f"{request.directory} is not a directory on {self.hostname}")
-        if request.claude_session_id is not None:
+        if request.conversation_id is not None:
             try:
-                uuid.UUID(request.claude_session_id)
+                uuid.UUID(request.conversation_id)
             except ValueError:
                 raise Refused(
-                    f"{request.claude_session_id!r} is no Claude session id (a UUID)"
+                    f"{request.conversation_id!r} is no conversation id (a UUID)"
                 ) from None
         if request.effort is not None and request.effort not in EFFORTS:
             raise Refused(f"unknown effort {request.effort!r}; one of {', '.join(EFFORTS)}")
@@ -743,15 +743,15 @@ class Server:
             raise Refused(f"unknown coding harness {request.harness!r}; one of {available}")
         if any(not self._stopped(key) for key in self._holders(request)):
             raise Refused(
-                f"{session_requests.ALREADY_RUNS} {request.claude_session_id}; "
+                f"{session_requests.ALREADY_RUNS} {request.conversation_id}; "
                 "attach to it, or fork it"
             )
         return RunOptions(
             workspace=workspace,
             project=request.project,
             prompt=request.prompt,
-            resume_id=request.claude_session_id if request.kind == "resume" else None,
-            fork_id=request.claude_session_id if request.kind == "fork" else None,
+            resume_id=request.conversation_id if request.kind == "resume" else None,
+            fork_id=request.conversation_id if request.kind == "fork" else None,
             fork_before_turn=request.fork_before_turn,
             model=request.model,
             effort=request.effort,  # type: ignore[arg-type]  # checked against EFFORTS above
@@ -804,7 +804,7 @@ class Server:
         return [
             key
             for key, other in self.sessions.items()
-            if key != request.id and self._conversation(key, other) == request.claude_session_id
+            if key != request.id and self._conversation(key, other) == request.conversation_id
         ]
 
     def _conversation(self, key: int, request: SessionRequest) -> str | None:
@@ -820,7 +820,7 @@ class Server:
             that has no id yet.
         """
         resumes = request.kind == "resume" and request.fork_before_turn is None
-        wanted = request.claude_session_id if resumes else None
+        wanted = request.conversation_id if resumes else None
         occupant = self.occupants.get(key)
         if occupant is None:
             return wanted
@@ -849,7 +849,7 @@ class Server:
             self.sessions.pop(key, None)
             say(
                 f"[serve] ended stopped session {occupant.session.store.session_id or '?'} in "
-                f"{occupant.directory} for good: the conversation {request.claude_session_id} "
+                f"{occupant.directory} for good: the conversation {request.conversation_id} "
                 "is resumed in a new session"
             )
             self._session_scopes[key].cancel()
@@ -981,7 +981,7 @@ class Server:
             if isinstance(event, SessionState) and event.state == "starting":
                 await self._starting(request.id)
 
-        what = request.kind + (f" {request.claude_session_id}" if request.claude_session_id else "")
+        what = request.kind + (f" {request.conversation_id}" if request.conversation_id else "")
         say(f"[serve] requested by {request.label or 'a client'}: {what}")
         self._session_scopes[request.id] = session_scope
         try:

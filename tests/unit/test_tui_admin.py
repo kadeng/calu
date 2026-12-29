@@ -892,7 +892,7 @@ async def test_fork_asks_calu_serve_and_ends_the_client_to_switch() -> None:
         await run.pilot.pause()
         (wanted,) = access.requests
         assert (wanted.kind, wanted.prompt, wanted.label) == ("fork", "carry on", "calu attach")
-        assert wanted.claude_session_id == run.app.model.claude_session_id
+        assert wanted.conversation_id == run.app.model.conversation_id
         assert wanted.directory == run.app.model.workspace
         assert run.app.switch_to == "started-1"
 
@@ -993,7 +993,7 @@ def running_row(
         state_since=now,
         started_at=now,
         ended_at=None,
-        claude_session_id=None,
+        conversation_id=None,
         open_escalations=0,
         address=address,
         silent_for_s=silent_for_s,

@@ -2,10 +2,10 @@
  * Further actions of the chat controller, and the dispatch of an action by its name.
  *
  *     act("rewind", {turn, uuid?})   ──► session.history (find the conversation's turn of `uuid`)
- *                                    ──► ide.start {kind: "resume", claude_session_id, fork_before_turn, name: "rewind of …"}
+ *                                    ──► ide.start {kind: "resume", conversation_id, fork_before_turn, name: "rewind of …"}
  *                                    ──► event `ui.restoreInput {text}` (the message's text, for the input field)
  *     act("forkAt", {turn, uuid?})   ──► the same with the name "fork of …", without `ui.restoreInput`
- *     act("forkConversation", {})    ──► ide.start {kind: "fork", claude_session_id, name: "fork of …"}
+ *     act("forkConversation", {})    ──► ide.start {kind: "fork", conversation_id, name: "fork of …"}
  *     act("sideAsk", {question})     ──► side.ask {question, history}  (state: `ViewState.side`)
  *     act("honestyReview" | "honestyTrust" | "honestyClear" {mark_id})  ──► honesty.review / .trust / .clear
  *     act("comment", <params of comment.add>)                           ──► comment.add
@@ -90,7 +90,7 @@ private fun ChatController.derivedName(how: String): String? {
  *
  *     not attached, or no conversation id      -> notice, false
  *     the turn is the conversation's first     -> notice (nothing would be kept), false
- *     else  ide.start {kind: "resume", claude_session_id, fork_before_turn: N, name?}
+ *     else  ide.start {kind: "resume", conversation_id, fork_before_turn: N, name?}
  *           and, for a rewind that started, the event `ui.restoreInput {text: <the message>}`
  *
  * The caller asks the confirmation of a rewind first (`REWIND_CONFIRM_TITLE`,
@@ -104,7 +104,7 @@ private fun ChatController.derivedName(how: String): String? {
  */
 suspend fun ChatController.forkBefore(turn: Int, uuid: String?, rewind: Boolean): Boolean {
     val before = state
-    val conversation = before.session.claudeSessionId
+    val conversation = before.session.conversationId
     if (!isAttached(before) || conversation.isNullOrEmpty()) {
         notice("info", "Attach to a session with a conversation first.")
         return false
@@ -150,7 +150,7 @@ suspend fun ChatController.forkAt(turn: Int, uuid: String? = null): Boolean = fo
  *   conversation is attached or the start failed.
  */
 suspend fun ChatController.forkConversation(): Boolean {
-    val conversation = state.session.claudeSessionId
+    val conversation = state.session.conversationId
     if (conversation.isNullOrEmpty()) {
         notice("info", "Attach to a session with a conversation first.")
         return false
@@ -351,7 +351,7 @@ suspend fun ChatController.comment(input: CommentInput): Boolean {
  * Run one chat action by its name: the actions that need nothing of the IDE. A backend calls
  * this first and handles what it returns `null` for (opening editors, diffs and terminals).
  *
- *     attach {session?}             start {kind, claude_session_id?, fork_before_turn?, prompt?, name?}
+ *     attach {session?}             start {kind, conversation_id?, fork_before_turn?, prompt?, name?}
  *     cancelStart {}                detach {}                     refreshSessions {}
  *     send {text, inject, tab, images?: [{data: base64, mediaType}]}
  *     decide {key, allow, note?, answer?, rule?}
@@ -373,7 +373,7 @@ suspend fun ChatController.comment(input: CommentInput): Boolean {
  */
 suspend fun ChatController.act(action: String, args: JsonObject = EMPTY_OBJECT): Boolean? = when (action) {
     "attach" -> attach(args.str("session"))
-    "start" -> startSession(args.str("kind") ?: "new", args.str("claude_session_id"), args.int("fork_before_turn"), args.str("prompt"), args.str("name"))
+    "start" -> startSession(args.str("kind") ?: "new", args.str("conversation_id"), args.int("fork_before_turn"), args.str("prompt"), args.str("name"))
     "cancelStart" -> cancelStart()
     "detach" -> { detach(); true }
     "refreshSessions" -> { refreshStatus(); refreshSessions(true) != null }

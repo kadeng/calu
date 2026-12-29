@@ -496,7 +496,7 @@ class Console:
                     # The conversation of this session, as in the full-screen client. It has no
                     # id before its first turn; the start then begins a new one.
                     snapshot = await self.client.request("state.get")
-                    resume = snapshot.get("claude_session_id")
+                    resume = snapshot.get("conversation_id")
                 result = await self.client.request(
                     "session.start", {"resume_id": resume} if resume else {}
                 )
@@ -666,7 +666,7 @@ class Console:
                 say(usage_text(await self.client.request("usage.panel")), flush=True)
             case "/history":
                 history = await self.client.request(
-                    "session.history", {"claude_session_id": rest} if rest else {}
+                    "session.history", {"conversation_id": rest} if rest else {}
                 )
                 for turn in history.get("turns", []):
                     for text in turn.get("user_inputs", []):
@@ -683,14 +683,14 @@ class Console:
                 say(
                     f"[history] {len(history.get('turns', []))} turn(s), "
                     f"{len(history.get('steps', []))} step(s) of "
-                    f"{history.get('claude_session_id') or 'this session'}",
+                    f"{history.get('conversation_id') or 'this session'}",
                     flush=True,
                 )
             case "/sessions":
                 result = await self.client.request("session.list", {})
                 for session in result.get("sessions", []):
                     say(
-                        f"{session['claude_session_id'] or '(no id)'}  {session['state']}  "
+                        f"{session['conversation_id'] or '(no id)'}  {session['state']}  "
                         f"{session['started_at']}  {session['first_input']}",
                         flush=True,
                     )
@@ -761,13 +761,13 @@ class Console:
                 "harness": snapshot.get("harness"),
             }
             if command == "/fork":
-                if not snapshot.get("claude_session_id"):
+                if not snapshot.get("conversation_id"):
                     agent = snapshot.get("agent_name") or "Claude"
                     say(f"[error] nothing to fork yet: {agent} has no session id")
                     return
                 # A conversation keeps its own harness, so the request names none.
                 params.update(
-                    kind="fork", claude_session_id=snapshot["claude_session_id"], harness=None
+                    kind="fork", conversation_id=snapshot["conversation_id"], harness=None
                 )
             say("[session] asked calu serve for the session …", flush=True)
             _hello, started = await relay_call(

@@ -103,7 +103,7 @@ fun sessionMenu(state: ViewState): List<SessionMenuEntry> {
     val attached = attachedId != null
     entries.add(SessionMenuEntry.Action("new", "New session…", true))
     entries.add(SessionMenuEntry.Action("resume", "Resume a stored conversation…", true))
-    entries.add(SessionMenuEntry.Action("fork", "Fork conversation", attached && state.session.claudeSessionId != null))
+    entries.add(SessionMenuEntry.Action("fork", "Fork conversation", attached && state.session.conversationId != null))
     entries.add(SessionMenuEntry.Action("rename", "Rename session…", attached))
     entries.add(SessionMenuEntry.Action("refresh", "Refresh", true))
     entries.add(SessionMenuEntry.Action("detach", "Detach", attached))

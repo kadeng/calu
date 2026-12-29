@@ -1034,7 +1034,7 @@ class SessionModel:
         if the session does not name it."""
         self.model_name: str | None = None
         self.effort: str | None = None
-        self.claude_session_id: str | None = None
+        self.conversation_id: str | None = None
         self.calu_session_id: str | None = None
         self.auto_escalate = AutoEscalate()
         self.permission_mode: str | None = None
@@ -1410,7 +1410,7 @@ class SessionModel:
         self.harness = snapshot.harness if "harness" in raw else None
         self.model_name = snapshot.model
         self.effort = snapshot.effort
-        self.claude_session_id = snapshot.claude_session_id
+        self.conversation_id = snapshot.conversation_id
         self.calu_session_id = snapshot.calu_session_id
         self.auto_escalate = AutoEscalate.model_validate(snapshot.auto_escalate.model_dump())
         self.permission_mode = snapshot.permission_mode
@@ -1968,7 +1968,7 @@ class SessionModel:
             self.state_since = time
         self.state = event.state
         if event.session_id:
-            self.claude_session_id = event.session_id
+            self.conversation_id = event.session_id
         if event.state == "running" and self.turn_started is None:
             self.turn_started = time
         if not self.working():
@@ -2476,7 +2476,7 @@ class SessionModel:
             duration = max(0.0, time - self.turn_started)
         self.turn_started = None
         if event.session_id:
-            self.claude_session_id = event.session_id
+            self.conversation_id = event.session_id
         self._add(
             TurnEndBlock(
                 id=len(self.blocks),

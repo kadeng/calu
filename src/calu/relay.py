@@ -565,7 +565,7 @@ class Relay:
                     calu_session_id=one.calu_session_id,
                     directory=one.directory,
                     state=str(state.get("state") or "unknown"),
-                    claude_session_id=state.get("claude_session_id"),
+                    conversation_id=state.get("conversation_id"),
                     model=state.get("model"),
                     open_escalations=len(state.get("escalations") or ()),
                     started_at=one.started_at,

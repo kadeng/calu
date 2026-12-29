@@ -46,7 +46,7 @@ def desk_with_events(store: MemorySessionStore, workspace: Path) -> tuple[Escala
         store_failed=nothing,
         store_succeeded=lambda: None,
         timeout_s=lambda: 0.0,
-        claude_session_id=lambda: None,
+        conversation_id=lambda: None,
         row_context=lambda _step, _rendered: {},
         step_row=lambda _step: None,
         stop_session=lambda: None,

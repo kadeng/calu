@@ -394,7 +394,7 @@ export function sessionMenu(state: ViewState, now: number = Date.now()): Session
   entries.push(
     { kind: 'action', id: 'new', label: 'New session…', enabled: !busy },
     { kind: 'action', id: 'resume', label: 'Resume a stored conversation…', enabled: !busy },
-    { kind: 'action', id: 'fork', label: 'Fork conversation', enabled: !busy && attached && state.session.claudeSessionId !== null },
+    { kind: 'action', id: 'fork', label: 'Fork conversation', enabled: !busy && attached && state.session.conversationId !== null },
     { kind: 'action', id: 'rename', label: 'Rename session…', enabled: attached },
     { kind: 'action', id: 'refresh', label: 'Refresh', enabled: true },
     { kind: 'action', id: 'detach', label: 'Detach', enabled: attached },
@@ -874,7 +874,7 @@ export function stoppedMessage(state: ViewState): string {
   const said = (isAttached(state) || state.link.stopped) && (phase === 'stopped' || phase === 'failed');
   if (!vanished && !said) return '';
   const what = vanished ? 'no longer answers' : phase === 'failed' ? 'ended with an error' : 'is stopped';
-  const next = state.session.claudeSessionId ? 'Resume its conversation, or start a new session.' : 'Start a new session.';
+  const next = state.session.conversationId ? 'Resume its conversation, or start a new session.' : 'Start a new session.';
   return `This session ${what} and takes no message. ${next}`;
 }
 
@@ -1057,7 +1057,7 @@ export function setupCards(state: ViewState, dismissed: readonly string[] = []):
         return { ...c, ...(primary ? { primary } : {}), compact: true, ...(h.short ? { short: h.short } : {}) };
       });
   }
-  if (stopped) cards.unshift(stoppedCard(stopped, state.session.claudeSessionId !== null));
+  if (stopped) cards.unshift(stoppedCard(stopped, state.session.conversationId !== null));
   // A session that nothing answers for ended: its card says what to do, and the transcript is
   // marked "Session ended" (`sessionEnded`).
   if (!attached && state.link.status === 'lost' && state.link.cause !== 'unreachable') {

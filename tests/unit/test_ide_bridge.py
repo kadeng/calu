@@ -84,7 +84,7 @@ async def test_initialize_says_who_the_bridge_is(tmp_path: Path, store: Credenti
         )
         assert answer == {
             "bridge_version": __version__,
-            "protocol_version": 1,
+            "protocol_version": 2,
             "workspace": str(tmp_path.resolve()),
             "hostname": socket.gethostname(),
             "capabilities": [
@@ -347,7 +347,7 @@ async def test_the_workspaces_running_session_is_attached_beside_a_stopped_one(
         await running.start(tasks)
         attached = await editor.request("ide.attach", {"session": None})
         assert attached["snapshot"]["state"] == "idle"
-        assert attached["snapshot"]["claude_session_id"] == running.session_id
+        assert attached["snapshot"]["conversation_id"] == running.session_id
         status = await editor.request("ide.status")
         assert status["server"]["sessions_running"] == 1
         await running.stop()
@@ -627,6 +627,23 @@ async def test_a_cancelled_start_is_also_taken_back_from_a_server_that_claimed_i
                 await waiting.wait()
                 assert await editor.request("ide.start.cancel") == {"cancelled": 1}
     assert row["state"] == ends_as
+
+
+@pytest.mark.parametrize("kind", ["resume", "fork"])
+async def test_a_client_that_uses_the_old_name_of_the_conversation_starts_nothing(
+    tmp_path: Path, store: CredentialStore, monkeypatch: pytest.MonkeyPatch, kind: str
+):
+    """Clients of protocol version 1 name the conversation `claude_session_id`. The request is
+    refused with the advice to update. A new, empty session would look like a lost conversation."""
+
+    async def file(_db: Any, _wanted: Any) -> int:
+        raise AssertionError("a session was asked for")
+
+    monkeypatch.setattr(session_requests, "file", file)
+    async with bridged(tmp_path, store) as editor:
+        with pytest.raises(Failed, match="update it") as refused:
+            await editor.request("ide.start", {"kind": kind, "claude_session_id": "conv-1"})
+        assert refused.value.code == -32602
 
 
 async def not_a_session(stream: SocketStream) -> None:

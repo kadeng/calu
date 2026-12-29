@@ -107,7 +107,7 @@ class SessionRow:
     state_since: datetime
     started_at: datetime
     ended_at: datetime | None
-    claude_session_id: str | None
+    conversation_id: str | None
     open_escalations: int
     address: str = ""
     """Where the session's process listens for clients (D29); "" if it serves no clients."""
@@ -159,14 +159,14 @@ class SessionRow:
 
         Returns:
             Id, the session's name if it has one, state (`shown_state`), host and directory,
-            the number of open escalations if there are any, Claude's session id, which
+            the number of open escalations if there are any, the conversation id, which
             `calu run --resume` takes (D27), the address its clients connect to while it runs
             (a port on its host's loopback interface, or a socket; a client on another machine
             forwards it), and a mark when the process has stopped saying it is there (D56).
         """
         name = f'  "{self.name}"' if self.name else ""
         waiting = f" ({self.open_escalations} open)" if self.open_escalations else ""
-        resume = f"  resume {self.claude_session_id}" if self.claude_session_id else ""
+        resume = f"  resume {self.conversation_id}" if self.conversation_id else ""
         clients = f"  clients {self.address}" if self.address and self.ended_at is None else ""
         silent = f"  SILENT for {self.silent_for_s / 60:.0f} min" if self.stale else ""
         return (
@@ -404,7 +404,7 @@ def _session_query(name: str) -> str:
     """
     return (
         "SELECT s.id::text, h.hostname, s.os_user, s.directory, s.state, s.state_since,"
-        " s.started_at, s.ended_at, s.claude_session_id,"
+        " s.started_at, s.ended_at, s.conversation_id,"
         " (SELECT count(*) FROM escalations e"
         "  WHERE e.session_id = s.id AND e.state = 'open') AS open_escalations,"
         " coalesce(s.address, ''), s.last_seen,"
@@ -483,7 +483,7 @@ async def dormant_session(
     transcript. This returns the newest candidate; the caller decides whether it is dormant:
     a row that has not ended and is not `stale` still runs.
 
-    Candidates: sessions of `hostname` and `os_user` with a Claude session id (Claude Code
+    Candidates: sessions of `hostname` and `os_user` with a conversation id (Claude Code
     keeps the transcript in that user's home directory on that host). With `directories`, only
     those of the first listed directory that has any (the nearest project directory wins
     over the one above it); with `hint`, only those whose id starts with it.
@@ -502,7 +502,7 @@ async def dormant_session(
     Raises:
         psycopg.Error: On database errors.
     """
-    where = " WHERE h.hostname = %s AND s.os_user = %s AND s.claude_session_id IS NOT NULL"
+    where = " WHERE h.hostname = %s AND s.os_user = %s AND s.conversation_id IS NOT NULL"
     params: list[Any] = [hostname, os_user]
     order = " ORDER BY s.started_at DESC LIMIT 1"
     if directories is not None:
@@ -589,7 +589,7 @@ async def rename_session(db: Db, session_id: str, name: str) -> str:
     if not cleaned:
         await db.execute(
             "UPDATE sessions p SET name = '' FROM sessions s"
-            " WHERE s.id = %s::uuid AND p.claude_session_id = s.claude_session_id",
+            " WHERE s.id = %s::uuid AND p.conversation_id = s.conversation_id",
             (session_id,),
         )
     return str(row[0])
@@ -619,11 +619,11 @@ def age_text(seconds: float) -> str:
 class ConversationRow:
     """One Claude conversation of a directory, as `calu list-sessions` shows it (D203).
 
-    A conversation is what one Claude session id names. It may span several `sessions` rows,
+    A conversation is what one conversation id names. It may span several `sessions` rows,
     one per `calu run` that started or resumed it.
     """
 
-    claude_session_id: str
+    conversation_id: str
     """The id `calu run --resume` and `calu run --fork` take."""
     age_s: float
     """Seconds since the last activity, measured by the database."""
@@ -651,7 +651,7 @@ class ConversationRow:
             width: The length the line is cut to; the last input is what is shortened.
 
         Returns:
-            The age, the Claude session id, "running" if a process still has the
+            The age, the conversation id, "running" if a process still has the
             conversation, "outside calu" if calu has no record of it, the name if it has
             one, and the last user input, on one line. Whitespace runs of the input
             are one space, and a character that is not printable (control characters, escape
@@ -659,7 +659,7 @@ class ConversationRow:
             with wide characters can be wider than `width` columns.
         """
         mark = "  running" if self.running else "  outside calu" if self.outside else ""
-        head = f"{age_text(self.age_s):>7}  {self.claude_session_id}{mark}  "
+        head = f"{age_text(self.age_s):>7}  {self.conversation_id}{mark}  "
         # The input is text somebody typed or pasted: no character of it may steer the
         # terminal it is printed to.
         text = "".join(
@@ -707,34 +707,34 @@ async def conversations(
     """
     rows = await db.all(
         "WITH runs AS ("
-        "  SELECT s.id, s.claude_session_id, s.started_at, s.ended_at, s.last_seen, s.name"
+        "  SELECT s.id, s.conversation_id, s.started_at, s.ended_at, s.last_seen, s.name"
         "    FROM sessions s JOIN hosts h ON h.id = s.host_id"
         "   WHERE s.directory = %s AND h.hostname = %s AND s.os_user = %s"
-        "     AND s.claude_session_id IS NOT NULL),"
+        "     AND s.conversation_id IS NOT NULL),"
         " stored AS ("
-        "  SELECT r.claude_session_id, t.number, t.user_inputs, r.started_at AS run_started,"
+        "  SELECT r.conversation_id, t.number, t.user_inputs, r.started_at AS run_started,"
         "         greatest(t.started_at, t.ended_at, t.created_at) AS at"
         "    FROM turns t JOIN runs r ON r.id = t.session_id),"
         " per AS ("
-        "  SELECT claude_session_id, max(at) AS last_turn, max(number) AS turns"
-        "    FROM stored GROUP BY claude_session_id),"
+        "  SELECT conversation_id, max(at) AS last_turn, max(number) AS turns"
+        "    FROM stored GROUP BY conversation_id),"
         " started AS ("
-        "  SELECT claude_session_id, max(started_at) AS last_start,"
+        "  SELECT conversation_id, max(started_at) AS last_start,"
         "         bool_or(ended_at IS NULL"
         "                 AND last_seen > now() - make_interval(secs => %s)) AS running,"
         "         coalesce((array_agg(name ORDER BY started_at DESC)"
         "                    FILTER (WHERE name <> ''))[1], '') AS name"
-        "    FROM runs GROUP BY claude_session_id)"
-        " SELECT per.claude_session_id,"
+        "    FROM runs GROUP BY conversation_id)"
+        " SELECT per.conversation_id,"
         # The database measures the age, so a reader needs no clock of its own.
         "        extract(epoch FROM (now() - greatest(per.last_turn, started.last_start)))::float8,"
         "        coalesce((SELECT s.user_inputs->>-1 FROM stored s"
-        "                   WHERE s.claude_session_id = per.claude_session_id"
+        "                   WHERE s.conversation_id = per.conversation_id"
         "                     AND jsonb_array_length(s.user_inputs) > 0"
         "                   ORDER BY s.number DESC, s.run_started DESC LIMIT 1), ''),"
         "        per.turns, started.running, started.name"
-        "   FROM per JOIN started USING (claude_session_id)"
-        "  ORDER BY greatest(per.last_turn, started.last_start) DESC, per.claude_session_id"
+        "   FROM per JOIN started USING (conversation_id)"
+        "  ORDER BY greatest(per.last_turn, started.last_start) DESC, per.conversation_id"
         "  LIMIT %s",
         (directory, hostname, os_user, STALE_AFTER_S, max(1, limit)),
     )
@@ -749,8 +749,8 @@ async def conversations(
 class ForkOrigin:
     """Where a forked session comes from."""
 
-    claude_session_id: str
-    """The Claude session id of the conversation that was copied."""
+    conversation_id: str
+    """The id of the conversation that was copied."""
     before_turn: int | None
     """The first turn the fork dropped; None if it kept the whole conversation."""
     session_id: str | None
@@ -783,7 +783,7 @@ async def fork_origin(db: Db, session_id: str) -> ForkOrigin | None:
     """
     row = await db.one(
         "SELECT s.forked_from, s.forked_before_turn,"
-        "       (SELECT o.id::text FROM sessions o WHERE o.claude_session_id = s.forked_from"
+        "       (SELECT o.id::text FROM sessions o WHERE o.conversation_id = s.forked_from"
         "         ORDER BY o.started_at DESC LIMIT 1)"
         "  FROM sessions s WHERE s.id = %s::uuid AND s.forked_from IS NOT NULL",
         (session_id,),
@@ -791,12 +791,12 @@ async def fork_origin(db: Db, session_id: str) -> ForkOrigin | None:
     return None if row is None else ForkOrigin(row[0], row[1], row[2])
 
 
-async def forks_of(db: Db, claude_session_id: str) -> list[tuple[str, int | None]]:
+async def forks_of(db: Db, conversation_id: str) -> list[tuple[str, int | None]]:
     """List the sessions that are forks of a conversation, oldest first.
 
     Args:
         db: A connection with read access to `sessions`.
-        claude_session_id: The conversation's Claude session id.
+        conversation_id: The conversation's id.
 
     Returns:
         The row id of each fork and the first turn it dropped (None: it kept all).
@@ -807,7 +807,7 @@ async def forks_of(db: Db, claude_session_id: str) -> list[tuple[str, int | None
     rows = await db.all(
         "SELECT id::text, forked_before_turn FROM sessions WHERE forked_from = %s"
         " ORDER BY started_at",
-        (claude_session_id,),
+        (conversation_id,),
     )
     return [(row[0], row[1]) for row in rows]
 
@@ -832,11 +832,11 @@ async def known_conversations(
         psycopg.Error: On database errors.
     """
     rows = await db.all(
-        "SELECT DISTINCT ON (s.claude_session_id) s.claude_session_id, s.harness"
+        "SELECT DISTINCT ON (s.conversation_id) s.conversation_id, s.harness"
         " FROM sessions s JOIN hosts h ON h.id = s.host_id"
         " WHERE s.directory = %s AND h.hostname = %s AND s.os_user = %s"
-        "   AND s.claude_session_id IS NOT NULL"
-        " ORDER BY s.claude_session_id, s.started_at DESC",
+        "   AND s.conversation_id IS NOT NULL"
+        " ORDER BY s.conversation_id, s.started_at DESC",
         (directory, hostname, os_user),
     )
     return {row[0]: row[1] for row in rows}
@@ -884,7 +884,7 @@ def with_transcripts(
 
     Args:
         rows: The conversations calu has stored turns of, the freshest first.
-        known: Every Claude session id calu has recorded for the directory; a transcript
+        known: Every conversation id calu has recorded for the directory; a transcript
             with one of them is calu's own conversation and is not added.
         found: The transcripts Claude Code keeps for the directory.
         last_input: Returns the last message the user typed in a transcript, by Claude
@@ -899,7 +899,7 @@ def with_transcripts(
     current = now or datetime.now(UTC)
     outside = [
         ConversationRow(
-            claude_session_id=transcript.session_id,
+            conversation_id=transcript.session_id,
             age_s=max(0.0, (current - transcript.last_activity).total_seconds()),
             last_input=transcript.first_input,
             turns=0,
@@ -912,7 +912,7 @@ def with_transcripts(
     merged = sorted([*rows, *outside], key=lambda row: row.age_s)[: max(1, limit)]
     return [
         dataclasses.replace(
-            row, last_input=own_words(last_input(row.claude_session_id) or row.last_input)
+            row, last_input=own_words(last_input(row.conversation_id) or row.last_input)
         )
         if row.outside
         else row
@@ -961,14 +961,14 @@ async def stored_conversations(
         rows = [
             row
             for row in rows
-            if row.claude_session_id in kept or known.get(row.claude_session_id) != "claude"
+            if row.conversation_id in kept or known.get(row.conversation_id) != "claude"
         ]
 
     def last_input(session_id: str) -> str:
         """Return the last message the user typed in a transcript.
 
         Args:
-            session_id: The Claude session id.
+            session_id: The conversation id.
 
         Returns:
             The message, or "" if the transcript holds none.
@@ -990,13 +990,13 @@ async def stored_conversations(
             stored none.
         """
         # Another version of calu that writes to this database may know other agents.
-        name = known.get(row.claude_session_id, "claude")
+        name = known.get(row.conversation_id, "claude")
         if name in harness_registry.known():
             name = harness_registry.get(name).product_name
         row = dataclasses.replace(row, agent=name)
-        if row.outside or row.last_input or row.claude_session_id not in kept:
+        if row.outside or row.last_input or row.conversation_id not in kept:
             return row
-        return dataclasses.replace(row, last_input=own_words(last_input(row.claude_session_id)))
+        return dataclasses.replace(row, last_input=own_words(last_input(row.conversation_id)))
 
     return await anyio.to_thread.run_sync(lambda: [filled(row) for row in merged])
 
@@ -1167,7 +1167,7 @@ async def _history_scope(conn: psycopg.AsyncConnection, session_id: str) -> line
     """
     own = lineage.Scope([session_id], [0], [None], [None])
     cur = await conn.execute(
-        b"SELECT claude_session_id, started_at FROM sessions WHERE id = %s::uuid", (session_id,)
+        b"SELECT conversation_id, started_at FROM sessions WHERE id = %s::uuid", (session_id,)
     )
     row = await cur.fetchone()
     if row is None or row[0] is None:
@@ -1212,7 +1212,7 @@ class ForkPoint:
     """The first turn that the fork discards."""
     resume_at: str
     drops_turn: str
-    claude_session_id: str
+    conversation_id: str
 
     def command(self) -> str:
         """Return the command that starts the fork.
@@ -1220,19 +1220,20 @@ class ForkPoint:
         Returns:
             The `calu run` line, which an operator copies into a terminal on the session's host.
         """
-        return f"calu run --resume {self.claude_session_id} --fork-before-turn {self.turn}"
+        return f"calu run --resume {self.conversation_id} --fork-before-turn {self.turn}"
 
 
-async def fork_point(db: Db, claude_session_id: str, turn: int) -> ForkPoint | None:
+async def fork_point(db: Db, conversation_id: str, turn: int) -> ForkPoint | None:
     """Read where a conversation has to be resumed to fork before one of its turns.
 
-    Keyed by **Claude's** session id, because that is what `calu run --resume` takes. A
-    conversation that was resumed several times has a `sessions` row per run, all with the same
-    Claude session id; the newest row that recorded both uuids for these turns is used.
+    The conversation is named by its own id and not by a run's, because that is what
+    `calu run --resume` takes. A conversation that was resumed several times has a `sessions` row
+    per run, all with the same conversation id; the newest row that recorded both uuids for these
+    turns is used.
 
     Args:
         db: The connection.
-        claude_session_id: Claude Code's own session id.
+        conversation_id: The conversation id.
         turn: Number of the first turn the fork discards. Turn 1 has no predecessor, so there is
             nothing to keep and the answer is None.
 
@@ -1243,11 +1244,11 @@ async def fork_point(db: Db, claude_session_id: str, turn: int) -> ForkPoint | N
     Raises:
         psycopg.Error: On database errors.
     """
-    # Through the database function `calu_fork_point` (0001_baseline.sql), which runs as the
-    # owner and which every role of calu may call.
+    # Through the database function `calu_fork_point` (0023_conversation_id.sql), which runs as
+    # the owner and which every role of calu may call.
     row = await db.one(
         "SELECT last_entry_uuid, prompt_uuid FROM calu_fork_point(%s, %s)",
-        (claude_session_id, turn),
+        (conversation_id, turn),
     )
     if row is None:
         return None
@@ -1255,7 +1256,7 @@ async def fork_point(db: Db, claude_session_id: str, turn: int) -> ForkPoint | N
         turn=turn,
         resume_at=str(row[0]),
         drops_turn=str(row[1]),
-        claude_session_id=claude_session_id,
+        conversation_id=conversation_id,
     )
 
 
@@ -1269,20 +1270,20 @@ async def fork_points(db: Db, session_id: str) -> list[ForkPoint]:
     Returns:
         One entry per turn of the **conversation** (every `sessions` row with the same Claude
         session id) whose prompt uuid is recorded and whose preceding turn has a recorded
-        last entry, oldest first. Empty for a session without a Claude session id.
+        last entry, oldest first. Empty for a session without a conversation id.
 
     Raises:
         psycopg.Error: On database errors.
     """
     # Like `fork_point`: the turns of one conversation may sit in several `sessions` rows, so
-    # the conversation is resolved by its Claude session id first.
+    # the conversation is resolved by its conversation id first.
     rows = await db.all(
         "WITH conversation AS ("
-        "  SELECT other.id, other.claude_session_id FROM sessions mine"
-        "  JOIN sessions other ON other.claude_session_id = mine.claude_session_id"
-        "  WHERE mine.id = %s::uuid AND mine.claude_session_id IS NOT NULL)"
+        "  SELECT other.id, other.conversation_id FROM sessions mine"
+        "  JOIN sessions other ON other.conversation_id = mine.conversation_id"
+        "  WHERE mine.id = %s::uuid AND mine.conversation_id IS NOT NULL)"
         " SELECT DISTINCT dropped.number, previous.last_entry_uuid, dropped.prompt_uuid,"
-        " (SELECT claude_session_id FROM conversation LIMIT 1)"
+        " (SELECT conversation_id FROM conversation LIMIT 1)"
         " FROM turns dropped JOIN turns previous ON previous.number = dropped.number - 1"
         " WHERE dropped.session_id IN (SELECT id FROM conversation)"
         "  AND previous.session_id IN (SELECT id FROM conversation)"
@@ -1295,7 +1296,7 @@ async def fork_points(db: Db, session_id: str) -> list[ForkPoint]:
             turn=int(row[0]),
             resume_at=str(row[1]),
             drops_turn=str(row[2]),
-            claude_session_id=str(row[3]),
+            conversation_id=str(row[3]),
         )
         for row in rows
     ]

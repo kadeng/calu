@@ -39,7 +39,7 @@ class TuiExit:
     good, closed by the session or lost (`lost`)."""
     state: str
     """The last known state of the session."""
-    claude_session_id: str | None
+    conversation_id: str | None
     open_decisions: int
     """How many steps or questions waited for a decision."""
     message: str = ""
@@ -162,7 +162,7 @@ def exit_lines(ended: TuiExit, again: str = "calu attach") -> list[str]:
         lines.append(f"{ended.closed_by} closed the connection: {ended.message}")
     else:
         lines.append("detached; the session keeps running")
-    session = ended.claude_session_id or "no Claude session yet"
+    session = ended.conversation_id or "no Claude session yet"
     lines.append(f"session {session}: {ended.state}")
     if ended.open_decisions:
         count = ended.open_decisions
@@ -283,7 +283,7 @@ def run_tui(
     return TuiExit(
         code=1 if app.link.closed_reason else 0,
         state=model.state,
-        claude_session_id=model.claude_session_id,
+        conversation_id=model.conversation_id,
         open_decisions=len(model.decisions),
         message=app.link.closed_reason,
         switch_to=app.switch_to,

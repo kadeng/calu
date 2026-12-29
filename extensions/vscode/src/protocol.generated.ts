@@ -3,7 +3,7 @@
 /* eslint-disable */
 
 /** Protocol version of the calu version this file was generated from. */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /**
  * Outcome of a check (agent/records/PLAN.md D21).
@@ -177,8 +177,9 @@ export interface AutoEscalate {
    */
   subagents?: boolean;
   /**
-   * No checker runs: a step the rules do not stop passes to Claude Code's own decision.
-   * calu's rule lists and built-in rules still apply.
+   * No checker runs: a step the rules do not stop passes to Claude Code's own decision; an
+   * agent without an approval of its own runs it. calu's rule lists and built-in rules still
+   * apply.
    */
   unchecked?: boolean;
 }
@@ -212,8 +213,9 @@ export interface AutoEscalateSetParams {
    */
   subagents?: boolean;
   /**
-   * No checker runs: a step the rules do not stop passes to Claude Code's own decision.
-   * calu's rule lists and built-in rules still apply.
+   * No checker runs: a step the rules do not stop passes to Claude Code's own decision; an
+   * agent without an approval of its own runs it. calu's rule lists and built-in rules still
+   * apply.
    */
   unchecked?: boolean;
 }
@@ -465,8 +467,9 @@ export interface ConversationSettingSetParams {
 /**
  * A client changed a setting of this conversation or the model of the running agent.
  *
- * Sent for `conversation_settings.set` and `model.set`. Every attached client gets it, so a client that shows these settings learns of a change
- * made elsewhere. Not stored in the history; the change is in the audit log.
+ * Sent for `conversation_settings.set` and `model.set`. Every attached client gets it, so a
+ * client that shows these settings learns of a change made elsewhere. Not stored in the
+ * history; a change of a setting is in the audit log, one of the model in the session's row.
  */
 export interface ConversationSettingsChanged {
   client?: string | null;
@@ -1075,7 +1078,7 @@ export interface RelayServer {
  */
 export interface RelaySession {
   calu_session_id: string;
-  claude_session_id?: string | null;
+  conversation_id?: string | null;
   directory: string;
   model?: string | null;
   name?: string;
@@ -1093,14 +1096,14 @@ export interface RelaySessionsResult {
 /**
  * Ask the relay's server for a session (`relay.start`), as `calu start` asks (D208).
  *
- * `kind` "new" needs no `claude_session_id`; "resume" continues it (with `fork_before_turn`:
+ * `kind` "new" needs no `conversation_id`; "resume" continues it (with `fork_before_turn`:
  * a branch before that turn); "fork" continues a copy of it. `directory` is a directory on
  * the server's machine, inside the server's projects directory (`RelayServer`). The result
  * is a `RelayStartResult` once the session can be attached to; a refusal or failure of the
  * server is an error (-32000) with its reason.
  */
 export interface RelayStartParams {
-  claude_session_id?: string | null;
+  conversation_id?: string | null;
   directory: string;
   effort?: ("low" | "medium" | "high" | "xhigh" | "max" | "default") | null;
   fork_before_turn?: number | null;
@@ -1124,7 +1127,7 @@ export interface RelayStartResult {
  * (`events.subscribe`). The result is a `SessionHistoryResult`.
  */
 export interface SessionHistoryParams {
-  claude_session_id?: string | null;
+  conversation_id?: string | null;
   limit?: number;
 }
 /**
@@ -1141,7 +1144,7 @@ export interface SessionHistoryParams {
 export interface SessionHistoryResult {
   calu_session_id?: string | null;
   chat_summary?: string;
-  claude_session_id?: string | null;
+  conversation_id?: string | null;
   steps?: StoredStep[];
   texts?: HistoryText[];
   turns?: TurnRecord[];
@@ -1193,19 +1196,22 @@ export interface TurnRecord {
  */
 export interface StepRecord {
   agent_id?: string | null;
+  answered?: string;
   comment?: string;
   decision?: string | null;
   narration?: string;
   summary: string;
   told?: string;
   tool_name: string;
+  tool_use_id?: string;
+  user_note?: string;
   verbatim?: boolean;
 }
 /**
  * `session.list`: the stored sessions of this project directory, newest first.
  *
  * Result: `SessionListResult`. The ids come from the database, so a client can offer
- * `session.start {resume_id: <claude_session_id>}` after a restart of calu.
+ * `session.start {resume_id: <conversation_id>}` after a restart of calu.
  */
 export interface SessionListParams {
   limit?: number;
@@ -1221,7 +1227,7 @@ export interface SessionListResult {
  */
 export interface SessionSummary {
   calu_session_id: string;
-  claude_session_id?: string | null;
+  conversation_id?: string | null;
   directory: string;
   ended_at?: string | null;
   first_input?: string;
@@ -1241,7 +1247,6 @@ export interface SessionSnapshot {
   auto_escalate?: AutoEscalate;
   calu_session_id?: string | null;
   capabilities?: HarnessCapabilities | null;
-  claude_session_id?: string | null;
   conversation_id?: string | null;
   conversation_settings?: ConversationSettingsInfo;
   effort?: string | null;
@@ -1279,7 +1284,7 @@ export interface StatusbarInfo {
 /**
  * Start a Claude session, or resume the session `resume_id`.
  *
- * Result: `{"claude_session_id": ..., "calu_session_id": ...}`, the ids of the Claude session
+ * Result: `{"conversation_id": ..., "calu_session_id": ...}`, the ids of the Claude session
  * and of the session row that runs now. A start after a stop runs a new row, for which a
  * client that attached with a minted token needs a token of its own (`ENDED_WITH_SESSION`).
  *

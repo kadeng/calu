@@ -65,7 +65,7 @@ def transcript_markdown(model: SessionModel, tab: str, thinking: bool = False) -
         then the blocks in order. Texts of the user and of Claude are taken over as they are.
         For `ALL` the echoes of relayed messages are left out.
     """
-    title = f"# calu session {model.claude_session_id or ''}".rstrip()
+    title = f"# calu session {model.conversation_id or ''}".rstrip()
     head = [title, ""]
     facts = [
         f"project: {model.project}" if model.project else "",

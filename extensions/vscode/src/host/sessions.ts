@@ -5,9 +5,9 @@
  *
  *     pick()        the platform's session picker fed by ide.sessions
  *                     running session      ──► ide.attach {session}
- *                     stored conversation  ──► ide.start {kind: "resume" | "fork", claude_session_id}
+ *                     stored conversation  ──► ide.start {kind: "resume" | "fork", conversation_id}
  *                     New session…         ──► newSession()
- *     resumeConversation()                   ──► ide.start {kind: "resume", claude_session_id}
+ *     resumeConversation()                   ──► ide.start {kind: "resume", conversation_id}
  *     forkBefore()  user message of the chat ──► ide.start {kind: "resume", fork_before_turn}
  *     forkConversation()                     ──► ide.start {kind: "fork"}
  *     newSession()  ide.agents: one choice ──► ide.start {kind: "new"}, nothing is asked
@@ -231,19 +231,19 @@ export class Sessions {
     if (!chosen) return;
     if (chosen.choice.kind === 'new') await this.newSession();
     else if (chosen.choice.kind === 'attach') await this.open(chosen.choice.sessionId);
-    else if (chosen.fork) await this.fork(chosen.choice.claudeSessionId);
-    else await this.resumeConversation(chosen.choice.claudeSessionId);
+    else if (chosen.fork) await this.fork(chosen.choice.conversationId);
+    else await this.resumeConversation(chosen.choice.conversationId);
   }
 
   /**
    * Take a stored conversation up again in a new session in the workspace. A session of this
    * server that runs in the workspace stops then (`serve.one_session_per_directory`).
    *
-   * @param claudeSessionId Claude Code's id of the conversation.
+   * @param conversationId Claude Code's id of the conversation.
    * @returns True if the session started and is attached; failures are shown to the user.
    */
-  resumeConversation(claudeSessionId: string): Promise<boolean> {
-    return this.start({ kind: 'resume', claude_session_id: claudeSessionId }, 'Resuming the conversation');
+  resumeConversation(conversationId: string): Promise<boolean> {
+    return this.start({ kind: 'resume', conversation_id: conversationId }, 'Resuming the conversation');
   }
 
   /**
@@ -287,15 +287,15 @@ export class Sessions {
    * workspace, also the one it was cut from, stops when the new one starts, unless
    * `serve.one_session_per_directory` is off.
    *
-   * @param claudeSessionId Claude Code's id of the conversation.
+   * @param conversationId Claude Code's id of the conversation.
    * @param turn Number of the first turn the new session does not keep (at least 2).
    * @param rewind True for "Rewind" (the session is named "rewind of <name>"), false for
    *   "Fork from here" ("fork of <name>"); `<name>` is the attached session's.
    * @returns True if the session started and is attached; failures are shown to the user.
    */
-  forkBefore(claudeSessionId: string, turn: number, rewind: boolean): Promise<boolean> {
+  forkBefore(conversationId: string, turn: number, rewind: boolean): Promise<boolean> {
     return this.start(
-      { kind: 'resume', claude_session_id: claudeSessionId, fork_before_turn: turn, ...this.derivedName(rewind ? 'rewind' : 'fork') },
+      { kind: 'resume', conversation_id: conversationId, fork_before_turn: turn, ...this.derivedName(rewind ? 'rewind' : 'fork') },
       rewind ? 'Rewinding the conversation' : 'Forking the conversation',
     );
   }
@@ -317,11 +317,11 @@ export class Sessions {
    * it is. A session of this server that runs in the workspace stops then
    * (`serve.one_session_per_directory`).
    *
-   * @param claudeSessionId Claude Code's id of the conversation.
+   * @param conversationId Claude Code's id of the conversation.
    * @returns True if the session started and is attached; failures are shown to the user.
    */
-  forkConversation(claudeSessionId: string): Promise<boolean> {
-    return this.start({ kind: 'fork', claude_session_id: claudeSessionId, ...this.derivedName('fork') }, 'Forking the conversation');
+  forkConversation(conversationId: string): Promise<boolean> {
+    return this.start({ kind: 'fork', conversation_id: conversationId, ...this.derivedName('fork') }, 'Forking the conversation');
   }
 
   /**
@@ -619,10 +619,10 @@ export class Sessions {
    * "fork of <folder>" after the workspace folder: `ide.sessions` gives no name for a stored
    * conversation, and a session without a name is shown by its folder.
    *
-   * @param claudeSessionId The conversation to fork.
+   * @param conversationId The conversation to fork.
    * @returns A promise that resolves when the fork started, failed or was cancelled.
    */
-  private async fork(claudeSessionId: string): Promise<void> {
+  private async fork(conversationId: string): Promise<void> {
     const turn = await this.ui.input({
       title: 'calu: fork conversation',
       prompt: 'Fork before which turn? (a turn number; leave empty to keep the whole conversation)',
@@ -630,10 +630,10 @@ export class Sessions {
     });
     if (turn === undefined) return;
     const directory = this.bridge.initializeResult?.workspace ?? '';
-    const name = derivedSessionName('fork', sessionTitle({ id: claudeSessionId, name: '', directory }));
+    const name = derivedSessionName('fork', sessionTitle({ id: conversationId, name: '', directory }));
     // calu takes the turn with the kind "resume" only (`ide.start`).
     const cut = turn.trim() ? { kind: 'resume' as const, fork_before_turn: Number(turn.trim()) } : { kind: 'fork' as const };
-    await this.start({ ...cut, claude_session_id: claudeSessionId, name }, 'Forking the conversation');
+    await this.start({ ...cut, conversation_id: conversationId, name }, 'Forking the conversation');
   }
 
   /**

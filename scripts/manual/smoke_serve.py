@@ -67,7 +67,7 @@ async def converse(db: Db, wanted: SessionRequest, name: str) -> tuple[str, str,
     if done.state != "started" or done.session_id is None:
         raise SystemExit(f"{name}: not started: {done.message}")
     row = await db.one(
-        "SELECT address, claude_session_id FROM sessions WHERE id = %s::uuid", (done.session_id,)
+        "SELECT address, conversation_id FROM sessions WHERE id = %s::uuid", (done.session_id,)
     )
     assert row is not None
     address, claude_id = row
@@ -172,7 +172,7 @@ async def main(args: argparse.Namespace) -> None:
                         os_user=user,
                         directory=a,
                         kind="fork",
-                        claude_session_id=results["A"][1],
+                        conversation_id=results["A"][1],
                         prompt="Which word did I ask you to remember? Answer with that word.",
                     ),
                 )
@@ -181,7 +181,7 @@ async def main(args: argparse.Namespace) -> None:
                         await anyio.sleep(0.1)
                 tg.cancel_scope.cancel()
             for row in await db.all(
-                "SELECT directory, state, claude_session_id, pid FROM sessions ORDER BY started_at"
+                "SELECT directory, state, conversation_id, pid FROM sessions ORDER BY started_at"
             ):
                 print("   sessions:", row)
             for row in await db.all(

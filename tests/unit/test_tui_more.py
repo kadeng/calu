@@ -132,7 +132,7 @@ async def test_another_stored_conversation_is_resumed_from_the_list() -> None:
             "sessions": [
                 {
                     "calu_session_id": "c1",
-                    "claude_session_id": "5f0c2a9e-claude",
+                    "conversation_id": "5f0c2a9e-claude",
                     "state": "running",
                     "directory": "/work/myproject",
                     "started_at": "2026-11-12T09:00:00Z",
@@ -140,7 +140,7 @@ async def test_another_stored_conversation_is_resumed_from_the_list() -> None:
                 },
                 {
                     "calu_session_id": "c0",
-                    "claude_session_id": "11aa22bb-older",
+                    "conversation_id": "11aa22bb-older",
                     "state": "ended",
                     "directory": "/work/myproject",
                     "started_at": "2026-11-10T16:30:00Z",

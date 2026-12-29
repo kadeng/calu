@@ -153,13 +153,13 @@ async def test_a_client_starts_a_session_and_receives_its_events(tmp_path: Path)
         events = Events()
         async with client(run, events) as protocol:
             assert protocol.initialize["workspace"] == str(tmp_path)
-            assert protocol.initialize["protocol_version"] == 1
+            assert protocol.initialize["protocol_version"] == 2
             snapshot = await protocol.request("state.get")
             assert snapshot["state"] == "stopped" and snapshot["escalations"] == []
             started = await protocol.request("session.start", {})
             # Known right after the start, so a session that ends before its first turn is
             # still resumable (D27).
-            assert started["claude_session_id"] == "fake-session"
+            assert started["conversation_id"] == "fake-session"
             await protocol.request("chat.send", {"text": "please look"})
             await events.wait_for("turn.result")
             texts = [p["text"] for p in events.of("assistant.text")]
@@ -173,7 +173,7 @@ async def test_a_client_starts_a_session_and_receives_its_events(tmp_path: Path)
             snapshot = await protocol.request("state.get")
             # "checking" while the narrator still retells the last answer in the background.
             assert snapshot["state"] in ("idle", "checking")
-            assert snapshot["claude_session_id"] == "fake-session"
+            assert snapshot["conversation_id"] == "fake-session"
             context = await protocol.request("context.get")
             assert "please look" in context["recent"]
             await protocol.request("session.stop")
@@ -311,7 +311,7 @@ async def test_the_session_list_comes_from_the_store(tmp_path: Path):
         run.store.stored_sessions = [
             SessionSummary(
                 calu_session_id="s1",
-                claude_session_id="claude-1",
+                conversation_id="claude-1",
                 state="stopped",
                 directory=str(tmp_path),
                 started_at=datetime.now(UTC),
@@ -321,7 +321,7 @@ async def test_the_session_list_comes_from_the_store(tmp_path: Path):
         events = Events()
         async with client(run, events) as protocol:
             result = await protocol.request("session.list", {"limit": 5})
-            assert [s["claude_session_id"] for s in result["sessions"]] == ["claude-1"]
+            assert [s["conversation_id"] for s in result["sessions"]] == ["claude-1"]
             assert result["sessions"][0]["first_input"] == "the earlier request"
 
 
@@ -332,7 +332,7 @@ async def test_a_client_reads_the_recorded_conversation(tmp_path: Path):
     async with served(tmp_path) as run:
         run.store.history = SessionHistoryResult(
             calu_session_id="memory-session",
-            claude_session_id="claude-old",
+            conversation_id="claude-old",
             chat_summary="# Chat summary\n\nEarlier work.\n",
             turns=[
                 TurnRecord(
@@ -355,8 +355,8 @@ async def test_a_client_reads_the_recorded_conversation(tmp_path: Path):
         )
         events = Events()
         async with client(run, events) as protocol:
-            history = await protocol.request("session.history", {"claude_session_id": "claude-old"})
-            assert history["claude_session_id"] == "claude-old"
+            history = await protocol.request("session.history", {"conversation_id": "claude-old"})
+            assert history["conversation_id"] == "claude-old"
             assert "Earlier work." in history["chat_summary"]
             assert history["turns"][0]["user_inputs"] == ["the earlier request"]
             assert history["steps"][0]["tool_input"] == {"command": "ls"}

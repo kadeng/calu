@@ -370,7 +370,7 @@ def history_with_a_subagent() -> dict[str, Any]:
     """Return a stored conversation of one ended turn whose subagent `tA` made one call."""
     return {
         "calu_session_id": "calu-1",
-        "claude_session_id": "claude-1",
+        "conversation_id": "claude-1",
         "chat_summary": "",
         "turns": [
             {

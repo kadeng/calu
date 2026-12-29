@@ -141,7 +141,7 @@ async def test_claude_and_antigravity_sessions_exchange_arc_messages(tmp_path: P
         assert agy_snap.harness == "antigravity"
         assert agy_snap.agent_name == "Antigravity"
         assert agy_snap.conversation_id == "agy-conv-42"
-        assert agy_snap.claude_session_id == "agy-conv-42"
+        assert agy_snap.conversation_id == "agy-conv-42"
         assert agy_snap.capabilities is not None
         assert agy_snap.capabilities.side_questions is True
         assert agy_snap.capabilities.modes == []

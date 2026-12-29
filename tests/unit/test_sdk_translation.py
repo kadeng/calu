@@ -270,7 +270,7 @@ def test_a_result_message_ends_the_turn_and_records_the_session(tmp_path: Path) 
 
 
 def test_the_session_id_arrives_with_the_init_message(tmp_path: Path) -> None:
-    """Claude's own session id is what `--resume` and a fork need, so it is taken early."""
+    """The conversation id is what `--resume` and a fork need, so it is taken early."""
     sdk = runner(tmp_path)
     assert sdk._translate(SystemMessage(subtype="init", data={"session_id": "claude-7"})) == []
     assert sdk.session_id == "claude-7"

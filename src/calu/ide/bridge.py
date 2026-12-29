@@ -819,7 +819,7 @@ class Bridge:
                 if isinstance(woken, Endpoint):
                     return await self._attach_to(woken, 0)
         # Outside `_attaching`: `_request_session` takes it itself, for the wait and the attach.
-        log.info("resuming the dormant session %s (Claude %s)", hint, woken.claude_session_id)
+        log.info("resuming the dormant session %s (Claude %s)", hint, woken.conversation_id)
         return await self._resume(woken, "", password)
 
     async def _resume(
@@ -851,7 +851,7 @@ class Bridge:
         except RpcError as error:
             if session_requests.ALREADY_RUNS not in error.message:
                 raise
-            log.info("another client resumed the conversation %s", wanted.claude_session_id)
+            log.info("another client resumed the conversation %s", wanted.conversation_id)
 
             async def find(db: Db) -> Endpoint | None:
                 """Look for the session that has the conversation.
@@ -862,7 +862,7 @@ class Bridge:
                 Returns:
                     As `_running_with`.
                 """
-                return await self._running_with(db, wanted.claude_session_id, password)
+                return await self._running_with(db, wanted.conversation_id, password)
 
             with anyio.move_on_after(FOLLOW_WAIT_S):
                 while True:
@@ -895,7 +895,7 @@ class Bridge:
             if row.hostname == self.hostname
             and not row.stale
             and row.address
-            and row.claude_session_id == conversation
+            and row.conversation_id == conversation
         ]
         if not found:
             return None
@@ -913,7 +913,7 @@ class Bridge:
         """Find out how to continue the session `hint` names when it does not run (D280).
 
         The session is looked up among those of this host and of the OS user this bridge runs
-        as that have a Claude session id (`herd.dormant_session`). If a session that serves
+        as that have a conversation id (`herd.dormant_session`). If a session that serves
         clients already continues its conversation, that session is meant. Such a session
         can be one that another editor started or one that calu resumed after an end.
         Otherwise the conversation is resumed in the session's directory.
@@ -942,7 +942,7 @@ class Bridge:
 
         Returns:
             The endpoint of the running successor (token minted); else the resume request
-            to file; None if no such session exists, it has no Claude session id, or it
+            to file; None if no such session exists, it has no conversation id, or it
             still runs (and was not found for another reason, which the caller reports).
 
         Raises:
@@ -972,11 +972,11 @@ class Bridge:
                     (`_directory_taken`), or if `after_loss` and somebody ended the session.
             """
             row = await herd.dormant_session(db, self.hostname, recorded, None, hint)
-            if row is None or row.claude_session_id is None:
+            if row is None or row.conversation_id is None:
                 return None
             if row.ended_at is None and not row.stale:
                 return None
-            successor = await self._running_with(db, row.claude_session_id, password)
+            successor = await self._running_with(db, row.conversation_id, password)
             if successor is not None:
                 return successor
             if after_loss and await herd.outlived_by_server(db, row.id):
@@ -1008,7 +1008,7 @@ class Bridge:
                 os_user=user,
                 directory=row.directory,
                 kind="resume",
-                claude_session_id=row.claude_session_id,
+                conversation_id=row.conversation_id,
                 label=f"calu ide ({user})",
             )
 
@@ -1137,7 +1137,7 @@ class Bridge:
         becomes of the session if nobody waits for it any more.
 
         Args:
-            params: `kind` ("new", "resume" or "fork"; default "new"), `claude_session_id`
+            params: `kind` ("new", "resume" or "fork"; default "new"), `conversation_id`
                 (for resume and fork), `fork_before_turn`, `prompt`, `harness` and `model`
                 (as `ide.agents` gives them; absent for the default), `effort`,
                 `project`, `name`, `password`, and `directory`: where the session works, an
@@ -1162,9 +1162,13 @@ class Bridge:
         kind = _text(params, "kind") or "new"
         if kind not in KINDS:
             raise RpcError(INVALID_PARAMS, f"kind is one of {', '.join(KINDS)}")
-        conversation = _text(params, "claude_session_id")
+        conversation = _text(params, "conversation_id")
         if kind != "new" and not conversation:
-            raise RpcError(INVALID_PARAMS, f"kind {kind!r} needs claude_session_id")
+            raise RpcError(
+                INVALID_PARAMS,
+                f"kind {kind!r} needs conversation_id. If the client did name a conversation, it "
+                "is older than this calu: update it",
+            )
         before_turn = _number(params, "fork_before_turn")
         if before_turn is not None and kind != "resume":
             raise RpcError(INVALID_PARAMS, "fork_before_turn goes with kind 'resume'")
@@ -1189,7 +1193,7 @@ class Bridge:
             os_user=user,
             directory=str(directory),
             kind=kind,  # type: ignore[arg-type]  # checked against KINDS above
-            claude_session_id=conversation if kind != "new" else None,
+            conversation_id=conversation if kind != "new" else None,
             fork_before_turn=before_turn,
             prompt=_text(params, "prompt"),
             model=_text(params, "model"),

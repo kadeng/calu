@@ -477,7 +477,7 @@ class FakeSession:
         self.state = "idle"
         self.model: str | None = "opus"
         self.effort: str | None = "high"
-        self.claude_session_id: str | None = "5f0c2a9e-claude"
+        self.conversation_id: str | None = "5f0c2a9e-claude"
         self.calu_session_id: str | None = "calu-7d41"
         self.agents: list[dict[str, Any]] = []
         self.escalations: dict[str, dict[str, Any]] = {}
@@ -547,7 +547,7 @@ class FakeSession:
         """
         return {
             "state": self.state,
-            "claude_session_id": self.claude_session_id,
+            "conversation_id": self.conversation_id,
             "calu_session_id": self.calu_session_id,
             "workspace": self.workspace,
             "project": self.project,
@@ -786,11 +786,11 @@ class FakeSession:
             case "session.start":
                 self.model = params.get("model") or self.model
                 self.effort = params.get("effort") or self.effort
-                self.claude_session_id = params.get("resume_id") or "0new0000-claude"
+                self.conversation_id = params.get("resume_id") or "0new0000-claude"
                 await self.emit("session.state", {"state": "starting"})
                 await self.emit("session.state", {"state": "idle"})
                 return {
-                    "claude_session_id": self.claude_session_id,
+                    "conversation_id": self.conversation_id,
                     "calu_session_id": self.calu_session_id,
                 }
             case "honesty.clear":
