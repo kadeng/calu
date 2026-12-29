@@ -78,6 +78,11 @@ ran. Migration 0022 adds two indexes only, so calu works without it and is slowe
 5. Whether calu should stop judging units again that only share a name with a changed one: on 2026-12-29 a new docstring of `report` in
    `test-scenarios/codalu/unknown_sites` had functions named `report` judged in separate projects below `lib/codalu/test-scenarios`. Some
    examples there are dishonest on purpose (`documented_callback_protocol`, `functor_in_constructor`): leave them as they are.
+   Measured on 2026-12-29: the cause is the gap "duplicate definition". Folders such as `before/` and `after/` hold modules of the same name, codalu
+   names their files in a gap, and `codalu_link._searched` searches 711 files by word for every changed unit. With `(^|/)test-scenarios/` in
+   `honesty.excluded_paths` it searches none. Taking codalu's own places in these files instead of the word search is NOT safe: in
+   `test-scenarios/codalu/rebound_in_review` only the word search finds the real users `load` and `raw`. The real repair is in codalu: a module's
+   identity has to include its import root. Proposed: use the setting now and repair codalu after the release.
 
 Not for this release: the ChatGPT login (Q37); the rest of the dev containers (requirement 148). On hold until the owner says so: folding "edits" and "units" (D359). No PyPI package (D380).
 
