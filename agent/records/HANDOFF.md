@@ -45,9 +45,9 @@ reviewed it twice, and the confirmed findings are fixed. The rules on danger sta
 the edit checker still stops `verify=False` in half of the answers, although it should pass. An installation takes the new `edit.md`,
 `command.md`, `changeset.md` and `honesty.md` with `calu setup --update-instructions`, and the fixed parts with the upgrade.
 
-calu2 has two branches on GitHub that are not on `main`: `feature/honesty-carry-forward` (`47470bad`, trust carried over to clean commits; the
-review of its first commit found two faults, which calu2 says are fixed, and nobody has checked that) and `feature/subq-savant` (`823f253c`, not
-reviewed). Whether they are merged is the owner's decision.
+Both `feature/subq-savant` (SubQ Savant model support for checkers and calu's Pydantic AI harness, 4M context, `SUBQ_API_KEY`, presets and docs)
+and `feature/honesty-carry-forward` (carry honesty trust forward on clean commits made inside or outside plain `git commit`, block certification on
+pending `recheck` units, skip `not_text` blobs, and clear dishonest and `recheck` marks when trusting a clean checkout) are merged into `main`.
 
 The full round of tests ran on `d6b2d0a7`, whose checks on GitHub pass. The debug APK 0.5.0 is built from it. calu on this
 machine was upgraded to that commit by the owner on 2026-12-27, who goes on working inside calu. They did not say whether `sudo calu db migrate`
