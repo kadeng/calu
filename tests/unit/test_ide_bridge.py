@@ -374,11 +374,13 @@ async def test_the_presets_need_no_database_and_hold_no_large_mistral_model(
         "bedrock-sonnet",
         "bedrock-eu-haiku",
         "mistral-small",
+        "subq-savant",
     ]
     assert by_id["default"]["model"] == ""
     assert by_id["anthropic-haiku"]["model"] == "anthropic:claude-haiku-5-5"
     assert by_id["bedrock-eu-haiku"]["model"] == BEDROCK_EU_HAIKU
     assert "small" in by_id["mistral-small"]["model"]
+    assert by_id["subq-savant"]["model"] == "subq:subq-savant-latest"
     for preset in answer["presets"]:
         assert set(preset) == {"id", "label", "group", "model", "note"}
         assert preset["label"] and preset["group"] and preset["note"]

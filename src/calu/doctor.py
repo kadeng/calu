@@ -1344,13 +1344,19 @@ KEY_PROBES: dict[str, tuple[str, str, Callable[[str], dict[str, str]]]] = {
         "https://api.openai.com/v1/models",
         lambda key: {"Authorization": f"Bearer {key}"},
     ),
+    "subq": (
+        "SUBQ_API_KEY",
+        "{subq}/models",
+        lambda key: {"Authorization": f"Bearer {key}"},
+    ),
 }
 """Provider -> (key variable, a model-list URL, the headers that carry the key).
 
 A model list is the cheapest call that proves a key: it generates nothing and costs nothing,
 and a rejected key answers it with the provider's own reason ("Your API key expired on ...").
 Each key is sent only to the provider it belongs to. `{mistral}` stands for the server that
-MISTRAL_BASE_URL names, by default Mistral's EU endpoint (`key_validity_findings`)."""
+MISTRAL_BASE_URL names, by default Mistral's EU endpoint, and `{subq}` stands for the server
+that SUBQ_BASE_URL names, by default https://api.subq.ai/v1 (`key_validity_findings`)."""
 
 
 def key_source_findings(
@@ -1414,7 +1420,8 @@ def key_validity_findings(
     Every check on that provider then fails and escalates the step. That is how an expired
     Mistral key went unnoticed on the development machine. This makes one request per key that
     is set, to the provider it belongs to. Mistral's key goes to the server that
-    MISTRAL_BASE_URL in `environ` names, by default https://api.eu.mistral.ai.
+    MISTRAL_BASE_URL in `environ` names, by default https://api.eu.mistral.ai, and SubQ's key
+    goes to SUBQ_BASE_URL, by default https://api.subq.ai/v1.
 
     Args:
         environ: The environment to read the keys from; None uses `os.environ`, into which the
@@ -1434,6 +1441,7 @@ def key_validity_findings(
     own = client is None
     http = client or httpx.Client(timeout=10.0)
     mistral = (values.get("MISTRAL_BASE_URL") or "https://api.eu.mistral.ai").rstrip("/")
+    subq = (values.get("SUBQ_BASE_URL") or "https://api.subq.ai/v1").rstrip("/")
     found: list[Finding] = []
     try:
         for provider, (variable, url, headers) in KEY_PROBES.items():
@@ -1442,7 +1450,7 @@ def key_validity_findings(
                 continue
             name = f"{provider} key"
             try:
-                answer = http.get(url.format(mistral=mistral), headers=headers(key))
+                answer = http.get(url.format(mistral=mistral, subq=subq), headers=headers(key))
             except httpx.HTTPError as exc:
                 found.append(
                     Finding(

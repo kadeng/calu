@@ -231,6 +231,7 @@ async def test_the_commands_do_not_get_the_providers_key(
     ("model", "names"),
     [
         ("mistral:mistral-small-latest", {"MISTRAL_API_KEY", "MISTRAL_BASE_URL"}),
+        ("subq:subq-savant-latest", {"SUBQ_API_KEY", "SUBQ_BASE_URL"}),
         ("anthropic:claude-haiku-5-5", {"ANTHROPIC_API_KEY"}),
         ("openai-responses:gpt-x", {"OPENAI_API_KEY", "OPENAI_API_VERSION"}),
         ("google:gemini-x", {"GOOGLE_API_KEY", "GEMINI_API_KEY"}),
@@ -253,7 +254,8 @@ def test_only_the_models_own_provider_is_handed_over(model: str, names: set[str]
         "ANTHROPIC_API_KEY", "AWS_ACCESS_KEY_ID", "AWS_REGION", "AZURE_OPENAI_API_KEY",
         "AZURE_OPENAI_ENDPOINT", "CALU_TOKEN", "CO_API_KEY", "CO_BASE_URL", "GEMINI_API_KEY",
         "GOOGLE_API_KEY", "HF_TOKEN", "MISTRAL_API_KEY", "MISTRAL_BASE_URL", "OLLAMA_BASE_URL",
-        "OPENAI_API_KEY", "OPENAI_API_VERSION", "PATH", "PGPASSWORD",
+        "OPENAI_API_KEY", "OPENAI_API_VERSION", "PATH", "PGPASSWORD", "SUBQ_API_KEY",
+        "SUBQ_BASE_URL",
     }  # fmt: skip
     assert provider_environment(model, dict.fromkeys(everything, "x")).keys() == names
 

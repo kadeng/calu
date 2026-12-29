@@ -318,6 +318,7 @@ beside the checkers' keys, in `/etc/calu/.env` for a root installation and in
    | Provider | Env variable / auth | Example model string |
    |---|---|---|
    | Mistral (EU endpoint by default; `MISTRAL_BASE_URL` overrides) | `MISTRAL_API_KEY` | `mistral:mistral-5-flash` |
+   | SubQ (4M context window, OpenAI-compatible Responses API; `SUBQ_BASE_URL` overrides) | `SUBQ_API_KEY` | `subq:subq-savant-latest` |
    | Anthropic API | `ANTHROPIC_API_KEY` | `anthropic:claude-sonnet-4-6` |
    | OpenAI API | `OPENAI_API_KEY` | `openai:gpt-4.1` |
    | Fireworks | `FIREWORKS_API_KEY` | `fireworks:accounts/fireworks/models/<model>` |
@@ -367,7 +368,8 @@ calu config set pydantic_ai.context_window 1048576      # if a session says it d
 ```
 
 You need the second setting for `mistral:mistral-5-flash`, for example. Pydantic AI doesn't know
-how large its window is, and Calu then assumes 128,000 tokens.
+how large its window is, and Calu then assumes 128,000 tokens. For `subq:subq-savant-latest`, Calu
+already sets its 4M context window (`4,194,304` tokens) automatically.
 
 Check whether your model charges more for long prompts. Claude Haiku 5.5 costs five times as much
 once a prompt is longer than 100,000 tokens, so set `compact_at_tokens` to 100,000 for it.
@@ -1925,8 +1927,8 @@ open in the web-based git browser that your project already uses (`web.git_url_t
 - Checker instructions are shared by every project and edited in the global scope.
 - Each checker's pane shows the checker's track record: its decisions, its cost, and the steps
   it approved that a person then denied. Use those steps to correct the instructions.
-- A model field offers a list by provider (Anthropic, AWS Bedrock, Fireworks, Mistral, this
-  machine's Claude Code account); "Other" takes any model string Pydantic AI supports. The
+- A model field offers a list by provider (Anthropic, AWS Bedrock, Mistral, SubQ); "Other"
+  takes any model string Pydantic AI supports. The
   Bedrock entries are model ids. An account that reaches a model only through a regional
   inference profile needs that profile's id. `calu config models auto` finds the EU Haiku
   profile.
@@ -5637,17 +5639,17 @@ choose models, and how Calu keeps API keys out of the agent's shell environment.
 |---|---|---|
 | Claude Code (`--harness claude`) | the account `claude` is signed in with (Pro/Max, Anthropic API, Bedrock, Vertex, Foundry) | Claude Code itself, plus `claude.model`, `claude.effort`, `claude.use_bedrock`, `claude.max_concurrent_subagents` |
 | Antigravity CLI (`--harness antigravity`) | the account `agy` is signed in with (`agy login`) | `antigravity.model`, `antigravity.effort`, `antigravity.cli_path`, `antigravity.sandbox` |
-| Calu Pydantic AI harness (`--harness pydantic_ai`) | the provider of its model: Anthropic, OpenAI, Mistral, Bedrock, Fireworks, or a local Ollama | `pydantic_ai.model`, `pydantic_ai.effort`; keys in `~/.config/calu/.env`, the environment, or `calu keys`. It shares them with the checkers |
+| Calu Pydantic AI harness (`--harness pydantic_ai`) | the provider of its model: Anthropic, OpenAI, Mistral, SubQ, Bedrock, Fireworks, or a local Ollama | `pydantic_ai.model`, `pydantic_ai.effort`; keys in `~/.config/calu/.env`, the environment, or `calu keys`. It shares them with the checkers |
 | Checkers, narrator, summarizer, honesty reviewer, trace redactor | a Pydantic AI provider of their own | model strings in Calu's configuration; keys in `~/.config/calu/.env` or `calu keys` |
 
 A Claude Code subscription authenticates the `claude` CLI, not API calls of other programs, so
 the checkers need a provider of their own. Calu runs the `claude` CLI only for the main
 conversation. The checkers are [Pydantic
 AI](https://pydantic.dev/docs/ai/models/overview/) agents. Calu works with the providers that
-Pydantic AI supports, for example the Anthropic API, AWS Bedrock, Fireworks, Mistral, OpenAI,
-Google, Groq, OpenRouter and a local model through Ollama or vLLM. Calu has not tested every
-one of them. The model string starts with the provider's name
-(`anthropic:`, `bedrock:`, `mistral:`).
+Pydantic AI supports, for example the Anthropic API, AWS Bedrock, Fireworks, Mistral, SubQ,
+OpenAI, Google, Groq, OpenRouter and a local model through Ollama or vLLM. Calu has not tested
+every one of them. The model string starts with the provider's name
+(`anthropic:`, `bedrock:`, `mistral:`, `subq:`).
 
 ### Choosing models
 
@@ -5655,6 +5657,7 @@ one of them. The model string starts with the provider's name
 calu config models auto                     # choose from the credentials found now
 calu config models default                  # store no model: every role uses the default below
 calu config models anthropic:claude-haiku-5-5 --effort low   # one model for every role
+calu config models subq:subq-savant-latest --effort low      # SubQ Savant (4M context window)
 calu config set command_checker.model anthropic:claude-haiku-4-5    # one role
 calu config set edit_checker.model bedrock:eu.anthropic.claude-haiku-4-5-20251001-v1:0
 calu config set command_checker.effort low  # or "off" for no thinking
@@ -5691,7 +5694,12 @@ same during setup):
   the structured answer there with thinking on.
 - For EU data residency, check the Bedrock profile's destination regions yourself (`aws
   bedrock get-inference-profile`); AWS advises against relying on the `eu.` prefix alone.
-- `mistral:` models go to the EU endpoint unless `MISTRAL_BASE_URL` says otherwise. A
+- `mistral:` models go to the EU endpoint unless `MISTRAL_BASE_URL` says otherwise. `subq:`
+  models go to SubQ's OpenAI-compatible Responses endpoint (`https://api.subq.ai/v1`) unless
+  `SUBQ_BASE_URL` says otherwise, with `SUBQ_API_KEY` as bearer token. SubQ Savant
+  (`subq:subq-savant-latest`, `subq:subq-savant-1.5`) offers a 4M-token context window as an
+  alternative to Claude Haiku and Mistral for both checkers and the Pydantic AI coding harness.
+  Savant always reasons (`low`, `high`, or `max` effort; `off` maps to `low`). A
   `bedrock:` model takes its credentials from the usual AWS chain. Ollama or vLLM keeps the
   call on your own machine.
 - Calu works with providers that offer zero data retention. The guarantee is the provider's;
