@@ -27,6 +27,8 @@ from calu.gate import NO_BASELINE, Decided
 from calu.harness.api import ToolKind
 from calu.honesty import (
     NOTE_LIMIT,
+    Baseline,
+    Certification,
     ExcludedFiles,
     GeneratedRules,
     GitError,
@@ -36,7 +38,9 @@ from calu.honesty import (
     MarkChanges,
     combine_snapshots,
     commits_only,
+    committed_paths,
     find_baseline,
+    is_clean_checkout,
     mark_place,
     resolve_commit,
     run_git,
@@ -54,6 +58,7 @@ from calu.session import (
     tool_gate,
 )
 from calu.session.shared import CERTIFIER, _add_changes, log
+from calu.store.trust import TrustSource, sufficient
 
 if TYPE_CHECKING:
     from calu.session.core import Session
@@ -580,10 +585,18 @@ async def _refresh_trust(session: Session) -> None:
     checkout's HEAD is another commit than at the last look, a checkout is new, a move
     of HEAD is not settled yet (`_heads_settled`), or `_trust_stale` is set. If the
     database cannot be asked, the states have no baseline and no stored trust until a
-    later look succeeds, and a warning is logged. After a successful read, the files that
-    a move of HEAD changed get their earlier content as settled content
-    (`_settle_moves`). If a step waits for a certified commit then, a background task looks
-    whether it has one now (`_send_back_certified`). The caller holds `_honesty_lock`.
+    later look succeeds, and a warning is logged. When a checkout stays at the same HEAD
+    as the previous lookup and that HEAD newly receives a person-made certification
+    ("user") that this session has not seen before (`_user_trusted_seen`), its moved
+    entries are released and, if the git checkout is clean at HEAD, its open marks, units
+    to judge again and settled contents on tracked files are cleared
+    (`HonestyState.trust_clean_checkout`) and persisted (`_keep_open`).
+    `_user_trusted_seen` is kept across failed database reads and HEAD switches, so
+    transient read errors or checking out another commit and back never clear marks. After
+    that, `_settle_moves` carries honesty forward for clean plain-commit moves and gives
+    files changed by other moves of HEAD their earlier content as settled content. If a
+    step waits for a certified commit then, a background task looks whether it has one now
+    (`_send_back_certified`). The caller holds `_honesty_lock`.
 
     The payload of a `trust_changed` notification does not limit the read: every
     notification sets `_trust_stale`. Only the reaction is limited: a file of this
@@ -650,12 +663,45 @@ async def _refresh_trust(session: Session) -> None:
             ),
         )
         return
+    previous_heads = dict(session._honesty_heads)
     for root, state in states.items():
         state.baseline = baselines[root]
         state.has_commit = heads[root] is not None
     lost = set(session.honesty.trusted_hashes) - set(hashes)
     session.honesty.trusted_hashes = hashes
     session._honesty_heads = heads
+    cleared_any = False
+    for root, state in states.items():
+        head = heads[root]
+        if head is None:
+            continue
+        new_base = state.baseline
+        if new_base is not None and new_base.commit_id == head and new_base.source == "user":
+            if head in session._user_trusted_seen:
+                continue
+            session._user_trusted_seen.add(head)
+            if previous_heads.get(root) != head:
+                continue
+            await anyio.to_thread.run_sync(state.release_moved)
+            closed_marks, cleared_recheck = await anyio.to_thread.run_sync(
+                state.trust_clean_checkout, head, "user (trusted commit)"
+            )
+            if closed_marks or cleared_recheck:
+                cleared_any = True
+                await events._emit_safely(
+                    session,
+                    Log(
+                        level="info",
+                        message=(
+                            f"honesty: trusting clean checkout at {head[:12]} cleared "
+                            f"{closed_marks} mark(s) and {cleared_recheck} unit(s) to judge again"
+                        ),
+                    ),
+                )
+        else:
+            session._user_trusted_seen.discard(head)
+    if cleared_any:
+        await _keep_open(session)
     await _settle_moves(session, states, heads)
     if lost:
         await _log_withdrawn(session, lost)
@@ -771,25 +817,30 @@ async def _settle_moves(
         first look at the checkout                    the HEAD is remembered, no entry
         HEAD unknown                                  nothing
         the same HEAD                                 nothing
+        only plain commits since the HEAD before      if a baseline exists and the checkout
+        (`commits_only`)                              is clean, the new HEAD is certified
+                                                      (`_certify_clean_commit`); no settled
+                                                      entry is made
         `honesty.judging` "edits"                     the HEAD is remembered, no entry
         the new HEAD is the baseline and a person     the HEAD is remembered, no entry:
         certified it (source "user")                  the certification stands for the
                                                       move
-        only plain commits since the HEAD before      the HEAD is remembered, no entry
-        (`commits_only`)
         any other move                                entries, and a `log` line
 
     A commit changes no working file, so no contract meets a new caller through it.
     This holds for any commit, certified or not, made by a step or by a person. It holds
-    for `git commit -a`, for a commit after `git add` and for `git commit --amend`. The
-    checkout's HEAD reflog tells such moves apart. Every other move counts: a merge, a pull, a
-    fast-forward, a checkout of another branch, a reset, a rebase, a cherry-pick, a
-    revert. So does a range that holds one of them next to commits. When the reflog
-    cannot be read, or does not show the HEAD before within `REFLOG_LIMIT` entries, the
-    move counts too. A move counts whether a step of the session or a person in a
-    terminal made it. With "edits" there are no settled contents. The code that only
-    the receiving checkout has is then not judged again after a merge (the recorded gap
-    E3 of `unit-graph-scenarios.md`).
+    for `git commit -a`, for a commit after `git add` and for `git commit --amend`. When
+    such a commit is made on top of a trusted baseline while the checkout is clean (and
+    was not certified already), `_certify_clean_commit` carries trust forward to the new
+    HEAD so that clean commits made outside a plain agent `git commit` step are also
+    remembered as trusted. The checkout's HEAD reflog tells such moves apart. Every other
+    move counts: a merge, a pull, a fast-forward, a checkout of another branch, a reset, a
+    rebase, a cherry-pick, a revert. So does a range that holds one of them next to
+    commits. When the reflog cannot be read, or does not show the HEAD before within
+    `REFLOG_LIMIT` entries, the move counts too. A move counts whether a step of the
+    session or a person in a terminal made it. With "edits" there are no settled contents.
+    The code that only the receiving checkout has is then not judged again after a merge
+    (the recorded gap E3 of `unit-graph-scenarios.md`).
 
     Cost: one `git rev-parse`, one `git diff-tree` and the earlier blobs of the changed
     files, and one `git check-ignore` while `honesty.exclude_ignored` is on. When more
@@ -801,9 +852,11 @@ async def _settle_moves(
 
     The caller holds `_honesty_lock` and has just set the states' baselines.
 
-    Side effects: changes `_heads_settled` and the states' settled contents; emits a
-    `log` event per checkout whose move made entries. A git failure is logged, the
-    entries made before it stay, the move counts as handled, and nothing is raised.
+    Side effects: changes `_heads_settled` and the states' settled contents; may certify a
+    clean new commit and update its state's `baseline` (`_certify_clean_commit`); emits a
+    `log` event per checkout whose move made entries or certified a commit. A git failure
+    is logged, the entries made before it stay, the move counts as handled, and nothing is
+    raised.
 
     Args:
         session: The session.
@@ -822,11 +875,15 @@ async def _settle_moves(
             continue
         session._heads_settled[root] = head
         base = state.baseline
-        if before is None or not units:
-            continue
-        if base is not None and base.commit_id == head and base.source == "user":
+        if before is None:
             continue
         if await anyio.to_thread.run_sync(commits_only, root, before, head):
+            if base is not None and base.commit_id != head:
+                await _certify_clean_commit(session, root, state, head)
+            continue
+        if not units:
+            continue
+        if base is not None and base.commit_id == head and base.source == "user":
             continue
         label = labels.get(root, root.as_posix())
         try:
@@ -862,30 +919,158 @@ async def _settle_moves(
         )
 
 
-async def _release_moves(session: Session, commit_id: str) -> None:
-    """Drop the settled contents of HEAD moves where a person certified the new HEAD.
+async def _certify_clean_commit(
+    session: Session, root: Path, state: HonestyState, head: str
+) -> None:
+    """Carry honesty trust forward to a commit made on top of a baseline in a clean state.
 
-    For each checkout of the honesty scope whose HEAD is `commit_id`, the settled
-    contents that moves of HEAD gave its files are dropped
-    (`HonestyState.release_moved`). That HEAD then counts as settled
-    (`_heads_settled`). The code of that checkout that uses those files is not judged
-    again because of the moves: the person's certification stands for them. Settled
-    contents that the session's reviews and edits set stay.
+    Called from `_settle_moves` when HEAD moved by commits alone (`commits_only`) and the
+    new HEAD is not already the baseline. The commit is certified only if the checkout's
+    honesty snapshot is clean and `HonestyState.certification` finds every entry of `head`
+    verified. The recorded source is the weakest among the baseline and the verified
+    changes, and never "user". The caller holds `_honesty_lock`.
 
-    Side effects: those above; reads each checkout's HEAD. Takes `_honesty_lock`.
+    Side effects: persists any settled `open_honesty` rows (`_keep_open`), writes to
+    `SessionStore.certify_commit`, updates `state.baseline` if the recorded source is
+    sufficient, and emits a `log` event when the database records or strengthens the
+    certification. A failure is logged as a warning and not raised.
+
+    Args:
+        session: The session.
+        root: The checkout's root directory.
+        state: That checkout's honesty state, with its current baseline set.
+        head: The full id of the checkout's new HEAD.
+    """
+
+    def check() -> Certification | None:
+        """Close stale marks, verify cleanliness, and compute the certification verdict.
+
+        Returns:
+            The verdict when the checkout is clean; None otherwise.
+        """
+        state.close_stale()
+        if not state.snapshot().clean:
+            return None
+        return state.certification(head)
+
+    try:
+        verdict = await anyio.to_thread.run_sync(check)
+        if verdict is None or verdict.problem or verdict.source is None:
+            return
+        await _keep_open(session)
+        source: TrustSource = "review" if verdict.source == "user" else verdict.source
+        commit = await anyio.to_thread.run_sync(resolve_commit, root, head)
+        recorded = await session.store.certify_commit(
+            commit.commit_id, commit.tree_id, source, CERTIFIER
+        )
+        if sufficient(source, state.sufficient_trust):
+            state.baseline = Baseline(commit.commit_id, commit.tree_id, source)
+        if recorded:
+            await events._emit_safely(
+                session,
+                Log(
+                    level="info",
+                    message=(
+                        f"honesty: commit {commit.short} certified as trusted (source {source})"
+                    ),
+                ),
+            )
+    except Exception as exc:
+        log.exception("carrying honesty forward to a new commit failed")
+        await events._emit_safely(
+            session,
+            Log(
+                level="warning",
+                message=(
+                    f"honesty: commit {head[:12]} was not certified ({type(exc).__name__}: {exc})"
+                ),
+            ),
+        )
+
+
+async def _release_moves(
+    session: Session, commit_id: str, by: str = "user", checkout_root: Path | None = None
+) -> None:
+    """Release move entries and clear marks on clean checkouts at a person-certified commit.
+
+    For each checkout of the honesty scope whose HEAD is `commit_id`:
+
+    - the settled contents that moves of HEAD gave its files are dropped
+      (`HonestyState.release_moved`), and that HEAD counts as settled (`_heads_settled`);
+    - if the git checkout is clean at `commit_id`, open dishonest marks, units to judge
+      again (`recheck`) and settled contents on files recorded in `commit_id` are cleared
+      (`HonestyState.trust_clean_checkout`), and the changes are persisted to
+      `open_honesty` (`_keep_open`).
+
+    When `checkout_root` names a checkout outside the honesty scope whose git working tree
+    and index are clean at `commit_id`, stored `open_honesty` rows for files recorded in
+    `commit_id` are deleted without adding the checkout to the honesty scope; rows for
+    files not in `commit_id` stay.
+
+    Side effects: those above; records `commit_id` in `_user_trusted_seen`; reads each
+    checkout's HEAD, git status and committed tree; may load and update `open_honesty` in
+    the database; emits a `log` event when marks or units to judge again are cleared.
+    Takes `_honesty_lock`.
 
     Args:
         session: The session.
         commit_id: The full id of the commit a person just certified.
+        by: Who certified it, recorded on any closed marks.
+        checkout_root: The root of the checkout where the commit was resolved, if known.
     """
     async with session._honesty_lock:
+        session._user_trusted_seen.add(commit_id)
         with session._states_guard:
             states = dict(session._states)
+        try:
+            await _take_over_open(session, states)
+        except Exception:
+            log.exception(
+                "reading stored open honesty items before releasing a trusted commit failed"
+            )
         for root, state in states.items():
             if await _head(session, root) != commit_id:
                 continue
             session._heads_settled[root] = commit_id
             await anyio.to_thread.run_sync(state.release_moved)
+            closed_marks, cleared_recheck = await anyio.to_thread.run_sync(
+                state.trust_clean_checkout, commit_id, f"{by} (trusted commit)"
+            )
+            if closed_marks or cleared_recheck:
+                await events._emit_safely(
+                    session,
+                    Log(
+                        level="info",
+                        message=(
+                            f"honesty: trusting clean checkout at {commit_id[:12]} cleared "
+                            f"{closed_marks} mark(s) and {cleared_recheck} unit(s) to judge again"
+                        ),
+                    ),
+                )
+        await _keep_open(session)
+        if checkout_root is not None and checkout_root not in states:
+            clean = await anyio.to_thread.run_sync(is_clean_checkout, checkout_root, commit_id)
+            tracked = (
+                await anyio.to_thread.run_sync(committed_paths, checkout_root, commit_id)
+                if clean
+                else None
+            )
+            if tracked is not None:
+                name = _checkout_name(checkout_root)
+                stored = await session.recorder.attempt_value(
+                    "reading open honesty marks of a trusted checkout",
+                    session.store.open_honesty(name),
+                )
+                to_delete = (
+                    [row_id for row_id, item in stored.items() if item.path in tracked]
+                    if stored
+                    else []
+                )
+                if to_delete:
+                    await session.recorder.attempt(
+                        "clearing open honesty marks of a trusted checkout",
+                        session.store.change_open_honesty(name, [], to_delete),
+                    )
 
 
 async def _log_withdrawn(session: Session, lost: Collection[str]) -> None:

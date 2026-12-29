@@ -592,14 +592,19 @@ async def trust(
     reviewed, marked and counted.
 
     A certified commit that is the HEAD of a checkout of the honesty scope also covers
-    the moves of HEAD that led there. The settled contents those moves gave files are
-    dropped (`_release_moves`).
+    the moves of HEAD that led there, dropping the settled contents those moves gave
+    files (`_release_moves`). If that git checkout is clean at the certified HEAD, open
+    dishonest marks, units to judge again (`recheck`) and settled contents on files in
+    that commit are cleared too, and the cleared items are removed from `open_honesty`.
+    The same database cleanup applies when certifying the HEAD of a clean worktree
+    outside the honesty scope, without bringing that worktree into the scope.
 
     Side effects: writes to the database through `SessionStore.certify_commit` or
     `SessionStore.trust_file`, looks up the baseline again, logs who certified what and
     sends `honesty.update`. With `path` it also changes the file's honesty state as
     said above, and reads the worktrees again. Without `path` it may drop settled
-    contents as said above.
+    contents, close open marks, clear units to judge again and remove `open_honesty` rows
+    as said above.
 
     Args:
         session: The session.
@@ -655,7 +660,9 @@ async def trust(
             recorded = await session.store.certify_commit(
                 commit.commit_id, commit.tree_id, "user", by, note
             )
-            await honesty_gate._release_moves(session, commit.commit_id)
+            await honesty_gate._release_moves(
+                session, commit.commit_id, by=by, checkout_root=where.root
+            )
             result = HonestyTrustResult(
                 commit_id=commit.commit_id, recorded=recorded, checkout=where.label
             )
