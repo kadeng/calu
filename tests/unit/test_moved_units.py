@@ -176,7 +176,7 @@ async def test_a_renamed_file_moves_everything_in_it(
 ) -> None:
     """`util.py` becomes `helpers.py`. The old file is gone from the disk, and its text is the
     one of the trusted commit. Every import names the new file, also as a module, and no name
-    means anything else. With one character changed in `quote`, only that function did not
+    means anything else. With one word taken out of `quote`, only that function did not
     move, and the module is another one."""
     session, _rec = await session_in("moved_functions", repo, monkeypatch)
     session.checkouts.refresh()

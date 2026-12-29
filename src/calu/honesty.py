@@ -1597,11 +1597,11 @@ class IgnoredFiles:
         Returns:
             The absolute paths of the checkout's index, the repository's `info/exclude` and
             the user's ignore file. Without `core.excludesFile` the last is `git/ignore` in
-            `$XDG_CONFIG_HOME`, or in `~/.config`, of this process. As root, git runs as the
-            project's user with a reduced environment, so that file can differ from the one
-            git reads; the path names this process's file, not git's. When `root` is a
-            directory below the top of its working tree, the list also holds the
-            `.gitignore` of every directory above `root` up to that top.
+            `$XDG_CONFIG_HOME`, or in `~/.config` if that variable is unset or empty. While
+            calu works for another user (`asuser.active`), it is `.config/git/ignore` in that
+            user's home, whatever `$XDG_CONFIG_HOME` says, because git then runs without
+            calu's variable. When `root` is a directory below the top of its working tree, the
+            list also holds the `.gitignore` of every directory above `root` up to that top.
 
         Raises:
             GitError: If git could not be asked, or `root` is in no repository.

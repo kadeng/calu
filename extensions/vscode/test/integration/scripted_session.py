@@ -51,16 +51,20 @@ TURNS = [
 
 
 def settings(workspace: Path) -> ProjectSettings:
-    """Build the settings a fresh `calu setup` stores, for a session without a database.
+    """Build the settings of the scripted session, which has no database.
+
+    They are those a fresh `calu setup` stores, except for two fields of the configuration.
 
     Args:
         workspace: The project directory (the rules are relative to it).
 
     Returns:
         The enabled built-in checkers (version 1, model "test:model"; the fake checkers
-        answer for them), the recommended rules and the default configuration, except that
-        the decoy files are off (`built_in_rules.decoys`): the session writes nothing into
-        the workspace or the home directory of whoever runs the tests.
+        answer for them), the recommended rules and the default configuration with two changes.
+        `built_in_rules.decoys` is off, so the session writes no decoy files into the workspace
+        or the home directory of whoever runs the tests. `human_diffs.enabled` is on, so a
+        save in the attached editor of a file that git tracks adds a diff below
+        `agent/human-diffs` in the workspace.
     """
     checkers = {
         name: CheckerDefinition(

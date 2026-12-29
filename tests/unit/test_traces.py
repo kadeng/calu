@@ -548,7 +548,8 @@ def test_the_trace_of_a_claude_session_is_found_by_its_marker(tmp_path: Path):
     ("text", "expected"),
     [
         ("id AKIAIOSFODNN7EXAMPLE end", "id [redacted: aws access key] end"),
-        ("ASIAABCDEFGHIJKLMNOP", "[redacted: aws access key]"),
+        # In two parts, so that GitHub's secret scanning does not report the made-up key.
+        ("ASIA" + "ABCDEFGHIJKLMNOP", "[redacted: aws access key]"),
         ("key sk-proj-abc123DEF456ghi789JKL0", "key [redacted: api key]"),
         ("sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWx", "[redacted: api key]"),
         ("ghp_" + "a1B2" * 9, "[redacted: github token]"),

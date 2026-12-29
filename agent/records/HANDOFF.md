@@ -24,8 +24,8 @@ has measured it on a phone. The same work fixed a crash of the app when the web 
 
 On 2026-12-28 the owner restored a session in the app's pane and did not see its earlier turns. One way to lose them is fixed: a connection that
 broke before the answer to `session.history` came, after which the pane reattached and did not ask again (`ChatHost.onAttached`). Whether this
-was the owner's case is not proven. The answer can take up to `BACKGROUND_TIMEOUT_S` (120 s), because `history` waits for all background work,
-an honesty review included (`_wait_quiet`). It needs only the storing of the last turn; that is not changed yet.
+was the owner's case is not proven. The answer could also take up to `BACKGROUND_TIMEOUT_S` (120 s), because `history` waited for all background
+work, an honesty review included. Since 2026-12-29 it waits only until the ended turns are stored (`events._wait_stored`).
 
 On 2026-12-29 the owner reported that the app's chat pane often needs "Restart bridge", and sometimes the password as well. Three causes are fixed
 (requirement 161, D398): the app closed a slow connection as dead, the pane never reconnected by itself, and it took the 502 of the app's proxy
@@ -62,7 +62,9 @@ ran. Migration 0022 adds two indexes only, so calu works without it and is slowe
    waits for the user's next message. And should a test get a mark because a function it calls now writes a file (E9; the rule as written)?
 4. The app's first SSH key is still in `authorized_keys` on this machine, beside the present one. Remove the old line? Restrict the new one to
    `calu ide`? Then the app has no terminal. Change nothing there without an answer.
-5. GitHub's secret scanning reports a made-up AWS key of the tests (alert 1). The owner closes it, or says how.
+5. Whether calu should stop judging units again that only share a name with a changed one: on 2026-12-29 a new docstring of `report` in
+   `test-scenarios/codalu/unknown_sites` had functions named `report` judged in separate projects below `lib/codalu/test-scenarios`. Some
+   examples there are dishonest on purpose (`documented_callback_protocol`, `functor_in_constructor`): leave them as they are.
 
 Not for this release: the ChatGPT login (Q37); the rest of the dev containers (requirement 148). On hold until the owner says so: folding "edits" and "units" (D359). No PyPI package (D380).
 

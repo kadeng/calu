@@ -679,6 +679,48 @@ async def test_a_finished_turn_replaces_the_row_of_its_start(tmp_path: Path):
     assert [t.index for t in (await store.load_history()).turns] == [1]
 
 
+async def test_the_history_waits_for_the_last_turn_and_for_no_other_background_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """An honesty review or a fold can take minutes, and a reopened chat showed nothing until
+    then. The storing of the turn that just ended is still waited for."""
+    session, rec, store = make_session(tmp_path, [[{"text": "done"}]])
+    storing, stored, others = anyio.Event(), anyio.Event(), anyio.Event()
+    save = store.save_turn
+
+    async def save_late(turn: TurnRecord) -> None:
+        if turn.ended_at is not None:
+            storing.set()
+            await stored.wait()
+        await save(turn)
+
+    monkeypatch.setattr(store, "save_turn", save_late)
+    monkeypatch.setattr(session.context, "needs_fold", lambda: True)
+    monkeypatch.setattr(session.context, "fold", others.wait)
+    answers: list[list[str]] = []
+
+    async def ask() -> None:
+        answers.append([turn.answer for turn in (await session.history()).turns])
+
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        events._spawn(session, others.wait)  # pyright: ignore[reportPrivateUsage]
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult)
+        with anyio.fail_after(5):
+            await storing.wait()
+            tg.start_soon(ask)
+            await anyio.sleep(0.2)
+            assert answers == [], "the last turn is not stored yet"
+            stored.set()
+            while not answers:
+                await anyio.sleep(0.01)
+        assert answers == [["done"]]
+        assert session._pending == 2, "the fold and the other task still run"  # pyright: ignore[reportPrivateUsage]
+        others.set()
+        await session.stop()
+
+
 async def test_inject_is_taken_in_during_turn(tmp_path: Path):
     session, rec, _ = make_session(
         tmp_path,

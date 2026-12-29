@@ -368,9 +368,10 @@ async def history(
     A turn is narrated and stored in a background task, so that neither delays Claude, and
     the `turn.result` event goes out before that task has finished. A client that reads the
     history as soon as a turn ends would otherwise see one turn too few. `calu attach` and
-    the ACP adapter do exactly that. This call therefore waits for the background work of
-    the running session first, for at most `BACKGROUND_TIMEOUT_S` seconds. After that it
-    answers with what the store holds, which may lack the last turn.
+    the ACP adapter do exactly that. This call therefore waits first until the ended turns are
+    stored (`events._wait_stored`), for at most `BACKGROUND_TIMEOUT_S` seconds. After that it
+    answers with what the store holds, which may lack the last turn. It waits for no other
+    background work, such as an honesty review.
 
     The turns can include ones that have not ended, with their inputs and prompt uuid only
     (`SessionHistoryResult`):
@@ -389,7 +390,7 @@ async def history(
         of the turns (empty if the transcript cannot be read); empty fields if the
         database cannot be read (the error is logged).
     """
-    await events._wait_quiet(session)
+    await events._wait_stored(session)
     try:
         result = await session.store.load_history(claude_session_id, limit)
     except Exception:

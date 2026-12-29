@@ -157,8 +157,10 @@ class TraceWriter:
             redactor: The redaction agent (stage 2), or None to run stage 1 only.
             narrate: Narrates a block of the narrated form that the session did not narrate;
                 None leaves such a block without its text (`NOT_NARRATED`).
-            report: Awaited with the file's path once it exists, and once with a sentence
-                when the trace cannot be written; None only logs both.
+            report: Awaited with a sentence for the user: with the file's path once the file
+                exists, when the trace cannot be written, and for the first block that is
+                withheld. The two problems are in calu's log as well; with None they are only
+                there, and the path is told nowhere.
             continues: (Claude session id, "resumed" or "forked") if this session continues
                 another conversation: `run` looks for that conversation's trace file and
                 names it in the header.

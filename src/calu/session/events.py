@@ -498,6 +498,9 @@ async def _on_turn_result(session: Session, event: TurnResult) -> None:
         session.context.current.narrated = session.narrator is not None
     turn = session.context.end_turn(event.result)
     if turn is not None and session._run_state.tg is not None:
+        if session._unstored == 0:
+            session._stored = anyio.Event()
+        session._unstored += 1
         _spawn(session, partial(_finish_turn, session), turn, outputs)
 
 
@@ -672,17 +675,28 @@ async def _finish_turn(session: Session, turn: TurnRecord, outputs: list[ClaudeO
 
     Folding waits for the narration, so the chat summary is made from the narrated answer.
 
+    Side effect: lowers `_unstored`, which `_on_turn_result` raised, and sets `_stored` when no
+    other ended turn is left to store. Both happen before the fold, so `_wait_stored` does not
+    wait for that.
+
     Args:
         session: The session.
         turn: The finished turn; its `answer_narration` is set if narration is on.
         outputs: The main agent's thinking and text after its last tool call.
     """
-    if session.narrator is not None and outputs:
-        turn.answer_narration = await _narrate_safely(session, outputs)
-    # Behind the row of the turn's start, which would otherwise replace this one when both
-    # waited for the database.
-    await session.recorder.attempt_later("storing a turn", partial(session.store.save_turn, turn))
-    await session.recorder.written()
+    try:
+        if session.narrator is not None and outputs:
+            turn.answer_narration = await _narrate_safely(session, outputs)
+        # Behind the row of the turn's start, which would otherwise replace this one when both
+        # waited for the database.
+        await session.recorder.attempt_later(
+            "storing a turn", partial(session.store.save_turn, turn)
+        )
+        await session.recorder.written()
+    finally:
+        session._unstored -= 1
+        if session._unstored <= 0:
+            session._stored.set()
     if session.context.needs_fold():
         await _fold(session)
 
@@ -863,6 +877,25 @@ async def _wait_quiet(session: Session) -> None:
             await session._quiet.wait()
         if not session._quiet.is_set():
             log.warning("%d background tasks did not finish in time", session._pending)
+    with anyio.move_on_after(QUEUED_WRITES_S):
+        await session.recorder.written()
+
+
+async def _wait_stored(session: Session) -> None:
+    """Wait until every ended turn is stored, and then briefly for the queued writes.
+
+    Unlike `_wait_quiet` it does not wait for other background tasks, such as an honesty review
+    or a fold, which can take minutes and change nothing in the history. It waits up to
+    `BACKGROUND_TIMEOUT_S` seconds for the turns (their narration comes before the storing) and
+    up to `QUEUED_WRITES_S` for the writes of `Recorder.attempt_later`.
+
+    Args:
+        session: The session.
+    """
+    with anyio.move_on_after(BACKGROUND_TIMEOUT_S):
+        await session._stored.wait()
+    if not session._stored.is_set():
+        log.warning("%d ended turns were not stored in time", session._unstored)
     with anyio.move_on_after(QUEUED_WRITES_S):
         await session.recorder.written()
 

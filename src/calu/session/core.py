@@ -585,6 +585,11 @@ class Session:
         self._folding = False  # a fold of `_fold_if_due` runs (D272)
         self._quiet = anyio.Event()
         self._quiet.set()
+        self._unstored = 0
+        """How many ended turns are not stored yet (`events._finish_turn`)."""
+        self._stored = anyio.Event()
+        """Set while `_unstored` is 0; `session.history` waits for it (`events._wait_stored`)."""
+        self._stored.set()
         self._queue_ids = itertools.count(1)
         self._login_hint_sent = False
         self.traces: TraceWriter | None = None
