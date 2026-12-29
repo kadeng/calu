@@ -293,6 +293,10 @@ class Session:
         self._honesty_heads: dict[Path, str | None] = {}
         """Checkout root -> the HEAD its baseline was last looked up for; a different HEAD, or
         a checkout not looked up yet, looks the baselines up again."""
+        self._user_trusted_seen: set[str] = set()
+        """Commit ids this session has already seen certified with source "user". Kept across
+        failed database reads and HEAD switches, so only a new person-made certification of
+        the current HEAD clears marks (`calu.session.honesty_gate._refresh_trust`)."""
         self._heads_settled: dict[Path, str] = {}
         """Checkout root -> the HEAD whose moves the settled contents account for
         (`_settle_moves`). A HEAD that differs at the next look moved."""

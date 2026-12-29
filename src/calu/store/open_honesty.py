@@ -120,22 +120,3 @@ async def change(
         ),
     )
     return sorted(int(row[0]) for row in rows)
-
-
-async def clear_checkout(db: Db, checkout: str) -> int:
-    """Delete every stored open mark and unit to judge again of a checkout.
-
-    For `calu honesty trust` when a person certifies the HEAD of a clean git checkout.
-
-    Args:
-        db: A connection that may change `open_honesty`.
-        checkout: "<host name>:<root directory>".
-
-    Returns:
-        How many rows were deleted.
-
-    Raises:
-        psycopg.Error: On database errors.
-    """
-    rows = await db.all("DELETE FROM open_honesty WHERE checkout = %s RETURNING id", (checkout,))
-    return len(rows)

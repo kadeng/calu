@@ -3476,6 +3476,13 @@ calu honesty prune --days 90       # removes check and review records older than
   person types them in a terminal of their own. `prune` never removes a person's records.
 - `/trust` in the full-screen client asks before it certifies, and certifies only when you
   answer `y`.
+- When you certify the current `HEAD` of a clean git checkout (no modified, staged, deleted or
+  untracked files outside calu's own excluded paths), Calu closes open dishonest marks and
+  clears "To judge again" units on the files recorded in that commit, and removes those rows
+  from the database. Marks on files outside that commit (such as a watched git-ignored file)
+  stay, and trusting a dirty checkout or an older commit clears no marks. On the command line
+  (`calu honesty trust`), stored marks are cleared only when the command records a new or
+  upgraded `user` certification.
 - When you clear the last open mark of a file by hand, Calu treats that as your decision that
   the file's present content is honest. Calu certifies that content with the source `user`, so
   that a later session does not mark the same code again (`calu honesty untrust --file PATH`
@@ -3499,11 +3506,15 @@ Every trusted commit and every stored file content records its source:
   has judged it. With `user`, only a person's certification counts and Calu starts no review by
   itself.
 - Raising the setting deletes nothing; lowering it makes the weaker records count again.
-- When a plain `git commit` is made in a clean state, the session certifies the new commit, and
-  that commit becomes the new baseline. The certification gets the weakest source among the
-  verifications of the committed content (`check` or `review`, never `user`).
-- Other commands that move `HEAD` (merge, rebase, cherry-pick) are not certified. Calu looks
-  the baseline up again after them.
+- When a new commit is made on top of a trusted baseline while the checkout is in a clean
+  honesty state (whether through a plain `git commit` in the session or a plain commit or
+  `--amend` made outside it, such as in a terminal), the session carries trust forward to the
+  new commit and makes it the new baseline. The certification gets the weakest source among
+  the verifications of the committed content (`check` or `review`, never `user`). Commits
+  with open marks, pending "To judge again" units or unverified text files are not certified;
+  non-text binary files are skipped just as `unreviewed` skips them.
+- Other commands that move `HEAD` (merge, rebase, cherry-pick, checkout) are not certified.
+  Calu looks the baseline up again after them.
 
 ### The honesty rules
 

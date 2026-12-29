@@ -1254,6 +1254,29 @@ def is_clean_checkout(
     return True
 
 
+def committed_paths(root: Path, commit_id: str) -> set[str] | None:
+    """List the file paths recorded in a commit, relative to the checkout's top directory.
+
+    Args:
+        root: Any directory inside the checkout.
+        commit_id: Full commit id.
+
+    Returns:
+        The set of forward-slash paths relative to the checkout's top directory, or None if
+        `commit_id` is not a full commit id or git fails.
+    """
+    if not HEAD_ID.fullmatch(commit_id):
+        return None
+    try:
+        top = Path(
+            os.fsdecode(run_git(root, ["rev-parse", "--show-toplevel"])).rstrip("\n")
+        ).resolve()
+        output = run_git(top, ["ls-tree", "-r", "-z", "--full-tree", "--name-only", commit_id])
+    except GitError:
+        return None
+    return {os.fsdecode(entry) for entry in output.split(b"\0") if entry}
+
+
 def _open_regular(path: Path) -> tuple[int, os.stat_result] | None:
     """Open a regular file for reading without waiting and without following a link.
 

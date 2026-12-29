@@ -38,6 +38,7 @@ from calu.honesty import (
     MarkChanges,
     combine_snapshots,
     commits_only,
+    committed_paths,
     find_baseline,
     is_clean_checkout,
     mark_place,
@@ -584,14 +585,17 @@ async def _refresh_trust(session: Session) -> None:
     checkout's HEAD is another commit than at the last look, a checkout is new, a move
     of HEAD is not settled yet (`_heads_settled`), or `_trust_stale` is set. If the
     database cannot be asked, the states have no baseline and no stored trust until a
-    later look succeeds, and a warning is logged. When a checkout whose baseline was
-    already known gets a new person-made certification ("user") of its current HEAD, its
-    moved entries are released and, if the git checkout is clean at HEAD, its open marks,
-    units to judge again and settled contents on tracked files are cleared
-    (`HonestyState.trust_clean_checkout`) and persisted (`_keep_open`). After that,
-    `_settle_moves` carries honesty forward for clean plain-commit moves and gives files
-    changed by other moves of HEAD their earlier content as settled content. If a step
-    waits for a certified commit then, a background task looks whether it has one now
+    later look succeeds, and a warning is logged. When a checkout stays at the same HEAD
+    as the previous lookup and that HEAD newly receives a person-made certification
+    ("user") that this session has not seen before (`_user_trusted_seen`), its moved
+    entries are released and, if the git checkout is clean at HEAD, its open marks, units
+    to judge again and settled contents on tracked files are cleared
+    (`HonestyState.trust_clean_checkout`) and persisted (`_keep_open`).
+    `_user_trusted_seen` is kept across failed database reads and HEAD switches, so
+    transient read errors or checking out another commit and back never clear marks. After
+    that, `_settle_moves` carries honesty forward for clean plain-commit moves and gives
+    files changed by other moves of HEAD their earlier content as settled content. If a
+    step waits for a certified commit then, a background task looks whether it has one now
     (`_send_back_certified`). The caller holds `_honesty_lock`.
 
     The payload of a `trust_changed` notification does not limit the read: every
@@ -659,8 +663,7 @@ async def _refresh_trust(session: Session) -> None:
             ),
         )
         return
-    previous_baselines = {root: state.baseline for root, state in states.items()}
-    known_roots = set(session._honesty_heads)
+    previous_heads = dict(session._honesty_heads)
     for root, state in states.items():
         state.baseline = baselines[root]
         state.has_commit = heads[root] is not None
@@ -670,18 +673,15 @@ async def _refresh_trust(session: Session) -> None:
     cleared_any = False
     for root, state in states.items():
         head = heads[root]
+        if head is None:
+            continue
         new_base = state.baseline
-        old_base = previous_baselines[root]
-        if (
-            root in known_roots
-            and head is not None
-            and new_base is not None
-            and new_base.commit_id == head
-            and new_base.source == "user"
-            and not (
-                old_base is not None and old_base.commit_id == head and old_base.source == "user"
-            )
-        ):
+        if new_base is not None and new_base.commit_id == head and new_base.source == "user":
+            if head in session._user_trusted_seen:
+                continue
+            session._user_trusted_seen.add(head)
+            if previous_heads.get(root) != head:
+                continue
             await anyio.to_thread.run_sync(state.release_moved)
             closed_marks, cleared_recheck = await anyio.to_thread.run_sync(
                 state.trust_clean_checkout, head, "user (trusted commit)"
@@ -698,6 +698,8 @@ async def _refresh_trust(session: Session) -> None:
                         ),
                     ),
                 )
+        else:
+            session._user_trusted_seen.discard(head)
     if cleared_any:
         await _keep_open(session)
     await _settle_moves(session, states, heads)
@@ -1001,12 +1003,14 @@ async def _release_moves(
       `open_honesty` (`_keep_open`).
 
     When `checkout_root` names a checkout outside the honesty scope whose git working tree
-    and index are clean at `commit_id`, any stored `open_honesty` rows for that checkout
-    are deleted without adding the checkout to the honesty scope.
+    and index are clean at `commit_id`, stored `open_honesty` rows for files recorded in
+    `commit_id` are deleted without adding the checkout to the honesty scope; rows for
+    files not in `commit_id` stay.
 
-    Side effects: those above; reads each checkout's HEAD and git status; may load and
-    update `open_honesty` in the database; emits a `log` event when marks or units to
-    judge again are cleared. Takes `_honesty_lock`.
+    Side effects: those above; records `commit_id` in `_user_trusted_seen`; reads each
+    checkout's HEAD, git status and committed tree; may load and update `open_honesty` in
+    the database; emits a `log` event when marks or units to judge again are cleared.
+    Takes `_honesty_lock`.
 
     Args:
         session: The session.
@@ -1015,6 +1019,7 @@ async def _release_moves(
         checkout_root: The root of the checkout where the commit was resolved, if known.
     """
     async with session._honesty_lock:
+        session._user_trusted_seen.add(commit_id)
         with session._states_guard:
             states = dict(session._states)
         try:
@@ -1045,16 +1050,26 @@ async def _release_moves(
         await _keep_open(session)
         if checkout_root is not None and checkout_root not in states:
             clean = await anyio.to_thread.run_sync(is_clean_checkout, checkout_root, commit_id)
-            if clean:
+            tracked = (
+                await anyio.to_thread.run_sync(committed_paths, checkout_root, commit_id)
+                if clean
+                else None
+            )
+            if tracked is not None:
                 name = _checkout_name(checkout_root)
                 stored = await session.recorder.attempt_value(
                     "reading open honesty marks of a trusted checkout",
                     session.store.open_honesty(name),
                 )
-                if stored:
+                to_delete = (
+                    [row_id for row_id, item in stored.items() if item.path in tracked]
+                    if stored
+                    else []
+                )
+                if to_delete:
                     await session.recorder.attempt(
                         "clearing open honesty marks of a trusted checkout",
-                        session.store.change_open_honesty(name, [], list(stored)),
+                        session.store.change_open_honesty(name, [], to_delete),
                     )
 
 

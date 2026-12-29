@@ -340,30 +340,159 @@ async def test_external_trust_of_clean_checkout_clears_marks_without_wiping_manu
         await session.stop()
 
 
-async def test_trust_of_clean_worktree_outside_scope_clears_its_stored_open_items(
+async def test_manual_mark_survives_failed_read_and_head_switches(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A mark set by hand on a user-trusted clean HEAD must stay open across:
+
+    1. one failed read of the stored trust followed by a good read;
+    2. checking out an untrusted parent commit and switching back to HEAD;
+    3. checking out a commit certified with source 'review' and switching back to HEAD.
+    """
+    parent = git(repo, "rev-parse", "HEAD")
+    (repo / "README").write_text("# second\n", encoding="utf-8")
+    git(repo, "commit", "-q", "-am", "second")
+    reviewed = git(repo, "rev-parse", "HEAD")
+    (repo / "README").write_text("# third\n", encoding="utf-8")
+    git(repo, "commit", "-q", "-am", "third")
+    main_head = git(repo, "rev-parse", "HEAD")
+
+    session, _rec, store = await session_on(repo, [[]], trusted=False)
+    await store.certify_commit(
+        main_head, git(repo, "rev-parse", f"{main_head}^{{tree}}"), "user", "op"
+    )
+    await store.certify_commit(
+        reviewed, git(repo, "rev-parse", f"{reviewed}^{{tree}}"), "review", "calu review"
+    )
+
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        assert (await session.honesty_snapshot()).clean
+        await session.mark_by_hand("README", "", "wrong", "tester")
+        assert [m.path for m in session.honesty.open_marks] == ["README"]
+
+        # 1. One failed read of stored trust, then a good read: mark stays.
+        real_read = store.trusted_among
+
+        async def fail_once(commits: Any, trees: Any) -> Any:
+            raise ConnectionError("transient db error")
+
+        monkeypatch.setattr(store, "trusted_among", fail_once)
+        session.trust_changed()
+        assert (await session.honesty_snapshot()).baseline is None
+        monkeypatch.setattr(store, "trusted_among", real_read)
+        snap = await session.honesty_snapshot()
+        assert snap.baseline is not None and snap.baseline.commit_id == main_head
+        assert [m.path for m in session.honesty.open_marks] == ["README"]
+
+        # 2. Switch to untrusted parent and back to HEAD: mark stays.
+        git(repo, "checkout", "-q", parent)
+        assert (await session.honesty_snapshot()).baseline is None
+        git(repo, "checkout", "-q", "main")
+        snap = await session.honesty_snapshot()
+        assert snap.baseline is not None and snap.baseline.commit_id == main_head
+        assert [m.path for m in session.honesty.open_marks] == ["README"]
+
+        # 3. Switch to review-trusted commit and back to HEAD: mark stays.
+        git(repo, "checkout", "-q", reviewed)
+        snap = await session.honesty_snapshot()
+        assert snap.baseline is not None and snap.baseline.source == "review"
+        git(repo, "checkout", "-q", "main")
+        snap = await session.honesty_snapshot()
+        assert snap.baseline is not None and snap.baseline.commit_id == main_head
+        assert [m.path for m in session.honesty.open_marks] == ["README"]
+        await session.stop()
+
+
+async def test_trust_of_clean_worktree_outside_scope_clears_only_committed_open_items(
     repo: Path,
 ) -> None:
-    """`/trust <worktree> HEAD` on a clean worktree outside the honesty scope deletes that
-    worktree's stored `open_honesty` rows without adding the worktree to the scope."""
+    """`/trust <worktree> HEAD` on a clean worktree outside the honesty scope deletes stored
+    `open_honesty` rows for files recorded in `HEAD` without adding the worktree to the scope,
+    while keeping rows for watched files not in the commit."""
     import socket
 
     tree = (repo / ".claude" / "worktrees" / "b").resolve()
     git(repo, "worktree", "add", "-q", str(tree), "-b", "b")
     session, _rec, store = await session_after(repo)
     checkout_key = f"{socket.gethostname()}:{tree}"
+    ignored_item = OpenItem(
+        "build/gen.py", "", "ignored mark", "checker", "2026-12-24T10:00:00+00:00"
+    )
     await store.change_open_honesty(
         checkout_key,
         [
             OpenItem("src/parser.py", "fields", "wrong", "checker", "2026-12-24T10:00:00+00:00"),
             OpenItem("README", "", cause="src/parser.py:fields", before="old", after="new"),
+            ignored_item,
         ],
         [],
     )
-    assert len(await store.open_honesty(checkout_key)) == 2
+    assert len(await store.open_honesty(checkout_key)) == 3
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         assert tree not in session._states  # pyright: ignore[reportPrivateUsage]
         await session.trust("HEAD", client="tester", checkout="b")
-        assert await store.open_honesty(checkout_key) == {}
+        assert list((await store.open_honesty(checkout_key)).values()) == [ignored_item]
         assert tree not in session._states  # pyright: ignore[reportPrivateUsage]
         await session.stop()
+
+
+def test_cli_honesty_trust_clears_only_committed_open_items_on_new_certification(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`calu honesty trust` deletes `open_honesty` rows only for files in the commit, and only
+    when recording a new or upgraded `user` certification (never when already trusted)."""
+    import argparse
+    import socket
+    from typing import cast
+
+    from calu import cli
+    from calu.credentials import CredentialStore
+    from calu.store import open_honesty, trust
+
+    checkout_key = f"{socket.gethostname()}:{repo.resolve()}"
+    stored: dict[int, OpenItem] = {
+        1: OpenItem("src/parser.py", "fields", "wrong", "checker", "2026-12-24T10:00:00+00:00"),
+        2: OpenItem("README", "", cause="src/parser.py:fields", before="old", after="new"),
+        3: OpenItem("build/gen.py", "", "ignored mark", "checker", "2026-12-24T10:00:00+00:00"),
+    }
+    added_next = [False]
+
+    async def fake_certify_commit(*_args: Any, **_kwargs: Any) -> bool:
+        return added_next[0]
+
+    async def fake_load(_db: Any, checkout: str) -> dict[int, OpenItem]:
+        assert checkout == checkout_key
+        return dict(stored)
+
+    async def fake_change(
+        _db: Any, checkout: str, added: Any, settled: Any, *_args: Any
+    ) -> list[int]:
+        assert checkout == checkout_key and list(added) == []
+        for row_id in settled:
+            stored.pop(row_id, None)
+        return []
+
+    def fake_herd(_store: Any, work: Any) -> None:
+        anyio.run(work, None)
+
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("CALU_INSIDE_SESSION", raising=False)
+    monkeypatch.setattr(trust, "certify_commit", fake_certify_commit)
+    monkeypatch.setattr(open_honesty, "load", fake_load)
+    monkeypatch.setattr(open_honesty, "change", fake_change)
+    monkeypatch.setattr(cli, "_herd_command", fake_herd)
+
+    args = argparse.Namespace(action="trust", target="HEAD", file=None, note="", all=False)
+    fake_store = cast(CredentialStore, object())
+
+    # Already trusted by a user (`added=False`): open_honesty is untouched.
+    added_next[0] = False
+    cli._honesty_trust(args, fake_store)  # pyright: ignore[reportPrivateUsage]
+    assert set(stored) == {1, 2, 3}
+
+    # New/upgraded certification (`added=True`): committed rows cleared, ignored row kept.
+    added_next[0] = True
+    cli._honesty_trust(args, fake_store)  # pyright: ignore[reportPrivateUsage]
+    assert set(stored) == {3}
