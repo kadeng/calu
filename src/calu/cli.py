@@ -123,7 +123,7 @@ from calu.db import Db, EarlierSchema, LoginRefused, migrate, renumber
 from calu.db import local as local_db
 from calu.db import place as db_place
 from calu.db import rds as rds_auth
-from calu.db.connection import open_stored
+from calu.db.connection import older_schema_hint, open_stored
 from calu.db.target import (
     DockerBlock,
     PasswordAuth,
@@ -9718,11 +9718,14 @@ def _error_text(exc: Exception) -> str:
         For a wrong password of a stored credential, a sentence that names the credential
         (the exception itself carries only the credential's name); for a password the
         database refused, the server's own sentence once; for a `CliError` or an `AdminError` its
-        message; for a text where the database expects an id, a sentence that says so; else
-        "<type name>: <message>".
+        message; for a text where the database expects an id, a sentence that says so; for a
+        table, a column or a function the database lacks, the advice to migrate it
+        (`older_schema_hint`); else "<type name>: <message>".
     """
     if isinstance(exc, CliError | admin.AdminError):
         return str(exc)  # written for the user; the type name would only be noise
+    if hint := older_schema_hint(exc):
+        return hint
     if isinstance(exc, psycopg.errors.InvalidTextRepresentation) and "uuid" in str(exc):
         given = re.search(r'"([^"]*)"', str(exc))
         what = repr(given.group(1)) if given else "that"
@@ -9756,8 +9759,10 @@ def _logged(
       `os.environ` (`load_secrets`).
     - Runs the command's handler, with all of its side effects.
     - Writes an unexpected error to the log file with its traceback, and to stderr as one
-      line. A reported error (`CliError`, `CredentialError`) goes to the log file and to
-      stderr as one line, without a traceback. Ctrl-C ends the command with one line, too.
+      line. For a table, column or function the database lacks, that line is the advice to
+      migrate it (`older_schema_hint`). A reported error (`CliError`, `CredentialError`) goes
+      to the log file and to stderr as one line, without a traceback. Ctrl-C ends the command
+      with one line, too.
 
     Args:
         name: The command's name, which names the log file.
@@ -9792,6 +9797,7 @@ def _logged(
     except Exception as exc:
         # At INFO: the traceback goes to the file only; stderr gets the line below.
         _log.info("calu %s ended with an error", name, exc_info=True)
-        print(f"calu: {logfile.describe(exc)}{where}", file=sys.stderr)
+        text = older_schema_hint(logfile.innermost(exc)) or logfile.describe(exc)
+        print(f"calu: {text}{where}", file=sys.stderr)
         return 1
     return 0

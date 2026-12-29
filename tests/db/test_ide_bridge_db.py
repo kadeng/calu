@@ -22,7 +22,7 @@ from calu.ide import database as ide_database
 from calu.ide.access import Access
 from calu.store import DatabaseSessionStore, SessionIdentity
 from tests.db.test_run import prepare
-from tests.db.test_serve import owner_db, serving
+from tests.db.test_serve import back_to_schema_22, owner_db, serving
 from tests.unit.ide_helpers import Editor, Failed, bridged
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
@@ -36,6 +36,18 @@ def own_runtime_directory(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     with tempfile.TemporaryDirectory(prefix="calu-ide-") as directory:
         monkeypatch.setenv("XDG_RUNTIME_DIR", directory)
         yield Path(directory)
+
+
+async def test_the_bridge_says_that_an_older_database_has_to_be_migrated(
+    db_url: str, tmp_path: Path, store: CredentialStore
+):
+    """The editors and the phone show this sentence, not the name of a missing column."""
+    store.save("user", await prepare(db_url, tmp_path), None)
+    await back_to_schema_22(db_url)
+    async with bridged(tmp_path, store) as editor:
+        with pytest.raises(Failed, match="run `calu db migrate`") as refused:
+            await editor.request("ide.sessions")
+    assert "conversation_id" not in refused.value.message
 
 
 async def test_the_bridge_keeps_its_connection_between_requests(

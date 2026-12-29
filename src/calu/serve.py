@@ -54,6 +54,7 @@ from calu import asuser, herd, keys, projects_dir, servers, session_requests
 from calu.arc.store import DatabaseArcStore
 from calu.credentials import wipe
 from calu.db import SESSION_REQUESTED, ConnectionSource, Db, Dirty, LoginRefused, Notifier
+from calu.db.connection import OlderSchema, require_usable_schema
 from calu.harness import registry as harness_registry
 from calu.harness.api import Harness
 from calu.launch import RunAs
@@ -266,11 +267,14 @@ class Server:
         Raises:
             psycopg.Error: If the database cannot be reached at the start or refuses the
                 user login (then or later: a refused login ends the server).
+            OlderSchema: If the database has to be migrated first (`require_usable_schema`).
             RelayPortTaken: If the relay cannot be bound at the start: the port named with
                 `--relay-port`, or every port of the derived range (`_start_up`).
         """
-        db = Db(await self.source.open(), source=self.source)
+        conn = await self.source.open()
+        db = Db(conn, source=self.source)
         try:
+            await require_usable_schema(conn)
             notifier = Notifier(await self.source.open(), source=self.source)
             try:
                 await self._serve(db, notifier)
@@ -1226,8 +1230,8 @@ async def serve(
             for none. Every session of this server uses the keys loaded at its start.
 
     Returns:
-        0 after a stop by signal; 1 if the database refused the user login for good, or the
-        relay cannot be bound (`RelayPortTaken`).
+        0 after a stop by signal; 1 if the database refused the user login for good or has to
+        be migrated first (`OlderSchema`), or the relay cannot be bound (`RelayPortTaken`).
 
     Raises:
         psycopg.Error: If the database cannot be reached at the start.
@@ -1266,7 +1270,7 @@ async def serve(
                 error=True,
             )
             code = 1
-        except RelayPortTaken as exc:
+        except (RelayPortTaken, OlderSchema) as exc:
             say(f"calu: {exc}", error=True)
             code = 1
         tg.cancel_scope.cancel()

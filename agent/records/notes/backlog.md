@@ -108,6 +108,8 @@ From `test-plan.md` CC; none of them blocks anything. The ids are those of the t
   lock screen of the phone stays in the list after an unlock until the next change.
 - **Reviews**: a honesty review can start while the agent is still editing (E7). A unit with an open mark is judged again although it did
   not change (E8). The line client does not notice that its session was resumed elsewhere (E11).
+- **PyCharm**: `RealBridgeSyncTest` ("a full sync both ways", `many/f001.txt` missing) failed once on 2026-12-29 while the database tests ran, and passed
+  three times alone. `extensions/jetbrains/gradlew` has no executable bit in git, but the README calls `./gradlew`.
 
 ## Asked for by the owner, not scheduled
 

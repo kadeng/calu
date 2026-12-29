@@ -4,6 +4,7 @@ import types
 from pathlib import Path
 from typing import Any
 
+import psycopg
 import pytest
 
 from calu import cli, logins
@@ -585,6 +586,14 @@ def test_a_password_the_database_refuses_is_said_once(capsys: pytest.CaptureFixt
     )
     other = cli.LoginRefused("FATAL:  database gone", "3D000")
     assert cli._error_text(other) == "LoginRefused: FATAL:  database gone"
+
+
+def test_a_missing_column_is_the_advice_to_migrate_and_other_errors_stay() -> None:
+    missing = psycopg.errors.UndefinedColumn('column "conversation_id" does not exist')
+    assert "run `calu db migrate`" in cli._error_text(missing)
+    assert "conversation_id" not in cli._error_text(missing)
+    broken = psycopg.errors.CheckViolation("a check failed")
+    assert cli._error_text(broken) == "CheckViolation: a check failed"
 
 
 # ------------------------------------------------------------------ which database is changed

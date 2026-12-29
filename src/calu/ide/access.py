@@ -47,7 +47,7 @@ from calu import admin, logins
 from calu.acp.peer import RpcError
 from calu.credentials import CredentialError, CredentialStore, WrongPassword, wipe
 from calu.db import place as db_place
-from calu.db.connection import ConnectionSource, Db, open_stored
+from calu.db.connection import ConnectionSource, Db, older_schema_hint, open_stored
 from calu.db.kept import KeptConnection
 from calu.db.target import PasswordAuth, Target, TargetError
 from calu.setup import is_user_password, user_login
@@ -524,8 +524,9 @@ class Access:
             NeedsPassword: If the database refuses a typed password (`calu.logins.refused`,
                 which calls a blank one blank).
             RpcError: `NO_DATABASE` if the database cannot be reached, refuses a stored
-                login (`calu.logins.outdated`), refuses a statement or does not answer one in
-                time (`work` raised `TimeoutError`, as `Db` does); `INVALID_PARAMS` if `work`
+                login (`calu.logins.outdated`), has to be migrated first
+                (`older_schema_hint`), refuses a statement or does not answer one in time
+                (`work` raised `TimeoutError`, as `Db` does); `INVALID_PARAMS` if `work`
                 raised `admin.AdminError`.
         """
 
@@ -578,7 +579,8 @@ class Access:
             ) from error
         except psycopg.Error as error:
             log.info("a database request failed", exc_info=True)
-            raise RpcError(NO_DATABASE, f"the database refused: {_first_line(error)}") from error
+            text = older_schema_hint(error) or f"the database refused: {_first_line(error)}"
+            raise RpcError(NO_DATABASE, text) from error
 
 
 def _first_line(error: Exception) -> str:

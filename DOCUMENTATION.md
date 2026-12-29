@@ -6430,6 +6430,13 @@ calu db migrate               # new schema versions (`calu setup` applies them t
 - **Stop the running sessions before a migration.** A migration has changed how a session
   proves its identity to the database. A session that runs across such a migration loses
   access to its rows and stops.
+- **`calu serve` does not start on a database that is too old for it.** It names `calu db migrate`
+  and ends, and so do the other commands and the editors when they need the database. A
+  migration that only adds something, such as an index, can wait.
+- **Upgrade the VSCode extension, the PyCharm plugin and the Android app too** when you come from a
+  version before 2026-12-30. They call the id of a conversation by another name since then.
+  An older one still shows sessions and chats, but Calu refuses to continue or fork a
+  conversation for it.
 - `calu setup` run again applies new migrations and keeps the logins. `calu setup
   --set-password` changes the user password; a running `calu serve` then needs a restart.
 - **A database set up before 2026-11-24** was built by migrations that Calu no longer ships

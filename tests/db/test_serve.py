@@ -18,6 +18,7 @@ import pytest
 from calu import herd, session_requests
 from calu.credentials import CredentialStore
 from calu.db import ConnectionSource, Db, connect
+from calu.db.connection import OlderSchema
 from calu.harness.adapters.fake.harness import FakeHarness
 from calu.protocol.client import connect as connect_client
 from calu.serve import ServeOptions, Server, os_user
@@ -90,6 +91,44 @@ async def owner_db(db_url: str) -> AsyncGenerator[Db]:
         yield Db(conn)
     finally:
         await conn.close()
+
+
+async def back_to_schema_22(db_url: str) -> None:
+    """Give a migrated database the column names it had before migration 0023.
+
+    Args:
+        db_url: The owner login.
+    """
+    async with owner_db(db_url) as owner:
+        for table in ("sessions", "session_requests"):
+            await owner.execute(
+                f"ALTER TABLE {table} RENAME COLUMN conversation_id TO claude_session_id"
+            )
+        await owner.execute("DELETE FROM schema_migrations WHERE version >= 23")
+
+
+async def test_a_server_refuses_a_database_that_has_to_be_migrated_first(
+    db_url: str, tmp_path: Path
+):
+    """It would otherwise run and start no session, with a database error at every look."""
+    session_url = await prepare(db_url, tmp_path)
+    await back_to_schema_22(db_url)
+    server = Server(ConnectionSource(session_url), set(), ServeOptions(relay_port=0))
+    with pytest.raises(OlderSchema, match="calu db migrate"), anyio.fail_after(20):
+        await server.run()
+    async with owner_db(db_url) as owner:
+        assert await owner.all("SELECT id FROM servers") == [], "it recorded no server"
+
+
+async def test_a_server_starts_without_a_migration_that_only_adds_something(
+    db_url: str, tmp_path: Path
+):
+    """Migration 0022 adds two indexes. A database without them is slower and works."""
+    session_url = await prepare(db_url, tmp_path)
+    async with owner_db(db_url) as owner:
+        await owner.execute("DELETE FROM schema_migrations WHERE version = 22")
+    async with serving(session_url) as server:
+        assert server.server_id is not None
 
 
 def request(directory: Path, **fields) -> SessionRequest:

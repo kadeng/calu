@@ -576,6 +576,61 @@ NEWER_SCHEMA = (
 """The message of `NewerSchema`."""
 
 
+OLDEST_USABLE_SCHEMA = 23
+"""The last migration without which this calu does not work: 0023 renamed a column that most
+queries name. Raise it with a migration that changes what the code already uses, and not with one
+that only adds something: a server would refuse to start for no reason."""
+
+OLDER_SCHEMA = (
+    "this database is older than this calu. End the running sessions, run `calu db migrate` "
+    "(`sudo calu db migrate` if calu was set up as root), and try again. The migration keeps "
+    "the data"
+)
+"""The message of `OlderSchema`, and what `older_schema_hint` returns."""
+
+
+class OlderSchema(Exception):
+    """The database lacks migration `OLDEST_USABLE_SCHEMA`; the message says what to do."""
+
+
+async def require_usable_schema(conn: psycopg.AsyncConnection) -> None:
+    """Refuse a database that this calu cannot work with yet.
+
+    Args:
+        conn: An open connection, with the user login or the owner's.
+
+    Raises:
+        OlderSchema: If migration `OLDEST_USABLE_SCHEMA` is not applied. Also if the login is
+            not allowed to read the list of applied migrations, because migration 0019, which
+            allows it, is then missing too.
+        psycopg.Error: On other database errors.
+    """
+    try:
+        applied = await applied_versions(conn)
+    except psycopg.errors.InsufficientPrivilege as exc:
+        raise OlderSchema(OLDER_SCHEMA) from exc
+    if OLDEST_USABLE_SCHEMA not in applied:
+        raise OlderSchema(OLDER_SCHEMA)
+
+
+def older_schema_hint(error: BaseException) -> str:
+    """Say what to do about a database error that an older schema causes.
+
+    Args:
+        error: The error of a query.
+
+    Returns:
+        `OLDER_SCHEMA` if the query named a table, a column or a function the database does not
+        have; "" for every other error.
+    """
+    missing = (
+        psycopg.errors.UndefinedTable,
+        psycopg.errors.UndefinedColumn,
+        psycopg.errors.UndefinedFunction,
+    )
+    return OLDER_SCHEMA if isinstance(error, missing) else ""
+
+
 async def _recorded_migrations(conn: psycopg.AsyncConnection) -> dict[int, str]:
     """Return the names recorded in `schema_migrations` by version, in ascending order.
 
