@@ -13,11 +13,20 @@ from pydantic_ai.exceptions import ContentFilterError, UnexpectedModelBehavior, 
 from pydantic_ai.models.bedrock import BedrockConverseModel
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.mistral import MistralModel
+from pydantic_ai.models.openai import OpenAIResponsesModel
 from pydantic_ai.settings import ModelSettings
 
 from calu import logfile
 from calu.checkers import Checker
-from calu.models import MISTRAL_EU_BASE_URL, OUTPUT_RETRIES, resolve_model, run_bounded
+from calu.models import (
+    MISTRAL_EU_BASE_URL,
+    OUTPUT_RETRIES,
+    SUBQ_BASE_URL,
+    SUBQ_SAVANT_CONTEXT_WINDOW,
+    cache_settings,
+    resolve_model,
+    run_bounded,
+)
 
 
 def test_mistral_uses_the_eu_endpoint_by_default(monkeypatch: pytest.MonkeyPatch):
@@ -33,6 +42,41 @@ def test_mistral_base_url_can_be_overridden(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("MISTRAL_API_KEY", "test")
     model = resolve_model("mistral:ministral-14b-2512")
     assert isinstance(model, MistralModel) and model.base_url.startswith("https://api.mistral.ai")
+
+
+def test_subq_savant_resolves_to_responses_model_with_profile(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("SUBQ_BASE_URL", raising=False)
+    monkeypatch.setenv("SUBQ_API_KEY", "test-subq-key")
+    model = resolve_model("subq:subq-savant-latest")
+    assert isinstance(model, OpenAIResponsesModel)
+    assert model.model_name == "subq-savant-latest"
+    assert model.system == "subq"
+    assert model.base_url.rstrip("/") == SUBQ_BASE_URL
+    assert model.context_window == SUBQ_SAVANT_CONTEXT_WINDOW
+    assert model.profile.get("openai_reasoning_efforts") == frozenset({"low", "high", "max"})
+    assert model.profile.get("thinking_enabled_by_default") is True
+    assert model.profile.get("openai_responses_supports_max_reasoning_effort") is True
+    assert cache_settings(model, "k1") == {"openai_prompt_cache_key": "k1"}
+    assert cache_settings("subq:subq-savant-latest", "k2") == {"openai_prompt_cache_key": "k2"}
+
+
+def test_subq_base_url_override_and_non_savant_model(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("SUBQ_BASE_URL", "https://proxy.example.test/v1/")
+    monkeypatch.setenv("SUBQ_API_KEY", "test-subq-key")
+    model = resolve_model("subq:subq-snap-latest")
+    assert isinstance(model, OpenAIResponsesModel)
+    assert model.base_url.rstrip("/") == "https://proxy.example.test/v1"
+    assert model.context_window is None
+    assert "openai_reasoning_efforts" not in model.profile
+
+
+def test_subq_without_api_key_stays_a_string(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    monkeypatch.delenv("SUBQ_API_KEY", raising=False)
+    with caplog.at_level(logging.WARNING, logger="calu.models"):
+        assert resolve_model("subq:subq-savant-latest") == "subq:subq-savant-latest"
+    assert any("SUBQ_API_KEY is not set" in r.getMessage() for r in caplog.records)
 
 
 @pytest.mark.parametrize(

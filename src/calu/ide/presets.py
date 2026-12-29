@@ -110,6 +110,14 @@ PRESETS: tuple[Preset, ...] = (
         _mistral_small(),
         "Needs MISTRAL_API_KEY in calu's env file (~/.config/calu/.env).",
     ),
+    Preset(
+        "subq-savant",
+        "SubQ · SubQ Savant (4M context)",
+        "SubQ",
+        "subq:subq-savant-latest",
+        "Needs SUBQ_API_KEY in calu's env file (~/.config/calu/.env). "
+        "4M context window; alternative to Haiku and Mistral.",
+    ),
 )
 """The presets in the order an editor shows them."""
 

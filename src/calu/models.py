@@ -1,13 +1,19 @@
 """Resolution of the model strings of checkers, narrator and summarizer.
 
 Most Pydantic AI model strings ("fireworks:...", "bedrock:...", "openai:...") are passed through
-unchanged. Two need settings that a plain string cannot carry:
+unchanged. Three need settings that a plain string cannot carry:
 
     "mistral:<id>"                     -> MistralModel with the EU endpoint
                                           (https://api.eu.mistral.ai: EU/EFTA data centres);
                                           MISTRAL_BASE_URL overrides it (e.g. https://api.mistral.ai)
     "bedrock:<...anthropic.claude...>" -> BedrockConverseModel with thinking off: with thinking
                                           on, Pydantic AI cannot force the structured answer tool
+    "subq:<id>"                        -> OpenAIResponsesModel on SubQ's OpenAI-compatible
+                                          Responses endpoint (https://api.subq.ai/v1;
+                                          SUBQ_BASE_URL overrides it, SUBQ_API_KEY required),
+                                          with encrypted reasoning kept out of visible text and
+                                          Savant's 4M context window and reasoning efforts
+                                          (low, high, max)
 
 Every checker, the narrator, the summarizer and the honesty reviewer run through Pydantic AI and
 get the same code tools. The `claude` CLI runs only the main coding agent: the `claude:` model
@@ -67,6 +73,12 @@ BEDROCK_EU_REGION = "eu-central-1"
 
 MISTRAL_EU_BASE_URL = "https://api.eu.mistral.ai"
 """Mistral's EU endpoint; the default for all "mistral:" models."""
+
+SUBQ_BASE_URL = "https://api.subq.ai/v1"
+"""SubQ's OpenAI-compatible API endpoint; the default for all "subq:" models."""
+
+SUBQ_SAVANT_CONTEXT_WINDOW = 4_194_304
+"""Context window in tokens of the SubQ Savant models (4M)."""
 
 MAX_ANSWER_TOKENS = 8_000
 """Default cap on the output tokens of one model answer (thinking included on most providers).
@@ -477,9 +489,10 @@ def describe_messages(messages: Sequence[ModelMessage]) -> str:
 def cache_settings(model: str | Model, key: str) -> ModelSettings:
     """Return model settings that help providers with automatic prompt caching.
 
-    Mistral, Fireworks and OpenAI cache prompt prefixes by themselves, but only on the server
-    that handles the request; a stable key per checker routes its requests to the same place.
-    Anthropic and Bedrock use the explicit `CachePoint`s of the prompt instead (no settings).
+    Mistral, Fireworks, OpenAI and SubQ cache prompt prefixes by themselves, but only on the
+    server that handles the request; a stable key per checker routes its requests to the same
+    place. Anthropic and Bedrock use the explicit `CachePoint`s of the prompt instead (no
+    settings).
 
     Args:
         model: The model (string or resolved `Model`).
@@ -487,14 +500,14 @@ def cache_settings(model: str | Model, key: str) -> ModelSettings:
 
     Returns:
         `mistral_prompt_cache_key` for Mistral, the `x-session-affinity` header for Fireworks,
-        `openai_prompt_cache_key` for OpenAI; otherwise empty settings.
+        `openai_prompt_cache_key` for OpenAI and SubQ; otherwise empty settings.
     """
     system = model.system if isinstance(model, Model) else model.partition(":")[0]
     if system == "mistral":
         return ModelSettings(mistral_prompt_cache_key=key)  # type: ignore[typeddict-unknown-key]
     if system == "fireworks":
         return ModelSettings(extra_headers={"x-session-affinity": key})
-    if system == "openai":
+    if system in {"openai", "subq"}:
         return ModelSettings(openai_prompt_cache_key=key)  # type: ignore[typeddict-unknown-key]
     return ModelSettings()
 
@@ -520,33 +533,40 @@ def caches_by_points(model: str | Model) -> bool:
 def resolve_model(model: str | Model) -> str | Model:
     """Return the model to pass to Pydantic AI for a configured model.
 
-    Reads `MISTRAL_BASE_URL` from the environment for "mistral:" models, and `AWS_REGION` and
+    Reads `MISTRAL_BASE_URL` from the environment for "mistral:" models, `AWS_REGION` and
     `AWS_DEFAULT_REGION` for an EU Bedrock inference profile ("bedrock:eu.anthropic.claude..."),
-    which it calls from an EU region when neither is set. For Claude on Bedrock it turns thinking
-    off.
+    which it calls from an EU region when neither is set, and `SUBQ_API_KEY` and
+    `SUBQ_BASE_URL` for "subq:" models. For Claude on Bedrock it turns thinking off. For
+    "subq:" models it builds an `OpenAIResponsesModel` on `OpenAICompatibleProvider("subq")`
+    so encrypted reasoning stays out of visible thinking text, and attaches Savant's 4M context
+    window and always-on reasoning efforts (`low`, `high`, `max`) for `subq-savant*` models.
 
     Args:
-        model: A Pydantic AI model string (e.g. "mistral:mistral-small-2603") or a `Model`.
+        model: A Pydantic AI model string (e.g. "mistral:mistral-small-2603" or
+            "subq:subq-savant-latest") or a `Model`.
 
-    A provider that refuses to be built (Mistral's, for example, raises when no API key is set)
-    leaves the string unchanged and logs a warning. So resolving a model never stops a session
-    from starting. The failure then happens at the first check of that checker, where it
-    becomes an ESCALATE whose reason names the error, and a human decides. `calu.preflight` warns
-    about the missing key at every start.
+    A provider that refuses to be built (Mistral's or SubQ's, for example, when no API key is
+    set) leaves the string unchanged and logs a warning. So resolving a model never stops a
+    session from starting. The failure then happens at the first check of that checker, where
+    it becomes an ESCALATE whose reason names the error, and a human decides. `calu.preflight`
+    warns about the missing key at every start.
 
     Returns:
         A `Model` for the cases in the module docstring; otherwise `model` unchanged.
 
     Example:
         `resolve_model("mistral:mistral-small-2603")` is a `MistralModel` whose provider uses
-        https://api.eu.mistral.ai; `resolve_model("fireworks:x")` is "fireworks:x".
+        https://api.eu.mistral.ai; `resolve_model("subq:subq-savant-latest")` is an
+        `OpenAIResponsesModel` whose provider uses https://api.subq.ai/v1;
+        `resolve_model("fireworks:x")` is "fireworks:x".
     """
     if not isinstance(model, str):
         return model
     provider, _, name = model.partition(":")
     try:
         # The provider modules are imported where a model of theirs is built: each pulls in
-        # its vendor's SDK (mistralai, botocore), which a session with other models never uses.
+        # its vendor's SDK (mistralai, botocore, openai), which a session with other models
+        # never uses.
         if provider == "mistral" and name:
             from pydantic_ai.models.mistral import MistralModel
             from pydantic_ai.providers.mistral import MistralProvider
@@ -565,6 +585,37 @@ def resolve_model(model: str | Model) -> str | Model:
                 region = BedrockProvider(region_name=BEDROCK_EU_REGION)
                 return BedrockConverseModel(name, provider=region, settings=settings)
             return BedrockConverseModel(name, settings=settings)
+        if provider == "subq" and name:
+            from pydantic_ai.models.openai import OpenAIResponsesModel
+            from pydantic_ai.profiles.openai import OpenAIModelProfile
+            from pydantic_ai.providers.openai_compatible import OpenAICompatibleProvider
+
+            api_key = os.environ.get("SUBQ_API_KEY", "").strip()
+            if not api_key:
+                log.warning(
+                    "%s cannot be built yet (SUBQ_API_KEY is not set); it is used as a string",
+                    model,
+                )
+                return model
+            base_url = (os.environ.get("SUBQ_BASE_URL") or SUBQ_BASE_URL).rstrip("/")
+            profile = OpenAIModelProfile(
+                supports_json_schema_output=True,
+                openai_supports_reasoning=True,
+                openai_responses_supports_max_reasoning_effort=True,
+                openai_supports_encrypted_reasoning_content=True,
+                openai_responses_supports_websocket=False,
+                openai_supports_input_token_counting=False,
+                openai_supports_batch_api=False,
+                supports_compaction_on_demand=False,
+            )
+            if name.startswith("subq-savant"):
+                profile["context_window"] = SUBQ_SAVANT_CONTEXT_WINDOW
+                profile["thinking_enabled_by_default"] = True
+                profile["openai_reasoning_efforts"] = frozenset({"low", "high", "max"})
+            compat = OpenAICompatibleProvider(
+                "subq", base_url=base_url, api_key=api_key, profile=profile
+            )
+            return OpenAIResponsesModel(name, provider=compat)
     except Exception as exc:
         log.warning(
             "%s cannot be built yet (%s: %s); it is used as a string",

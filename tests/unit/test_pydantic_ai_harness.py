@@ -1754,3 +1754,25 @@ def test_an_unknown_context_window_does_not_count_as_missing(
     problems[0] = "no bwrap"
     (sandbox,) = PYDANTIC_AI_HARNESS.missing(config)
     assert "no bwrap" in sandbox
+
+
+def test_subq_savant_has_known_window_and_requires_api_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """SubQ Savant resolves with its 4M window when SUBQ_API_KEY is set, warns on unknown
+    windows for other SubQ models, and reports missing when SUBQ_API_KEY is absent."""
+    monkeypatch.setattr(
+        "calu.harness.adapters.pydantic_ai.harness.sandbox_problem", lambda *_, **__: ""
+    )
+    savant = Config(pydantic_ai=PydanticAiConfig(model="subq:subq-savant-latest", sandbox=True))
+    monkeypatch.delenv("SUBQ_API_KEY", raising=False)
+    missing = PYDANTIC_AI_HARNESS.missing(savant)
+    assert len(missing) == 1 and "subq:subq-savant-latest" in missing[0]
+
+    monkeypatch.setenv("SUBQ_API_KEY", "test-subq-key")
+    assert PYDANTIC_AI_HARNESS.missing(savant) == []
+    assert PYDANTIC_AI_HARNESS.start_warnings(savant, workspace=tmp_path) == []
+
+    snap = Config(pydantic_ai=PydanticAiConfig(model="subq:subq-snap-latest", sandbox=True))
+    warnings = PYDANTIC_AI_HARNESS.start_warnings(snap, workspace=tmp_path)
+    assert len(warnings) == 1 and "context window" in warnings[0]

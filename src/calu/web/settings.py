@@ -106,6 +106,13 @@ MODEL_OPTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("mistral:ministral-3b-latest", "Ministral 3B"),
         ),
     ),
+    (
+        "SubQ",
+        (
+            ("subq:subq-savant-latest", "SubQ Savant (latest, 4M context)"),
+            ("subq:subq-savant-1.5", "SubQ Savant 1.5 (4M context)"),
+        ),
+    ),
 )
 """The models offered for every setting that takes a Pydantic AI model string (the checkers, the
 narrator, the summarizer, the honesty reviewer and appeal judge, the redaction agent, calu's own

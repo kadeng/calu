@@ -404,10 +404,12 @@ def test_a_key_that_is_set_but_refused_is_found_before_it_escalates_every_step()
         "ANTHROPIC_API_KEY": "sk-ant-good",
         "FIREWORKS_API_KEY": "fw-unreachable",
         "MISTRAL_API_KEY": "m-expired",
+        "SUBQ_API_KEY": "subq-good",
     }
     found = {f.name: f for f in doctor.key_validity_findings(environ, client)}
 
     assert found["anthropic key"].ok and "accepted" in found["anthropic key"].detail
+    assert found["subq key"].ok and "accepted" in found["subq key"].detail
     mistral = found["mistral key"]
     assert not mistral.ok
     assert "expired on 2026-11-08" in mistral.detail, "the provider's own reason is shown"
@@ -420,9 +422,23 @@ def test_a_key_that_is_set_but_refused_is_found_before_it_escalates_every_step()
     for host, headers in seen:
         carried = headers.get("x-api-key", "") + headers.get("authorization", "")
         if host == "api.anthropic.com":
-            assert "sk-ant-good" in carried and "m-expired" not in carried
+            assert (
+                "sk-ant-good" in carried
+                and "m-expired" not in carried
+                and "subq-good" not in carried
+            )
         if host == "api.eu.mistral.ai":
-            assert "m-expired" in carried and "sk-ant-good" not in carried
+            assert (
+                "m-expired" in carried
+                and "sk-ant-good" not in carried
+                and "subq-good" not in carried
+            )
+        if host == "api.subq.ai":
+            assert (
+                "subq-good" in carried
+                and "sk-ant-good" not in carried
+                and "m-expired" not in carried
+            )
 
 
 def test_aws_credentials_are_shown_to_sts_when_boto3_finds_any() -> None:

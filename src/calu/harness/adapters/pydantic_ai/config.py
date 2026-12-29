@@ -21,8 +21,9 @@ class PydanticAiConfig(AgentConfig):
     """Settings for calu's own Pydantic AI coding harness (`calu.harness.pydantic_ai`)."""
 
     model: str | None = None
-    """Pydantic AI model string of the coding agent, for example `mistral:mistral-5-flash`,
-    `anthropic:claude-sonnet-5-5` or `openai:gpt-4.1`. None uses calu's default model."""
+    """Pydantic AI model string of the coding agent, for example `subq:subq-savant-latest`,
+    `mistral:mistral-5-flash`, `anthropic:claude-sonnet-5-5` or `openai:gpt-4.1`. None uses
+    calu's default model."""
 
     effort: Effort | None = None
     """How much the model thinks (`low`, `medium`, `high`, `xhigh`, `max`), for providers that

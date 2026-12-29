@@ -134,9 +134,9 @@ class CheckerConfig(ConfigModel):
     model: str = ""
     """Pydantic AI model string of this checker; blank uses the default: Haiku on the Anthropic
     API, or Haiku through AWS Bedrock in an EU region when `claude.use_bedrock` is on. Other values
-    are e.g. "mistral:mistral-small-2603", "anthropic:claude-haiku-4-5", "fireworks:accounts/..." or
-    "bedrock:eu.anthropic....". A claude.ai subscription cannot answer checks: it signs in only the
-    `claude` CLI, which runs the main coding agent."""
+    are e.g. "subq:subq-savant-latest", "mistral:mistral-small-2603", "anthropic:claude-haiku-4-5",
+    "fireworks:accounts/..." or "bedrock:eu.anthropic....". A claude.ai subscription cannot answer
+    checks: it signs in only the `claude` CLI, which runs the main coding agent."""
     effort: CheckerEffort | None = None
     """Thinking effort: "off" for none, "low" to "max", or None for the model's default.
     More effort buys accuracy with latency and tokens."""

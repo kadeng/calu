@@ -239,6 +239,7 @@ PROVIDER_KEYS = frozenset(
         "GOOGLE_API_KEY",
         "GEMINI_API_KEY",
         "GROQ_API_KEY",
+        "SUBQ_API_KEY",
         "LOGFIRE_TOKEN",
     }
 )
@@ -262,6 +263,7 @@ PROVIDER_KEYS_BY_PREFIX: dict[str, tuple[str, ...]] = {
     "anthropic": ("ANTHROPIC_API_KEY",),
     "google": ("GOOGLE_API_KEY", "GEMINI_API_KEY"),
     "groq": ("GROQ_API_KEY",),
+    "subq": ("SUBQ_API_KEY",),
 }
 """Pydantic AI model-string prefix -> environment variables, any one of which holds the key.
 These are the providers whose missing key `calu.preflight.key_warnings` reports. Every variable
