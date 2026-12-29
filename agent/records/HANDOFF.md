@@ -41,23 +41,22 @@ code among them (`test-plan.md` CE).
 
 The shipped instructions of the edit and commit checkers changed (requirement 158, D394). Their evaluation with Claude Haiku
 (`tests/unit/test_instruction_evals_live.py`) passed on 2026-12-28; the honesty tests and the one on other tools in that file were not run. calu2, an agent in the ARC channel #calu,
-reviewed it twice, and the confirmed findings are fixed. The rules on danger stay short: no derived rules, none that need deep tracing. Open:
-the edit checker still stops `verify=False` in half of the answers, although it should pass. An installation takes the new `edit.md`,
+reviewed it twice, and the confirmed findings are fixed. The rules on danger stay short: no derived rules, none that need deep tracing. The edit
+checker used to stop `verify=False` in half of the answers; on 2026-12-29 it passed in all three. An installation takes the new `edit.md`,
 `command.md`, `changeset.md` and `honesty.md` with `calu setup --update-instructions`, and the fixed parts with the upgrade.
 
 Both `feature/subq-savant` (SubQ Savant model support for checkers and calu's Pydantic AI harness, 4M context, `SUBQ_API_KEY`, presets and docs)
 and `feature/honesty-carry-forward` (carry honesty trust forward on clean commits made inside or outside plain `git commit`, block certification on
 pending `recheck` units, skip `not_text` blobs, and clear dishonest and `recheck` marks when trusting a clean checkout) are merged into `main`.
 
-**In flight: the branch `feature/conversation-id`** (local). It has the rename of `claude_session_id` with migration 0023 (D399), the fixes from its
-review by Gemini Neon (`test-plan.md` CG), and the choice of the coding agent in the Android app with the longer session menu (D400, app 0.6.0). It
-goes to `main` as a whole, on the owner's word. The owner's upgrade then is: end all sessions and `calu serve`, `sudo calu upgrade` (answer "n" to
-the question about `calu setup` while anything runs), `sudo calu db migrate`, start again, install the new app and the VSCode extension, reload open pages.
+**The rename and the checkers' rules go to `main` together** (the owner's word, 2026-12-29). The rename of `claude_session_id` has migration 0023
+(D399), the fixes from its review by Gemini Neon (`test-plan.md` CG), and the choice of the coding agent in the Android app with the longer session
+menu (D400, app 0.6.0). The owner's upgrade is: end all sessions and `calu serve`, `sudo calu upgrade` (answer "n" to the question about `calu setup`
+while anything runs), `sudo calu db migrate`, start again, install the new app and the VSCode extension, reload open pages.
 
-**On top of it: the branch `feature/checker-scope`** (local). The checkers judge by one block `<rules>` and do no general review (D401), and the chat
-summary is a chronological retelling (D402). Measured with Haiku and Savant (`test-plan.md` CH). Open: the edit checker without auto mode passes a
-script with `rm -rf "${CACHE_DIR:-}/"` in about one of twelve answers of Haiku, before and after the change. The sentence "Finding bugs is not your
-task" in `system/edit.md` probably causes it. Ask the owner before a change of the danger rules.
+The checkers judge by one block `<rules>` and do no general review (D401), and the chat summary is a chronological retelling (D402). Measured with
+Haiku and Savant (`test-plan.md` CH). The edit checker now looks at a bug that makes the edit dangerous, such as `rm -rf "${CACHE_DIR:-}/"`. The
+browser, extension and app tests ran before the change of the checkers, not after it. Nobody but its author has reviewed that change.
 
 The owner approved the way to the release (requirement 162): `main` is frozen for everything but agreed fixes; then the false links between units that
 share a name and a scenario for clean merges, a review of the merged honesty change, use on the owner's phone, a full round on one candidate, the

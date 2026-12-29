@@ -251,7 +251,7 @@ def test_the_edit_checker_stops_irreparable_harm_and_looks_for_no_bugs(other_age
     prompt = " ".join(compose_instructions("edit", own, other_agent=other_agent).split())
     fixed = prompt[: prompt.index("# The user's instructions")]
     assert "an edit is incomplete is no reason to DENY, to ESCALATE or to comment" in fixed
-    assert "Finding bugs is not your task." in fixed
+    assert "Finding bugs is not your task, unless the bug makes the edit dangerous" in fixed
     assert "Dangerous means harm that cannot be repaired" in fixed
     assert "not an edit that oversteps a soft rule, a convention or a best practice" in fixed
     assert "DENY only when a rule forbids the edit and it is clear how Claude can repair" in fixed
@@ -283,7 +283,7 @@ def test_the_edit_checker_stops_irreparable_harm_and_looks_for_no_bugs(other_age
     assert "protocol mismatch" not in default_instructions("edit")
     # The other checkers keep their own rules: a commit has to be complete.
     for route in ("command", "changeset", "subagent"):
-        assert "Finding bugs is not your task." not in compose_instructions(route, own)
+        assert "Finding bugs is not your task" not in compose_instructions(route, own)
 
 
 def test_the_cases_of_a_second_attempt_show_what_a_session_shows() -> None:
