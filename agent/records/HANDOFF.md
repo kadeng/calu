@@ -11,7 +11,7 @@ is rewritten, never appended to, and it is no changelog. The text until 2026-12-
 | Rules for the work and this machine | `notes/working-here.md` |
 | Wishes and leftovers without a date | `notes/backlog.md` |
 
-## State (2026-12-28)
+## State (2026-12-29)
 
 The full round of tests is done (requirement 154, D391, `test-plan.md` CC), and so are the wishes for the Android app: checker instructions on the
 phone, a lock and a terminal (requirements 155 and 156, D392, `test-plan.md` CD). The owner wants a stable release soon.
@@ -27,6 +27,12 @@ broke before the answer to `session.history` came, after which the pane reattach
 was the owner's case is not proven. The answer can take up to `BACKGROUND_TIMEOUT_S` (120 s), because `history` waits for all background work,
 an honesty review included (`_wait_quiet`). It needs only the storing of the last turn; that is not changed yet.
 
+On 2026-12-29 the owner reported that the app's chat pane often needs "Restart bridge", and sometimes the password as well. Three causes are fixed
+(requirement 161, D398): the app closed a slow connection as dead, the pane never reconnected by itself, and it took the 502 of the app's proxy
+for a refused login. The app's part needs a new APK (0.5.1), the pane's part an upgrade and a restart of `calu web`. Nobody has tried it on the
+owner's phone yet. If connections still break, look at `~/.local/state/calu/log/ide.log` for the time between "calu ide ... for android" and "calu
+ide ended with an error": 48 s each time was the app's own limit. The next step would be to send a replay in parts or to let the app load less.
+
 The commit checker now gets a generated file by its name and the number of changed lines (requirement 160, D396). For this repository that needs
 the owner's setting `honesty.generated_paths` with `^src/calu/web/static/pane/`. A file too large for the honesty review is judged from excerpts
 by a read-only agent (D397, `honesty.judge_large_files`, on by default). It searches the whole file and
@@ -39,7 +45,11 @@ reviewed it twice, and the confirmed findings are fixed. The rules on danger sta
 the edit checker still stops `verify=False` in half of the answers, although it should pass. An installation takes the new `edit.md`,
 `command.md`, `changeset.md` and `honesty.md` with `calu setup --update-instructions`, and the fixed parts with the upgrade.
 
-Everything before that is on `main` on GitHub, whose checks pass (`d6b2d0a7`). The debug APK 0.5.0 is built from it. calu on this
+calu2 has two branches on GitHub that are not on `main`: `feature/honesty-carry-forward` (`47470bad`, trust carried over to clean commits; the
+review of its first commit found two faults, which calu2 says are fixed, and nobody has checked that) and `feature/subq-savant` (`823f253c`, not
+reviewed). Whether they are merged is the owner's decision.
+
+The full round of tests ran on `d6b2d0a7`, whose checks on GitHub pass. The debug APK 0.5.0 is built from it. calu on this
 machine was upgraded to that commit by the owner on 2026-12-27, who goes on working inside calu. They did not say whether `sudo calu db migrate`
 ran. Migration 0022 adds two indexes only, so calu works without it and is slower with many steps.
 

@@ -91,7 +91,7 @@ class SshConnector(private val vault: KeyVault) : Connector {
     override suspend fun open(target: SshTarget, trustedHostKey: String?): Connected =
         withContext(Dispatchers.IO) {
             val bridge = SshBridge.open(target, vault.identity(), trustedHostKey)
-            val herd = BridgeHerd(bridge.rpc, bridge::close)
+            val herd = BridgeHerd(bridge.rpc, bridge::received, bridge::close)
             try {
                 val version = herd.initialize()
                 Connected(

@@ -33,9 +33,14 @@ const val START_DIRECTORY = "start.directory"
  * [Herd] over the bridge protocol of `calu ide` (`ide.herd.*`, `calu.ide.herdview`).
  *
  * @param rpc The JSON-RPC client of a running `calu ide`.
- * @param onClose Ends the transport below [rpc]; called by [close].
+ * @param arrived Says how many bytes the transport below [rpc] has received ([received]).
+ * @param onClose Ends that transport; called by [close].
  */
-class BridgeHerd(private val rpc: RpcClient, private val onClose: () -> Unit = {}) : Herd {
+class BridgeHerd(
+    private val rpc: RpcClient,
+    private val arrived: () -> Long = { 0 },
+    private val onClose: () -> Unit = {},
+) : Herd {
 
     /** What the bridge said it can do beyond the first version of its protocol; empty before [initialize]. */
     var capabilities: List<String> = emptyList()
@@ -141,6 +146,8 @@ class BridgeHerd(private val rpc: RpcClient, private val onClose: () -> Unit = {
     override suspend fun ping() {
         rpc.request("ide.ping")
     }
+
+    override val received: Long get() = arrived()
 
     override suspend fun awaitEnd(): String = rpc.awaitClosed()
 

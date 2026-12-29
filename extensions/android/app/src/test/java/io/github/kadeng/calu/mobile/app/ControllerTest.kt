@@ -349,6 +349,87 @@ class ControllerTest {
         assertTrue(silent.closed)
     }
 
+    /** A long replay is on its way, and the answer to the sign of life waits behind it. */
+    @Test
+    fun aConnectionOnWhichBytesStillArriveIsKept() = runTest {
+        val slow = FakeHerd().apply { holdPing = CompletableDeferred() }
+        val (controller, connector) = online(slow, FakeHerd())
+
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(1, slow.pings)
+        repeat(10) {
+            slow.received += 1
+            advanceTimeBy(15_000)
+            runCurrent()
+        }
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        assertEquals("one request waits, no second one", 1, slow.pings)
+
+        // The replay is there, and the answer behind it: the next request comes after the usual wait.
+        slow.holdPing!!.complete(Unit)
+        runCurrent()
+        advanceTimeBy(30_001)
+        runCurrent()
+        assertEquals(2, slow.pings)
+        assertEquals(1, connector.opened.size)
+    }
+
+    @Test
+    fun aConnectionOnWhichNothingArrivesAnyMoreIsLostInTheMiddleOfAnAnswer() = runTest {
+        val broken = FakeHerd().apply { answersPings = false }
+        val (controller, _) = online(broken, FakeHerd())
+
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(1, broken.pings)
+        broken.received += 1_000_000
+        advanceTimeBy(15_000)
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        advanceTimeBy(15_001)
+        runCurrent()
+        assertEquals(Link.Failed("The server does not answer.", retrying = true), controller.state.value.link)
+        assertTrue(broken.closed)
+    }
+
+    @Test
+    fun theScreenThatComesBackRestoresALostConnectionAtOnce() = runTest {
+        val first = FakeHerd()
+        val (controller, connector) = online(first, FakeHerd())
+        first.fail("the network is gone")
+        runCurrent()
+        connector.failure = IOException("no route to host")
+        advanceTimeBy(5_001)
+        runCurrent()
+        assertEquals(2, connector.opened.size)
+
+        controller.setVisible(true)
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        assertEquals(3, connector.opened.size)
+
+        // The activity says so several times while it stays on the screen.
+        controller.setVisible(true)
+        runCurrent()
+        assertEquals(3, connector.opened.size)
+    }
+
+    @Test
+    fun theScreenThatComesBackAsksAnOpenConnectionForASignOfLifeAtOnce() = runTest {
+        val dead = FakeHerd()
+        val (controller, _) = online(dead, FakeHerd())
+        dead.answersPings = false
+        assertEquals(0, dead.pings)
+
+        controller.setVisible(true)
+        runCurrent()
+        assertEquals(1, dead.pings)
+        advanceTimeBy(15_001)
+        runCurrent()
+        assertEquals(Link.Failed("The server does not answer.", retrying = true), controller.state.value.link)
+    }
+
     @Test
     fun retryWaitsGrowThenRepeat() = runTest {
         val herd = FakeHerd()

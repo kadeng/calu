@@ -1618,6 +1618,11 @@ broken down or extended. Derived requirements and design decisions belong in
     somewhat limited." Later the same day: "When the agent inspects a large file for honesty, determining if it's generated
     or not, it should also look at the start and the end of the file, not just random excerpts. And it might want to extract
     the first 109 quoted strings or such and could also grep it. It does not have to rely on extracts alone."
+161. Lost connections in the Android app (stated 2026-12-29): "please look into the Android App. I'm experiencing the need
+    to click to restart the bridge frequently, especially after switching apps (calu ide closed the connection (code
+    1006).) And a bit less frequently I see connection lost errors, after which I have to also restart the bridge AND
+    re-login with password in the ide realtime chat pane in the android app. This might have to do with a long session, bad
+    wlan, high system load or energy management in Android."
 
 ## Soft goals and priorities
 

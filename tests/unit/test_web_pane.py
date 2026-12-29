@@ -22,8 +22,10 @@ from starlette.routing import Route, WebSocketRoute
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from calu import cli
 from calu.acp.peer import RpcError
 from calu.credentials import CredentialStore
+from calu.protocol.messages import MAX_FRAME_BYTES
 from calu.web.app import WEB_HOST_NAME, SecurityHeaders, TokenGate
 from calu.web.pane import (
     PANE_METHODS,
@@ -93,8 +95,24 @@ async def test_the_pane_page_and_its_files_need_no_login_but_nothing_else_does()
         assert (await client.get("/static/pane/pane.js")).status_code == 200
         assert (await client.get("/static/calu.js")).status_code == 401
         assert (await client.get("/settings")).status_code == 401
+        # The pane reads this status as "sign in again" (`askLogin` in `pane/webHost.ts`).
+        assert (await client.get("/api/sessions")).status_code == 401
         assert (await client.get("/static/pane/../calu.js")).status_code == 401
         assert (await client.post("/pane")).status_code == 401, "only reading is free"
+
+
+@pytest.mark.parametrize("tls", [None, ("cert.pem", "key.pem")])
+def test_the_server_waits_for_a_browser_that_still_receives_a_long_replay(
+    tls: tuple[str, str] | None,
+) -> None:
+    """A ping waits behind a replay of up to 31 MB. Uvicorn's own 20 seconds would end the
+    connection of a phone that receives less than 1.5 MB a second."""
+    config = cli._web_server_config(Recorder(), "127.0.0.1", 8800, tls)
+    assert config.ws_ping_timeout == cli.WEB_PING_TIMEOUT_S == 120
+    assert config.ws_ping_interval == 20, "a browser that is gone is still noticed"
+    assert config.ws_max_size == MAX_FRAME_BYTES
+    assert (config.host, config.port) == ("127.0.0.1", 8800)
+    assert (config.ssl_certfile, config.ssl_keyfile) == (tls or (None, None))
 
 
 async def test_the_password_opens_the_pane_websocket_and_no_other(

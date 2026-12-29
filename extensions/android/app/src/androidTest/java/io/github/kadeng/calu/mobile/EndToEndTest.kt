@@ -35,6 +35,7 @@ import io.github.kadeng.calu.mobile.ssh.SshTarget
 import io.github.kadeng.calu.mobile.ssh.UnknownHostKey
 import io.github.kadeng.calu.mobile.ssh.authorizedKeysLine
 import io.github.kadeng.calu.mobile.terminal.ShellPhase
+import io.github.kadeng.calu.mobile.terminal.TerminalSize
 import io.github.kadeng.calu.mobile.ui.Tags
 import io.github.kadeng.calu.mobile.ui.TerminalTags
 import io.github.kadeng.calu.state.AssistantItem
@@ -156,7 +157,9 @@ class EndToEndTest {
 
     /**
      * The connection without the screens: the host key check, the password, the lists, the
-     * watch, and one decision. It denies one waiting `deploy.sh` step on the server.
+     * watch, and one decision. It denies one waiting `deploy.sh` step on the server. It also
+     * checks that the connection counts the bytes from a login shell and, if `caluWebPort` is
+     * given, those from a tunnel to `calu web`.
      */
     @Test
     fun theBridgeAnswersOverSsh() = runBlocking {
@@ -175,7 +178,8 @@ class EndToEndTest {
         assertTrue("expected ChangedHostKey, got $changed", changed is ChangedHostKey)
         assertEquals(hostKey, (changed as ChangedHostKey).actual)
 
-        val (herd, version) = connector.open(target, hostKey)
+        val connected = connector.open(target, hostKey)
+        val (herd, version) = connected
         try {
             assertTrue("the server's version: $version", version.isNotBlank())
             if (password != null) {
@@ -191,6 +195,23 @@ class EndToEndTest {
             assertTrue(session.openEscalations >= 1)
             val history = herd.history(session.id, 50)
             assertEquals(history.total.coerceAtMost(50), history.turns.size)
+
+            // Before `watch` the bridge sends nothing by itself, so only the other channels add to the count.
+            var expected = herd.received
+            if (webPort.isNotEmpty()) {
+                val page = connected.web(webPort.toInt()).use { tunnel ->
+                    tunnel.output.write("GET /pane HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".toByteArray())
+                    tunnel.output.flush()
+                    tunnel.input.readBytes()
+                }
+                assertTrue("calu web answers", page.decodeToString().startsWith("HTTP/1.1 "))
+                expected += page.size
+                assertEquals(expected, herd.received)
+            }
+            val shell = connected.shell(TerminalSize(80, 24, 0, 0))
+            val greeting = withTimeout(20_000) { shell.read() }!!
+            shell.close()
+            assertEquals(expected + greeting.size, herd.received)
 
             val report = async(start = CoroutineStart.UNDISPATCHED) { withTimeout(20_000) { herd.changes.first() } }
             herd.watch()

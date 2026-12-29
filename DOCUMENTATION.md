@@ -1992,6 +1992,11 @@ chat pane: http://calu.localhost:8800/pane (in its own window, or in a frame; ..
   password, or the password of calu web. It keeps the password in the page's memory for
   reconnects and stores it nowhere; a reload asks again. A wrong password waits as on the
   sign-in page.
+- **A lost connection.** The pane connects again by itself after 1, 2, 5, 10 and then every 30
+  seconds, and at once when its tab becomes visible or the browser has a network again. It
+  attaches to the same session and goes on where it was. It asks for the password only if
+  `calu web` refuses the sign-in, not while `calu web` cannot be reached. After you cancel that
+  question it waits for **Restart bridge**.
 - **Opened by another site.** When another web site opens the pane in a window or tab (a link
   or `window.open`), the pane does not connect: a page shows the folder and session that site
   asks for, and "Open the chat" connects. An address you open or type yourself, a link of

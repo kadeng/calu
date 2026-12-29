@@ -123,6 +123,12 @@ class FakeHerd(private val password: String? = null) : Herd {
     /** False makes [ping] never answer. */
     var answersPings = true
 
+    /** What [ping] waits for before it answers, such as the end of a long answer before it; null for nothing. */
+    var holdPing: CompletableDeferred<Unit>? = null
+
+    /** The bytes that arrived; a test raises it to play an answer that is still on its way. */
+    override var received = 0L
+
     /** True once [close] was called. */
     var closed = false
 
@@ -228,6 +234,7 @@ class FakeHerd(private val password: String? = null) : Herd {
     override suspend fun ping() {
         pings += 1
         if (!answersPings) awaitCancellation()
+        holdPing?.await()
         check()
     }
 

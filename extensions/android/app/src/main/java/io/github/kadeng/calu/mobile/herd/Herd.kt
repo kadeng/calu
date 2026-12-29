@@ -122,8 +122,17 @@ interface Herd {
     /** The watch's reports, from [watch] on. */
     val changes: Flow<Changed>
 
-    /** Ask the server for a sign of life; it throws if the connection is gone. */
+    /**
+     * Ask the server for a sign of life; it throws if the connection is gone. The answer comes behind
+     * everything the server sent before it, which can take minutes; see [received].
+     */
     suspend fun ping()
+
+    /**
+     * How many bytes have arrived on this connection so far. It also grows while one long answer
+     * arrives, so it tells a slow connection from a dead one.
+     */
+    val received: Long
 
     /**
      * Wait until the connection ended, by [close] or by itself.

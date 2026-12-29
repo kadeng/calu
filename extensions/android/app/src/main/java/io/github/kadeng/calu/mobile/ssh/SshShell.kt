@@ -13,7 +13,9 @@ import io.github.kadeng.calu.mobile.terminal.TerminalSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 private const val TERMINAL_TYPE = "xterm-256color"
@@ -32,10 +34,11 @@ private val TERMINAL_MODES = byteArrayOf(42, 0, 0, 0, 1, 0)
  *
  * @param connection The connection, logged in.
  * @param size The size of the terminal.
+ * @param arrived Counts the bytes that are read from the shell, see [CountedStream].
  * @throws TerminalRefused if the server gives the key no terminal. The connection goes on.
  * @throws IOException if the server opens no channel or no shell, or the connection ended.
  */
-internal fun openShell(connection: Connection, size: TerminalSize): Shell {
+internal fun openShell(connection: Connection, size: TerminalSize, arrived: AtomicLong): Shell {
     val session = connection.openSession()
     try {
         try {
@@ -46,21 +49,26 @@ internal fun openShell(connection: Connection, size: TerminalSize): Shell {
             throw if (closed) failed else TerminalRefused()
         }
         session.startShell()
-        return SshShell(session)
+        return SshShell(session, CountedStream(session.stdout, arrived))
     } catch (failed: IOException) {
         session.close()
         throw failed
     }
 }
 
-/** A [Shell] on an SSH session channel, on which the shell was started. */
-private class SshShell(private val session: Session) : Shell {
+/**
+ * A [Shell] on an SSH session channel, on which the shell was started.
+ *
+ * @param session The channel.
+ * @param output What the shell writes: the channel's standard output.
+ */
+private class SshShell(private val session: Session, private val output: InputStream) : Shell {
     private val buffer = ByteArray(READ_AT_ONCE)
     private val closing = AtomicBoolean(false)
 
     override suspend fun read(): ByteArray? = withContext(Dispatchers.IO) {
         try {
-            val count = session.stdout.read(buffer)
+            val count = output.read(buffer)
             if (count < 0) null else buffer.copyOf(count)
         } catch (_: IOException) {
             null

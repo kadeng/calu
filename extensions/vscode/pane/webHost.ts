@@ -40,6 +40,7 @@ import { androidApp, reportAttached, savedState } from './androidApp';
 import { loginProtocols, type PaneConfig } from './config';
 import * as dialogs from './dialogs';
 import { unifiedDiff } from './diff';
+import { Reconnector } from './reconnect';
 
 /** Version string sent in `ide.initialize`. */
 const CLIENT_VERSION = 'pane';
@@ -65,6 +66,9 @@ const KEY_POLL_MS = 250;
 /** What one open attempt of a `SocketLauncher` gave: an open connection, or a closed one with or without a reason. */
 type Attempt = { link: Launched } | { reason: string };
 
+/** What `calu web` makes of this browser's login; "away" if `calu web` itself cannot be reached. */
+export type LoginAnswer = 'accepted' | 'refused' | 'away';
+
 /**
  * Opens the WebSocket to the pane's bridge in `calu web`. When `calu web` refuses the login, it
  * waits for a new sign-in of this browser and asks for the password.
@@ -72,8 +76,9 @@ type Attempt = { link: Launched } | { reason: string };
  *     launch ─► open with loginProtocols(readKey(), password) ─► open: done
  *                 │ refused before it opened (no reason; the browser hides the server's 1008)
  *                 ▼
- *               serverUp()? ─ no ─► LaunchError "not running"
- *                 │ yes
+ *               askLogin() ─ "away" ─────► LaunchError "does not answer"
+ *                 │        └ "accepted" ─► open again, once: the way to calu web just came back
+ *                 │ "refused", or "accepted" a second time
  *                 ▼
  *               was there a key? ─ yes ─► a new key within SIGN_IN_WAIT_MS? ─ yes ─► open again
  *                 │ no                      │ no
@@ -89,19 +94,22 @@ export class SocketLauncher implements Launcher {
   /** The password a person typed. It is kept for reconnects until the page closes, never stored. */
   private password: string | undefined;
 
+  /** True after a person cancelled the question for the password, until the next `launch`. */
+  cancelled = false;
+
   /**
    * @param url The WebSocket address, e.g. "ws://calu.localhost:8800/pane/rpc?dir=...".
    * @param readKey Reads the key of this browser's login now, "" without one.
    * @param askPassword Asks a person for the password of `calu web`; `wrong` is true when the
    *   last one was refused. Resolves to undefined when they cancel or `signal` aborts.
-   * @param serverUp Resolves to whether `calu web` answers at all (a refused login and a
-   *   stopped server look the same to a WebSocket).
+   * @param askLogin Asks `calu web` what it makes of this browser's login (a refused login and
+   *   a server that cannot be reached look the same to a WebSocket).
    */
   constructor(
     private readonly url: string,
     private readonly readKey: () => string,
     private readonly askPassword: (wrong: boolean, signal: AbortSignal) => Promise<string | undefined>,
-    private readonly serverUp: () => Promise<boolean>,
+    private readonly askLogin: () => Promise<LoginAnswer>,
   ) {}
 
   /**
@@ -111,17 +119,24 @@ export class SocketLauncher implements Launcher {
    * @param onData Called with each message, followed by a newline.
    * @param onEnd Called once when an open connection closes.
    * @returns The connection, once it is open.
-   * @throws (rejects) LaunchError if calu web is not running, closes the connection with a
-   *   reason before it opened, or the person cancels the password dialog.
+   * @throws (rejects) LaunchError if calu web cannot be reached, closes the connection with a
+   *   reason before it opened, or the person cancels the password dialog (`cancelled` is then true).
    */
   async launch(onData: (chunk: string) => void, onEnd: (description: string) => void): Promise<Launched> {
+    this.cancelled = false;
+    let triedAgain = false;
     for (;;) {
       const key = this.readKey();
       const attempt = await this.open(loginProtocols(key, this.password), onData, onEnd);
       if ('link' in attempt) return attempt.link;
       if (attempt.reason) throw new LaunchError('error', `calu web closed the connection: ${attempt.reason}.`);
-      if (!(await this.serverUp())) {
-        throw new LaunchError('error', 'calu web does not answer: is it running?');
+      const login = await this.askLogin();
+      if (login === 'away') {
+        throw new LaunchError('error', 'calu web does not answer: is it running? The chat tries again by itself.');
+      }
+      if (login === 'accepted' && !triedAgain) {
+        triedAgain = true;
+        continue;
       }
       if (key && (await this.newKey(key, AbortSignal.timeout(SIGN_IN_WAIT_MS)))) continue;
       const answered = new AbortController();
@@ -133,6 +148,7 @@ export class SocketLauncher implements Launcher {
       answered.abort();
       if (typed === undefined && signedIn.signal.aborted) continue;
       if (typed === undefined) {
+        this.cancelled = true;
         throw new LaunchError(
           'error',
           'calu web did not accept this pane: sign in to calu web in this browser, or type its password into the pane.',
@@ -200,17 +216,20 @@ export class SocketLauncher implements Launcher {
 }
 
 /**
- * Tell whether `calu web` answers at all, by asking for something that needs a login. The
+ * Ask `calu web` for something that needs a login, to learn what it makes of this browser's. The
  * pane's own page needs none. The Android app signs in again when it sees the status 401 of a GET.
  *
- * @returns True if `calu web` answered with any HTTP status; false on a network error.
+ * @returns "refused" for the status 401. "away" on a network error and for a status from 500 on:
+ *   the Android app's proxy answers 502 while the app has no connection to the server. "accepted"
+ *   for any other status.
  */
-async function caluWebAnswers(): Promise<boolean> {
+export async function askLogin(): Promise<LoginAnswer> {
   try {
-    await fetch('/api/sessions', { cache: 'no-store' });
-    return true;
+    const { status } = await fetch('/api/sessions', { cache: 'no-store' });
+    if (status === 401) return 'refused';
+    return status >= 500 ? 'away' : 'accepted';
   } catch {
-    return false;
+    return 'away';
   }
 }
 
@@ -344,9 +363,11 @@ export function openWeb(path: string): void {
 
 /**
  * Start the pane: connect the bridge, start the host and create the view. The session list is
- * refreshed when the tab becomes visible, and by the host's timer while it is visible. The bridge
- * is disposed when the page hides. While the server is stopped, that timer also asks `ide.status`
- * for it, which starts a few programs (`claude --version`, a sandbox test).
+ * refreshed when the tab becomes visible, and by the host's timer while it is visible. A bridge
+ * whose connection broke is started again (`Reconnector`), at once when the tab becomes visible or
+ * the browser has a network again. The bridge is disposed when the page hides. While the server is
+ * stopped, the host's timer also asks `ide.status` for it, which starts a few programs
+ * (`claude --version`, a sandbox test).
  *
  * In calu's Android app, the app is told the id and the directory of each session the pane
  * attaches (`reportAttached`).
@@ -373,26 +394,27 @@ export function startPane(config: PaneConfig, readKey: () => string): { view: Pa
   let heldPassword: string | undefined;
   const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const query = config.dir ? `?${new URLSearchParams({ dir: config.dir }).toString()}` : '';
+  const launcher = new SocketLauncher(
+    `${scheme}//${location.host}/pane/rpc${query}`,
+    readKey,
+    (wrong, signal) =>
+      dialogs.input(
+        {
+          title: 'Sign in to calu web',
+          prompt: wrong
+            ? 'calu web did not accept that password. The password of calu web:'
+            : 'The password of calu web (the calu user password, or the one chosen with `calu web --set-password`):',
+          password: true,
+        },
+        signal,
+      ),
+    askLogin,
+  );
   const bridge = new BridgeCore(
     { line: log, append: (text) => log(text.trimEnd()), warn: (text) => void dialogs.notify('warning', text) },
     'web',
     CLIENT_VERSION,
-    new SocketLauncher(
-      `${scheme}//${location.host}/pane/rpc${query}`,
-      readKey,
-      (wrong, signal) =>
-        dialogs.input(
-          {
-            title: 'Sign in to calu web',
-            prompt: wrong
-              ? 'calu web did not accept that password. The password of calu web:'
-              : 'The password of calu web (the calu user password, or the one chosen with `calu web --set-password`):',
-            password: true,
-          },
-          signal,
-        ),
-      caluWebAnswers,
-    ),
+    launcher,
     {
       ask: (problem, left) => dialogs.input({ title: PROMPT_TITLE, prompt: promptText(problem, left), password: true }),
       stored: async () => heldPassword,
@@ -606,10 +628,17 @@ export function startPane(config: PaneConfig, readKey: () => string): { view: Pa
   const host = new ChatHost(bridge, view, ui, sessionsUi, () => undefined, config.session || undefined);
   view.onMessage = (message) => void host.handle(message);
   host.start();
+  const reconnector = new Reconnector(bridge, () => !launcher.cancelled);
   document.addEventListener('visibilitychange', () => {
-    if (view.isVisible) void host.sessions.refresh();
+    if (!view.isVisible) return;
+    reconnector.now();
+    void host.sessions.refresh();
   });
-  window.addEventListener('pagehide', () => bridge.dispose());
+  window.addEventListener('online', () => reconnector.now());
+  window.addEventListener('pagehide', () => {
+    reconnector.dispose();
+    bridge.dispose();
+  });
   void bridge.ensureStarted().catch(() => undefined);
   return { view, host };
 }

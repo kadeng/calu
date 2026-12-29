@@ -14,10 +14,12 @@ import io.github.kadeng.calu.mobile.terminal.TerminalSize
 import io.github.kadeng.calu.mobile.web.Tunnel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 /**
@@ -64,6 +66,19 @@ fun remoteCommand(command: String): String {
 }
 
 /**
+ * A stream that adds the number of bytes read from [from] to [count], as they are read.
+ *
+ * @param from The stream that is read.
+ * @param count Where the bytes are counted; other threads may read it.
+ */
+internal class CountedStream(from: InputStream, private val count: AtomicLong) : FilterInputStream(from) {
+    override fun read(): Int = super.read().also { if (it >= 0) count.incrementAndGet() }
+
+    override fun read(into: ByteArray, offset: Int, length: Int): Int =
+        super.read(into, offset, length).also { if (it > 0) count.addAndGet(it.toLong()) }
+}
+
+/**
  * A running `calu ide` on the server, reached through one SSH connection.
  *
  * The app opens no port for the bridge, on the phone or on the server: its standard input
@@ -84,6 +99,14 @@ class SshBridge private constructor(
     private val writer = Dispatchers.IO.limitedParallelism(1)
     private val stderrTail = StringBuilder()
     private val closing = AtomicBoolean(false)
+    private val arrived = AtomicLong()
+
+    /**
+     * How many bytes have been read from this SSH connection so far: from the bridge's standard output, an
+     * unfinished line included, and from the channels of [dial] and [shell]. They share the network, so
+     * a page that loads through a tunnel can hold up the bridge's answers.
+     */
+    val received: Long get() = arrived.get()
 
     /** The JSON-RPC client of the bridge. It is closed when the connection ends. */
     val rpc = RpcClient(::writeLine)
@@ -99,7 +122,7 @@ class SshBridge private constructor(
         thread(name = "calu-bridge-stderr", isDaemon = true) { keepTail(session.stderr) }
         thread(name = "calu-bridge-stdout", isDaemon = true) {
             val reason = try {
-                session.stdout.bufferedReader(Charsets.UTF_8).forEachLine(rpc::feed)
+                CountedStream(session.stdout, arrived).bufferedReader(Charsets.UTF_8).forEachLine(rpc::feed)
                 ended()
             } catch (lost: IOException) {
                 "The connection was lost: ${lost.message}"
@@ -146,14 +169,14 @@ class SshBridge private constructor(
     fun dial(port: Int): Tunnel {
         val channel = connection.createLocalStreamForwarder("127.0.0.1", port)
         return object : Tunnel {
-            override val input: InputStream = channel.inputStream
+            override val input: InputStream = CountedStream(channel.inputStream, arrived)
             override val output: OutputStream = channel.outputStream
             override fun close() = channel.close()
         }
     }
 
     /** Open the user's login shell on one more channel of this SSH connection; see [openShell]. */
-    suspend fun shell(size: TerminalSize): Shell = withContext(Dispatchers.IO) { openShell(connection, size) }
+    suspend fun shell(size: TerminalSize): Shell = withContext(Dispatchers.IO) { openShell(connection, size, arrived) }
 
     /**
      * End the bridge and the SSH connection, and with it a shell. Requests that wait on [rpc] fail at once.

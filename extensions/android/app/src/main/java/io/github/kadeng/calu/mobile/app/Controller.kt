@@ -207,7 +207,8 @@ data class AppState(
  * @param retryDelaysMs The waits before the first, second, ... attempt to restore a lost
  *   connection; the last one repeats.
  * @param pingEveryMs How often the server is asked for a sign of life.
- * @param pingTimeoutMs How long that answer may take before the connection counts as lost.
+ * @param pingTimeoutMs How long nothing at all may arrive after that request before the connection
+ *   counts as lost.
  * @param newDisplay Makes the picture of a terminal, see [TerminalSession].
  */
 class Controller(
@@ -256,6 +257,9 @@ class Controller(
     private var wanted = false
     private var attempts = 0
     private var visible = false
+
+    /** Holds a value from the moment the screens became visible until [keepAlive] has seen it. */
+    private val appeared = Channel<Unit>(Channel.CONFLATED)
     private var chat: ChatSession? = null
 
     /** Waits to open the chat pane over [chat]; null or ended if nothing waits. */
@@ -294,17 +298,29 @@ class Controller(
      * Tell the controller whether the app's screens are visible. A new step gets no
      * notification if the screen shows it (see [onScreen]). A visible screen also asks what
      * the connection needs of the user, so the notification about that is removed.
+     *
+     * When the screens become visible, a lost connection is restored at once instead of after the
+     * rest of its wait, and an open one is asked for a sign of life: Android may have cut it off
+     * from the network while another app was on the screen.
      */
     fun setVisible(shown: Boolean) {
+        val comes = shown && !visible
         visible = shown
         if (shown) notifier.connectionNeedsUser(null)
+        if (comes) {
+            appeared.trySend(Unit)
+            retryNow()
+        }
     }
 
     /**
      * Android has a network again: if the app waits to restore a lost connection, it does so
      * now. In every other state nothing happens.
      */
-    fun networkAvailable() {
+    fun networkAvailable() = retryNow()
+
+    /** Restore a lost connection now if the app waits to do so; otherwise do nothing. */
+    private fun retryNow() {
         if ((current.value.link as? Link.Failed)?.retrying == true) connect()
     }
 
@@ -821,11 +837,28 @@ class Controller(
         }
     }
 
-    /** Ask the server for a sign of life again and again; no answer in time is a lost connection. */
-    private suspend fun keepAlive(herd: Herd) {
+    /**
+     * Ask the server for a sign of life every [pingEveryMs], and at once when the screens become visible.
+     *
+     * The answer waits behind what the server sent before it. The replay of a long session has tens of
+     * megabytes, which take a slow network longer than [pingTimeoutMs]. Such a connection is not
+     * closed: the app would only ask for the same replay again. So the connection counts as lost once neither
+     * the answer nor a single other byte ([Herd.received]) came for [pingTimeoutMs].
+     *
+     * @throws IOException when the connection counts as lost.
+     */
+    private suspend fun keepAlive(herd: Herd): Unit = coroutineScope {
+        // The screens became visible before this connection was there.
+        appeared.tryReceive()
         while (true) {
-            delay(pingEveryMs)
-            withTimeoutOrNull(pingTimeoutMs) { herd.ping() } ?: throw IOException("The server does not answer.")
+            withTimeoutOrNull(pingEveryMs) { appeared.receive() }
+            val answer = async { herd.ping() }
+            var before = herd.received
+            while (withTimeoutOrNull(pingTimeoutMs) { answer.await() } == null) {
+                val now = herd.received
+                if (now == before) throw IOException("The server does not answer.")
+                before = now
+            }
         }
     }
 

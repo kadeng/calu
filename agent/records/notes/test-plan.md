@@ -4161,3 +4161,27 @@ and two more cases: the chat pane's bundle (`pane.js`, 354 KB, lines of up to 52
 The other five cases came out as before. 885,000 input tokens, 346,000 of them from the cache, and 21,000 output tokens for 21 runs; no case took
 longer than 21 s. The tool calls were not recorded, so it is not known how often the agent listed the strings. Not tried: a handwritten file with
 one generated block, a file over 2 MB, another model, a whole session.
+
+## CF. Lost connections of the Android app and the chat pane (2026-12-29, requirement 161, D398)
+
+Version 0.5.1 of the app. The tests are new unless the table names a whole layer.
+
+| What | How | Result |
+|---|---|---|
+| The pane comes back by itself | headless Chromium, a real server, and a proxy between them that drops every connection and answers 502 for a while (`tests/browser/test_web_pane.py`) | connected again without a password; when the server forgot the login meanwhile, the pane asks for it once the way is back |
+| The same test on the old pane (`5c01ffdd`) | a worktree of that commit | both cases fail: the old pane makes no attempt |
+| A slow connection stays open, a silent one is closed | `ControllerTest` with a scripted server | passed |
+| Bytes of all three channels count (bridge, tunnel, shell) | `EndToEndTest.theBridgeAnswersOverSsh` over real SSH, with the calu user password: the count grows by exactly what was read | passed |
+| `calu web` waits 120 s for the answer to a ping | `tests/unit/test_web_pane.py`, with and without TLS; it checks the setting only | passed; no test sends a long replay to a slow browser |
+
+| Layer | Result |
+|---|---|
+| App: JVM tests, `lintDebug` / emulator | 241, passed / 97 passed, 8 skipped (the end-to-end ones) |
+| App: end to end | with the calu user password passed on the final state; without it passed before the count of all channels |
+| VSCode extension and pane, with the type check | 765 |
+| Unit / database / browser, and with the database | 6,493 / 414 / 78, and 31 |
+
+The first version counted only the bytes of the bridge. The pane's replay comes through a tunnel on the same SSH connection and can hold up the
+bridge's answer, so the app could still have closed a working connection. A review of the diff found it, no test did.
+
+Not tried: a real phone, a real slow network, a replay of 31 MB over the emulator, Android's energy management.

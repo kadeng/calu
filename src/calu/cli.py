@@ -3544,6 +3544,12 @@ WEB_CHILD_STOP_S = 10.0
 """`calu serve` waits this many seconds for its `calu web` to end after SIGTERM, and
 then sends SIGKILL."""
 
+WEB_PING_TIMEOUT_S = 120.0
+"""`calu web` closes a WebSocket whose browser answers no ping for this many seconds. A ping
+waits behind what was sent before it, and the replay of a long session has up to
+`calu.bus.REPLAY_MAX_BYTES` in one message. Uvicorn's own 20 seconds cut off a phone that was
+still receiving it (agent/records/PLAN.md D398)."""
+
 
 def _web_beside_server(
     port: int,
@@ -5932,6 +5938,35 @@ def _read_login_fd(fd: int) -> bytearray:
     return secret
 
 
+def _web_server_config(app: Any, host: str, port: int, tls: tuple[str, str] | None) -> Any:
+    """Build the settings of the HTTP server that `calu web` runs.
+
+    Args:
+        app: The ASGI application (`calu.web.app.create_app`).
+        host: The loopback address it serves.
+        port: Its port.
+        tls: The certificate file and the key file for HTTPS; None serves HTTP.
+
+    Returns:
+        The `uvicorn.Config`. It logs warnings only, takes WebSocket messages of up to
+        `MAX_FRAME_BYTES`, and waits `WEB_PING_TIMEOUT_S` for the answer to a ping.
+    """
+    import uvicorn
+
+    return uvicorn.Config(
+        app,
+        host=host,
+        port=port,
+        log_level="warning",
+        access_log=False,
+        # A chat message may carry images (D220).
+        ws_max_size=MAX_FRAME_BYTES,
+        ws_ping_timeout=WEB_PING_TIMEOUT_S,
+        ssl_certfile=tls[0] if tls else None,
+        ssl_keyfile=tls[1] if tls else None,
+    )
+
+
 def cmd_web(args: argparse.Namespace, store: CredentialStore) -> None:
     """Serve the web interface: every session of every host, their history, the checkers.
 
@@ -6058,17 +6093,7 @@ def cmd_web(args: argparse.Namespace, store: CredentialStore) -> None:
             # log file, a systemd unit, `tmux pipe-pane` -- and the user sees nothing (D125).
             print(f"calu web on {scheme}://{WEB_HOST_NAME}:{args.port}/ ({how})", flush=True)
             print(_pane_line(WEB_HOST_NAME, args.port, scheme), flush=True)
-            config = uvicorn.Config(
-                app,
-                host=args.host,
-                port=args.port,
-                log_level="warning",
-                access_log=False,
-                # A chat message may carry images (D220).
-                ws_max_size=MAX_FRAME_BYTES,
-                ssl_certfile=tls[0] if tls else None,
-                ssl_keyfile=tls[1] if tls else None,
-            )
+            config = _web_server_config(app, args.host, args.port, tls)
             if args.ready_fd is not None:
                 # `calu serve` waits for this byte (`_start_web_child`).
                 os.write(args.ready_fd, b"1")

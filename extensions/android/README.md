@@ -7,7 +7,7 @@ steps that wait there, write to Claude and stop a turn. A terminal gives you a s
 For everything else the app shows the server's web interface. It reaches calu through SSH with a key
 of its own.
 
-State: version 0.5.0, built and tested in an emulator with the screen of a Samsung Galaxy A36
+State: version 0.5.1, built and tested in an emulator with the screen of a Samsung Galaxy A36
 (1080x2340, Android 16). It has not run on a real phone yet; "What is not tested" at the end
 says what that leaves open. It runs on Android 12 and later.
 
@@ -511,8 +511,14 @@ step that came during a mute stays silent afterwards.
 To be connected while it is not on screen, the app runs a foreground service with a silent
 notification ("Connected. 2 steps wait for you."). It ends with **Disconnect**. A lost
 connection is restored after 5, 15 and then every 60 seconds, and at once when Android has a
-network again; a server that does not answer a sign-of-life request within 15 seconds counts as
-lost.
+network again or you come back to the app. Every 30 seconds, and when you come back, the app asks the
+server for a sign of life. If nothing at all arrives for 15 seconds after that, the connection
+counts as lost. A long answer that is still arriving keeps it alive, such as the transcript of a long
+session over a slow network.
+
+The chat pane has a connection of its own inside that one. It starts again by itself after a loss and
+attaches to the same session, so you need not press **Restart bridge**. It asks for the password only if
+`calu web` refuses the sign-in and the app cannot sign in again with the password it has.
 
 If the app cannot restore the connection without you (the server refuses the password, shows
 another host key or refuses the app's key), one notification with a sound says so, because you hear of

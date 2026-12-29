@@ -97,8 +97,17 @@ class LockTest {
     private lateinit var activity: ActivityScenario<MainActivity>
     private val earlier = app.prompt
 
+    /**
+     * Prepare each test: a controller that is connected to a scripted server takes the place of the app's own,
+     * and [prompt] the place of Android's check.
+     *
+     * The app gets the permission to post notifications, which stays granted on the device, so that Android's
+     * question does not cover the screens. The settings trust the server's host key. The server has one
+     * running session, "release", and one step that waits, "git push origin main". [endTheApp] disconnects
+     * and gives the app its own controller and check back.
+     */
     @Before
-    fun connect() {
+    fun prepareAppWithScriptedServerAndCheck() {
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
         settings.trustHostKey("buildbox", 22, HOST_KEY)
         herd.allSessions += session("a", name = "release")

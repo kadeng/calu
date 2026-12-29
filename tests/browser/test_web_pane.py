@@ -8,10 +8,15 @@ window. Another opens it in an iframe of a page of another site. That iframe get
 a sign-in, so there the pane asks for the password (D279).
 """
 
+import asyncio
+import contextlib
 import functools
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import anyio
 import pytest
 
 from tests.browser.conftest import serve
@@ -219,6 +224,138 @@ async def test_a_pane_goes_on_after_a_new_sign_in_of_the_browser(
             assert await question.count() == 0, "the pane waits a moment before it asks"
         await wait_for_chat(page)
         await question.wait_for(state="detached", timeout=20_000)
+
+
+class WayToCaluWeb:
+    """A TCP proxy in front of a server, whose way to the server can be broken and restored.
+
+    It stands for the proxy in the Android app (`LocalWebProxy`): while the way is broken, it
+    answers each new connection with the status 502.
+    """
+
+    def __init__(self, port: int) -> None:
+        """Create the proxy; `listen` starts it.
+
+        Args:
+            port: The server's port on 127.0.0.1.
+        """
+        self.port = port
+        self.broken = False
+        self.refused = 0
+        """How many connections were answered with 502."""
+        self._open: set[asyncio.StreamWriter] = set()
+
+    @asynccontextmanager
+    async def listen(self) -> AsyncGenerator[str]:
+        """Accept connections on a free local port for the duration of the block.
+
+        Yields:
+            The base URL of the proxy.
+        """
+        server = await asyncio.start_server(self._serve, "127.0.0.1", 0)
+        try:
+            yield f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        finally:
+            server.close()
+            self._drop()
+
+    def break_off(self) -> None:
+        """Drop all open connections, and answer new ones with 502 until `restore`."""
+        self.broken = True
+        self._drop()
+
+    def restore(self) -> None:
+        """Pass new connections on to the server again."""
+        self.broken = False
+
+    def _drop(self) -> None:
+        """Close all open connections, without the closing handshake of a WebSocket."""
+        for writer in list(self._open):
+            writer.close()
+
+    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Pass one connection on until either side ends it, or answer it with 502.
+
+        Args:
+            reader: What the browser sends.
+            writer: To the browser.
+        """
+        self._open.add(writer)
+        upstream: asyncio.StreamWriter | None = None
+        try:
+            if self.broken:
+                await reader.readuntil(b"\r\n\r\n")
+                self.refused += 1
+                writer.write(
+                    b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                await writer.drain()
+                return
+            answers, upstream = await asyncio.open_connection("127.0.0.1", self.port)
+            self._open.add(upstream)
+            await asyncio.wait(
+                [
+                    asyncio.ensure_future(self._copy(reader, upstream)),
+                    asyncio.ensure_future(self._copy(answers, writer)),
+                ],
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        except asyncio.IncompleteReadError, OSError:
+            pass  # the browser gave the connection up
+        finally:
+            for end in (writer, upstream):
+                if end is not None:
+                    end.close()
+                    self._open.discard(end)
+
+    @staticmethod
+    async def _copy(source: asyncio.StreamReader, target: asyncio.StreamWriter) -> None:
+        """Copy bytes until the source ends or a connection breaks.
+
+        Args:
+            source: Where the bytes come from.
+            target: Where they go.
+        """
+        with contextlib.suppress(OSError):
+            while data := await source.read(65536):
+                target.write(data)
+                await target.drain()
+
+
+@pytest.mark.parametrize("login_known", [True, False])
+async def test_a_pane_connects_again_by_itself_after_the_way_to_calu_web_was_broken(
+    page: Any, tmp_path: Path, login_known: bool
+) -> None:
+    """Nobody clicks "Restart bridge". The pane asks for the password only if `calu web`, once it
+    answers again, does not know the login any more (it was restarted meanwhile)."""
+    app = pane_app(CredentialStore(tmp_path / "credentials.json"))
+    async with serve(app) as server:
+        way = WayToCaluWeb(int(server.rsplit(":", 1)[1]))
+        async with way.listen() as base:
+            await sign_in_to_calu_web(page, base)
+            await page.goto(f"{base}/pane")
+            await wait_for_chat(page)
+            question = page.locator(".pane-dialog")
+            restart = page.get_by_text("Restart bridge")
+            assert await restart.count() == 0
+
+            way.break_off()
+            await restart.first.wait_for(timeout=20_000)
+            # An attempt is the WebSocket and the question what calu web makes of the login.
+            with anyio.fail_after(20):
+                while way.refused < 4:
+                    await anyio.sleep(0.05)
+            assert await question.count() == 0, "a password cannot help while the way is broken"
+
+            if not login_known:
+                gate_of(app).browsers.clear()
+            way.restore()
+            if not login_known:
+                await sign_in(page, PASSWORD)
+            await page.wait_for_function(
+                "!/Restart bridge|Starting calu/.test(document.body.innerText)", timeout=20_000
+            )
+            assert await question.count() == 0
 
 
 async def test_the_pane_runs_in_an_iframe_of_another_site(page: Any, tmp_path: Path) -> None:
