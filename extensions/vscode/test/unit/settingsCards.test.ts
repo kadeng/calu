@@ -7,7 +7,7 @@ import type { IdeModelsResult, IdeTemporaryRule, ModelPreset } from '../../src/b
 import { EDITOR_SETTINGS } from '../../src/shared/editorSettings';
 import type { SettingsData, SettingsWebviewMessage } from '../../src/shared/settingsMessages';
 import { rowView } from '../../src/shared/settingsModel';
-import { renderHonestyCard, renderModelsCard, renderRulesCard, renderSpectatorCard, type CardHost, type CardState } from '../../webview/settingsCards';
+import { renderAgentsCard, renderHonestyCard, renderModelsCard, renderRulesCard, renderSpectatorCard, type CardHost, type CardState } from '../../webview/settingsCards';
 import { createRow, failRow, updateRow, type RowHost } from '../../webview/settingsRows';
 
 /** The parts of a DOM element that the settings webview uses. */
@@ -221,6 +221,49 @@ describe('"Use one model for everything"', () => {
   it('names the trace redaction agent among the roles', () => {
     const card = renderModelsCard(dataWith({ presets }), freshState(), recordingHost().host) as unknown as FakeElement;
     expect(card.textContent).toContain('the summarizer, the trace redaction agent and the honesty reviewer');
+  });
+});
+
+describe('the Coding agents card', () => {
+  const models: ModelPreset[] = [
+    { id: 'default', label: 'Default', group: 'Default', model: '', note: 'none' },
+    { id: 'sol', label: 'OpenAI · Sol', group: 'OpenAI', model: 'openai:sol', note: 'Needs OPENAI_API_KEY in the key file.' },
+    { id: 'savant', label: 'SubQ · Savant', group: 'SubQ', model: 'subq:savant', note: 'Needs SUBQ_API_KEY in the key file.' },
+  ];
+
+  /** The card of a dialog with these settings, and what it stores. */
+  function agentsCard(values: Record<string, unknown>): { card: FakeElement; stored: [string, unknown][] } {
+    const stored: [string, unknown][] = [];
+    const { host } = recordingHost();
+    host.commit = (key, value) => stored.push([key, value]);
+    host.view = (key) => {
+      if (!(key in values)) return undefined;
+      const kind = key === 'harness' ? 'choice' : key === 'pydantic_ai.model' ? 'model' : 'text';
+      return rowView({ key, kind, choices: kind === 'choice' ? ['claude', 'pydantic_ai'] : [], type: '', default: '', description: '', value: values[key], is_set: true });
+    };
+    return { card: renderAgentsCard(freshState(), host, models) as unknown as FakeElement, stored };
+  }
+
+  it("chooses the model of calu's own agent beside its switch, and says which key the model needs", () => {
+    const { card, stored } = agentsCard({ harness: 'claude', 'claude.model': 'opus', 'pydantic_ai.model': 'subq:savant' });
+    const picker = card.byId('agent-pydantic_ai-model');
+    expect(picker.value).toBe('subq:savant');
+    expect(card.byId('agent-pydantic_ai-model-needs').textContent).toBe('Needs SUBQ_API_KEY in the key file.');
+    expect(card.textContent).toContain('OpenAI · Sol');
+
+    picker.value = 'openai:sol';
+    picker.fire('change');
+    picker.value = '';
+    picker.fire('change');
+    expect(stored).toEqual([['pydantic_ai.model', 'openai:sol'], ['pydantic_ai.model', null]]);
+    // Claude Code names its models itself; its card "Models" has them.
+    expect(() => card.byId('agent-claude-model')).toThrow('no element');
+  });
+
+  it('keeps a model that is not on the list, without a word about its key', () => {
+    const { card } = agentsCard({ harness: 'claude', 'pydantic_ai.model': 'ollama:qwen' });
+    expect(card.byId('agent-pydantic_ai-model-custom').value).toBe('ollama:qwen');
+    expect(card.byId('agent-pydantic_ai-model-needs').textContent).toBe('');
   });
 });
 

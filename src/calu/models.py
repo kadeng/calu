@@ -64,6 +64,7 @@ from pydantic_ai.messages import (
     ToolReturnPart,
 )
 from pydantic_ai.models import Model
+from pydantic_ai.profiles import ModelProfile, merge_profile
 from pydantic_ai.settings import ModelSettings
 
 from calu import debuglog, logfile
@@ -79,6 +80,10 @@ SUBQ_BASE_URL = "https://api.subq.ai/v1"
 
 SUBQ_SAVANT_CONTEXT_WINDOW = 4_194_304
 """Context window in tokens of the SubQ Savant models (4M)."""
+
+MISTRAL_5_CONTEXT_WINDOW = 1_000_000
+"""Context window in tokens of the Mistral 5 models ("1M" on their model pages, December 2026).
+It is used while Pydantic AI does not know it."""
 
 MAX_ANSWER_TOKENS = 8_000
 """Default cap on the output tokens of one model answer (thinking included on most providers).
@@ -539,7 +544,8 @@ def resolve_model(model: str | Model) -> str | Model:
     `SUBQ_BASE_URL` for "subq:" models. For Claude on Bedrock it turns thinking off. For
     "subq:" models it builds an `OpenAIResponsesModel` on `OpenAICompatibleProvider("subq")`
     so encrypted reasoning stays out of visible thinking text, and attaches Savant's 4M context
-    window and always-on reasoning efforts (`low`, `high`, `max`) for `subq-savant*` models.
+    window and always-on reasoning efforts (`low`, `high`, `max`) for `subq-savant*` models. For
+    the Mistral 5 models it adds the context window that Pydantic AI does not know.
 
     Args:
         model: A Pydantic AI model string (e.g. "mistral:mistral-small-2603" or
@@ -572,7 +578,14 @@ def resolve_model(model: str | Model) -> str | Model:
             from pydantic_ai.providers.mistral import MistralProvider
 
             base_url = os.environ.get("MISTRAL_BASE_URL") or MISTRAL_EU_BASE_URL
-            return MistralModel(name, provider=MistralProvider(base_url=base_url))
+            mistral = MistralProvider(base_url=base_url)
+            known = MistralModel(name, provider=mistral)
+            if known.context_window is None and name.startswith("mistral-5-"):
+                window = ModelProfile(context_window=MISTRAL_5_CONTEXT_WINDOW)
+                return MistralModel(
+                    name, provider=mistral, profile=merge_profile(known.profile, window)
+                )
+            return known
         if provider == "bedrock" and "anthropic.claude" in name:
             from pydantic_ai.models.bedrock import BedrockConverseModel
             from pydantic_ai.providers.bedrock import BedrockProvider

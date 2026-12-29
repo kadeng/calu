@@ -1,4 +1,4 @@
-"""The model presets an editor offers for "use one model for everything".
+"""The model presets an editor offers for "use one model for everything" and for each model setting.
 
     calu.web.settings.MODEL_OPTIONS ─┐
     calu.config.BEDROCK_EU_HAIKU  ───┴──► PRESETS ──► `ide.models.presets` ──► the editor
@@ -52,7 +52,23 @@ def _mistral_small() -> str:
     raise LookupError("MODEL_OPTIONS offers no small Mistral model")
 
 
-_ANTHROPIC_NOTE = "Needs ANTHROPIC_API_KEY in calu's env file (~/.config/calu/.env)."
+def _key_note(variable: str) -> str:
+    """Say where the key of a provider belongs.
+
+    Args:
+        variable: The variable that holds it, e.g. "MISTRAL_API_KEY".
+
+    Returns:
+        The variable, the key file of both kinds of installation, and that a running server has
+        to be started again.
+    """
+    return (
+        f"Needs {variable} in calu's key file: /etc/calu/.env if calu was installed as root, "
+        "otherwise ~/.config/calu/.env. Start `calu serve` again after you add it."
+    )
+
+
+_ANTHROPIC_NOTE = _key_note("ANTHROPIC_API_KEY")
 _BEDROCK_NOTE = (
     "Needs AWS credentials that may call Bedrock (the usual AWS environment variables, "
     "profile or instance role) and access to the model in the account's region."
@@ -108,15 +124,35 @@ PRESETS: tuple[Preset, ...] = (
         "Mistral · Mistral Small",
         "Mistral",
         _mistral_small(),
-        "Needs MISTRAL_API_KEY in calu's env file (~/.config/calu/.env).",
+        _key_note("MISTRAL_API_KEY"),
+    ),
+    Preset(
+        "mistral-flash",
+        "Mistral · Mistral 5 Flash (for coding agents, 1M context)",
+        "Mistral",
+        "mistral:mistral-5-flash",
+        _key_note("MISTRAL_API_KEY"),
+    ),
+    Preset(
+        "openai-luna",
+        "OpenAI · GPT-6 Luna (small and fast, 1M context)",
+        "OpenAI",
+        "openai:gpt-6-luna",
+        _key_note("OPENAI_API_KEY"),
+    ),
+    Preset(
+        "openai-sol",
+        "OpenAI · GPT-6.2 Sol (for coding agents, 1M context)",
+        "OpenAI",
+        "openai:gpt-6.2-sol",
+        _key_note("OPENAI_API_KEY") + " Slower and more expensive than Luna.",
     ),
     Preset(
         "subq-savant",
         "SubQ · SubQ Savant (4M context)",
         "SubQ",
         "subq:subq-savant-latest",
-        "Needs SUBQ_API_KEY in calu's env file (~/.config/calu/.env). "
-        "4M context window; alternative to Haiku and Mistral.",
+        _key_note("SUBQ_API_KEY"),
     ),
 )
 """The presets in the order an editor shows them."""

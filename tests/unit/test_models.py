@@ -37,6 +37,41 @@ def test_mistral_uses_the_eu_endpoint_by_default(monkeypatch: pytest.MonkeyPatch
     assert model.base_url.rstrip("/").startswith(MISTRAL_EU_BASE_URL)
 
 
+def test_the_context_windows_of_the_offered_coding_models_are_known(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Without a known window calu assumes 128,000 tokens and compacts a conversation early. The
+    setting `pydantic_ai.context_window` is no way out, because it counts for every model."""
+    from pydantic_ai.models import infer_model
+
+    for variable in ("MISTRAL_API_KEY", "OPENAI_API_KEY", "SUBQ_API_KEY"):
+        monkeypatch.setenv(variable, "test")
+    windows = {
+        name: infer_model(resolve_model(name)).context_window
+        for name in (
+            "mistral:mistral-5-flash",
+            "mistral:mistral-small-2603",
+            "openai:gpt-6-luna",
+            "openai:gpt-6.2-sol",
+            "subq:subq-savant-latest",
+            "mistral:of-tomorrow",
+        )
+    }
+    assert windows == {
+        "mistral:mistral-5-flash": 1_000_000,
+        "mistral:mistral-small-2603": 262_144,
+        "openai:gpt-6-luna": 1_050_000,
+        "openai:gpt-6.2-sol": 1_050_000,
+        "subq:subq-savant-latest": 4_194_304,
+        "mistral:of-tomorrow": None,
+    }
+    plain, flash = (
+        infer_model(resolve_model(f"mistral:{name}")).profile
+        for name in ("of-tomorrow", "mistral-5-flash")
+    )
+    assert {**plain, "context_window": 1_000_000} == flash, "nothing else changes"
+
+
 def test_mistral_base_url_can_be_overridden(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("MISTRAL_BASE_URL", "https://api.mistral.ai")
     monkeypatch.setenv("MISTRAL_API_KEY", "test")

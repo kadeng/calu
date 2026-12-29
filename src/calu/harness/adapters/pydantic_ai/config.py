@@ -22,8 +22,10 @@ class PydanticAiConfig(AgentConfig):
 
     model: str | None = None
     """Pydantic AI model string of the coding agent, for example `subq:subq-savant-latest`,
-    `mistral:mistral-5-flash`, `anthropic:claude-sonnet-5-5` or `openai:gpt-4.1`. None uses
-    calu's default model."""
+    `mistral:mistral-5-flash`, `openai:gpt-6.2-sol` or `anthropic:claude-sonnet-5-5`. The
+    provider's key (`SUBQ_API_KEY`, `MISTRAL_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`)
+    belongs in calu's key file: `/etc/calu/.env` if calu was installed as root, otherwise
+    `~/.config/calu/.env`. None uses calu's default model."""
 
     effort: Effort | None = None
     """How much the model thinks (`low`, `medium`, `high`, `xhigh`, `max`), for providers that
@@ -55,9 +57,9 @@ class PydanticAiConfig(AgentConfig):
     cheaper and forgets details sooner."""
 
     context_window: int | None = Field(default=None, ge=10_000)
-    """Size of the model's context window in tokens. Set it if a session says that it doesn't
-    know the size, for example 1048576 for `mistral:mistral-5-flash`; calu then assumes 128,000.
-    It applies to every model of this harness."""
+    """Size of the model's context window in tokens. Set it only if a session says that it doesn't
+    know the size; calu then assumes 128,000. It applies to every model of this harness, also to
+    those whose larger window calu knows, such as SubQ Savant's 4 million."""
 
     use_claude_settings: bool = False
     """Take over what you have set up for Claude Code: its MCP servers, the `deny` and `ask`

@@ -1635,6 +1635,9 @@ broken down or extended. Derived requirements and design decisions belong in
     see no option to select the harness." Agreed on the proposal, for right after the rename of `claude_session_id`: the app
     asks for agent and model under "New session"; the session list names the agent of running sessions too, and offers more
     than 20 stored conversations.
+165. Models of other providers for calu's own agent (stated 2026-12-29): "Which env var do I have to set, and where, to enable
+    Subq and Mistral? Can these both be easily chosen as pydantic coding models? How about OpenAI models? Make sure it's
+    described in the docs, including quickstart section of the readme. It should also be easy inside the settings dialog."
 
 ## Soft goals and priorities
 

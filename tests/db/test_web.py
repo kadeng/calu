@@ -479,9 +479,15 @@ async def test_one_settings_page_holds_the_values_the_instructions_and_the_rules
                 "anthropic:claude-sonnet-5-5",
                 "bedrock:anthropic.claude-opus-5-5",
                 "mistral:mistral-small-2603",
+                "mistral:mistral-5-flash",
+                "openai:gpt-6.2-sol",
+                "subq:subq-savant-latest",
                 "anthropic:claude-haiku-5-5",
             ):
                 assert f'<option value="{offered}' in page
+            # The heading of a provider names the variable of its key.
+            for variable in ("MISTRAL_API_KEY", "OPENAI_API_KEY", "SUBQ_API_KEY"):
+                assert f"({variable})" in page
             assert 'data-model-for="f-command_checker-model"' in page
             assert 'href="https://pydantic.dev/docs/ai/models/overview/"' in page
             assert 'name="changeset_checker.effort"' in page

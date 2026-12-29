@@ -374,8 +374,19 @@ async def test_the_presets_need_no_database_and_hold_no_large_mistral_model(
         "bedrock-sonnet",
         "bedrock-eu-haiku",
         "mistral-small",
+        "mistral-flash",
+        "openai-luna",
+        "openai-sol",
         "subq-savant",
     ]
+    # Each note names the variable of the key and the key files of both kinds of installation.
+    for name, variable in {
+        "mistral-flash": "MISTRAL_API_KEY",
+        "openai-sol": "OPENAI_API_KEY",
+        "subq-savant": "SUBQ_API_KEY",
+    }.items():
+        note = by_id[name]["note"]
+        assert variable in note and "/etc/calu/.env" in note and "~/.config/calu/.env" in note
     assert by_id["default"]["model"] == ""
     assert by_id["anthropic-haiku"]["model"] == "anthropic:claude-haiku-5-5"
     assert by_id["bedrock-eu-haiku"]["model"] == BEDROCK_EU_HAIKU

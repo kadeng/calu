@@ -55,7 +55,7 @@ The operating system then keeps the agent away from Calu's logins and keys.
 curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | sudo bash -s -- --with-sandbox
 
 # 2. Give the checkers their API key: add the line ANTHROPIC_API_KEY=sk-ant-... to this file.
-#    Calu's own agent finds the key of its provider here too, e.g. MISTRAL_API_KEY=...
+#    Calu's own agent finds the key of its provider here too: MISTRAL_API_KEY, OPENAI_API_KEY or SUBQ_API_KEY.
 sudoedit /etc/calu/.env
 
 # 3. Start the server and the web interface. It asks for your sudo password, then for the password from step 1.
@@ -72,7 +72,8 @@ runs as you: it could change the program that supervises it. Calu says so at eac
 sudo apt install bubblewrap socat gcc
 curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | bash -s -- --without-root
 
-# 2. Give the checkers their API key, and Calu's own agent the key of its provider.
+# 2. Give the checkers their API key, and Calu's own agent the key of its provider
+#    (MISTRAL_API_KEY, OPENAI_API_KEY or SUBQ_API_KEY).
 echo 'ANTHROPIC_API_KEY=sk-ant-...' >> ~/.config/calu/.env
 echo 'MISTRAL_API_KEY=...' >> ~/.config/calu/.env
 
@@ -103,7 +104,32 @@ calu start ~/projects/ml --harness pydantic_ai --model mistral:mistral-5-flash
 |---|---|
 | Claude Code | Run `claude` once in the project folder: sign in, and trust the folder. |
 | Antigravity CLI | Install `agy` (Calu runs version 1.6.x and refuses others), then `agy login`. |
-| Calu's own agent | Put your provider's key beside the checkers' key, as above. |
+| Calu's own agent | Put your provider's key beside the checkers' key, as above, and choose a model, as below. |
+
+### Mistral, OpenAI or SubQ as the coding model
+
+Calu's own agent works with the models of many providers. For each one you need its key and the
+name of a model:
+
+| Provider | Line in the key file | A model to start with |
+|---|---|---|
+| Mistral | `MISTRAL_API_KEY=...` | `mistral:mistral-5-flash` |
+| OpenAI | `OPENAI_API_KEY=...` | `openai:gpt-6.2-sol` |
+| SubQ (context of 4 million tokens) | `SUBQ_API_KEY=...` | `subq:subq-savant-latest` |
+| Anthropic | `ANTHROPIC_API_KEY=...` | `anthropic:claude-sonnet-5-5` |
+
+The key file is `/etc/calu/.env` if you installed Calu as root, and `~/.config/calu/.env`
+otherwise. `calu serve` reads it when it starts, so start it again after you add a key.
+
+Choose the model in the settings: on the card **Coding agents** in VSCode, or under **Agents and
+models** in the web interface. The list names the key each provider needs. Or in a terminal:
+
+```bash
+calu config set pydantic_ai.enabled true
+calu config set pydantic_ai.model openai:gpt-6.2-sol               # the default for new sessions
+calu config add pydantic_ai.models mistral:mistral-5-flash         # more to choose from
+calu doctor --keys                                                 # with sudo for the root installation
+```
 
 ### Then
 
@@ -245,7 +271,7 @@ Calu ships three coding harnesses behind one abstract interface (`calu.harness.a
 |---|---|---|---|
 | **Claude Code** (default) | `claude` | Runs the real headless `claude` CLI | Keeps your Claude models, skills, subagents, MCP servers, `CLAUDE.md`, auto mode, and Bash sandbox. Supports `/btw` side questions and IDE code questions. |
 | **Antigravity CLI (`agy`)** | `antigravity` | Runs `agy acp`. A hook asks Calu before each tool call, and `agy`'s own permission request asks a second time, so a hook that fails lets nothing through. | Uses your `agy` login, but settings of its own, so your `~/.gemini` stays as it is. You can switch models live and watch subagents. Runs `agy` 1.6.x only. Answers `/btw` side questions. |
-| **Calu's own agent** | `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | Works with models of `anthropic:`, `openai:`, `mistral:`, `bedrock:`, `fireworks:`, and a local `ollama:`. Its shell commands run in a bubblewrap sandbox without network, and you can fork a conversation at any turn. If you like, it takes over the MCP servers and the `deny` and `ask` rules from your Claude Code. Keeps a todo list, starts subagents that work side by side, works towards a `/goal`, and answers `/btw` side questions. |
+| **Calu's own agent** | `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | Works with models of `anthropic:`, `openai:`, `mistral:`, `subq:`, `bedrock:`, `fireworks:`, and a local `ollama:`. Its shell commands run in a bubblewrap sandbox without network, and you can fork a conversation at any turn. If you like, it takes over the MCP servers and the `deny` and `ask` rules from your Claude Code. Keeps a todo list, starts subagents that work side by side, works towards a `/goal`, and answers `/btw` side questions. |
 
 Only Claude Code is enabled at first; `calu config set antigravity.enabled true` and
 `calu config set pydantic_ai.enabled true` add the other two. You choose the harness per

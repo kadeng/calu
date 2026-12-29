@@ -34,6 +34,7 @@ import {
   selectedPresetId,
   setupRows,
   setupSummary,
+  type AgentRow,
   type SetupRow,
 } from '../src/shared/settingsView';
 import { add, button, el, icon, modelPicker, rich, wireRadios, type IconName } from './settingsDom';
@@ -564,13 +565,51 @@ function renderPerRole(parts: ReturnType<typeof modelParts>, state: CardState, h
 }
 
 /**
- * Build the Coding agents card: one switch per agent with its models, and the default agent.
+ * Build the model list of an agent that takes a model of any provider (calu's own agent).
+ *
+ * @param agent The agent.
+ * @param host The dialog; the list stores `<agent>.model` with `host.commit`.
+ * @param presets The models to offer, grouped by provider.
+ * @returns The list, and under it what the chosen model needs, such as the key of its provider;
+ *   `null` for an agent that names its models itself.
+ */
+function agentModel(agent: AgentRow, host: CardHost, presets: readonly ModelPreset[]): HTMLElement | null {
+  const key = `${agent.id}.model`;
+  const view = host.view(key);
+  if (view?.control !== 'model') return null;
+  const stored = typeof view.value === 'string' ? view.value : '';
+  const id = `agent-${agent.id}-model`;
+  const picker = modelPicker({
+    id,
+    testid: id,
+    value: stored,
+    choices: presetChoices(presets),
+    emptyLabel: "calu's default model",
+    customLabel: `${agent.label}: custom model`,
+    describedBy: `${id}-needs`,
+    onCommit: (value) => {
+      if (value !== stored) host.commit(key, value === '' ? null : value);
+    },
+  });
+  const needs = presets.find((preset) => presetModel(preset) === stored)?.note ?? '';
+  return add(
+    el('div', 'field'),
+    el('label', 'field-label', 'Model', { for: id }),
+    picker.el,
+    el('div', 'sub-lead', needs, { id: `${id}-needs`, testid: `${id}-needs` }),
+  );
+}
+
+/**
+ * Build the Coding agents card: one switch per agent with its models, and the default agent. An
+ * agent that takes a model of any provider also gets a list to choose it from (`agentModel`).
  *
  * @param state The card state (`errors.agents`).
  * @param host The dialog; each control stores its setting with `host.commit`.
+ * @param presets The models such a list offers.
  * @returns The card, or `null` if calu has no setting `harness`.
  */
-export function renderAgentsCard(state: CardState, host: CardHost): HTMLElement | null {
+export function renderAgentsCard(state: CardState, host: CardHost, presets: readonly ModelPreset[] = []): HTMLElement | null {
   const agents = agentRows((key) => host.view(key));
   if (agents.length === 0) return null;
   const section = card('agents', 'Coding agents', 'What a session can run on. With more than one agent or model to choose from, calu asks when you start a session.');
@@ -589,6 +628,7 @@ export function renderAgentsCard(state: CardState, host: CardHost): HTMLElement 
           el('label', 'field-label', agent.label, { for: id }),
           el('div', 'sub-lead', `Models: ${agent.models}`, { id: `${id}-models` }),
           button('Choose its models', 'btn link', () => host.reveal(`${agent.id}.models`), { testid: `${id}-link`, 'aria-label': `Choose the models of ${agent.label}` }, 'arrow'),
+          agentModel(agent, host, presets),
         ),
       ),
     );

@@ -79,7 +79,7 @@ MODEL_SUGGESTIONS = ("fable", "opus", "sonnet", "haiku")
 
 MODEL_OPTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     (
-        "Anthropic API",
+        "Anthropic API (ANTHROPIC_API_KEY)",
         (
             ("anthropic:claude-haiku-5-5", "Claude Haiku 5.5"),
             ("anthropic:claude-sonnet-5-5", "Claude Sonnet 5.5"),
@@ -87,7 +87,7 @@ MODEL_OPTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ),
     ),
     (
-        "AWS Bedrock",
+        "AWS Bedrock (your AWS credentials)",
         (
             ("bedrock:anthropic.claude-haiku-5-5", "Claude Haiku 5.5"),
             ("bedrock:anthropic.claude-sonnet-5-5", "Claude Sonnet 5.5"),
@@ -99,15 +99,26 @@ MODEL_OPTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ),
     ),
     (
-        "Mistral",
+        "Mistral (MISTRAL_API_KEY)",
         (
+            ("mistral:mistral-5-flash", "Mistral 5 Flash (for coding agents, 1M context)"),
+            ("mistral:mistral-5-nano", "Mistral 5 Nano (1M context)"),
             ("mistral:mistral-small-2603", "Mistral Small 4"),
-            ("mistral:mistral-medium-latest", "Mistral Medium"),
+            ("mistral:mistral-large-4-0", "Mistral Large 4 (1M context)"),
             ("mistral:ministral-3b-latest", "Ministral 3B"),
         ),
     ),
     (
-        "SubQ",
+        "OpenAI (OPENAI_API_KEY)",
+        (
+            ("openai:gpt-6-luna", "GPT-6 Luna (small and fast, 1M context)"),
+            ("openai:gpt-6.1-terra", "GPT-6.1 Terra (1M context)"),
+            ("openai:gpt-6.2-sol", "GPT-6.2 Sol (for coding agents, 1M context)"),
+            ("openai:gpt-6.3-astra", "GPT-6.3 Astra (the largest, 1M context)"),
+        ),
+    ),
+    (
+        "SubQ (SUBQ_API_KEY)",
         (
             ("subq:subq-savant-latest", "SubQ Savant (latest, 4M context)"),
             ("subq:subq-savant-1.5", "SubQ Savant 1.5 (4M context)"),
@@ -116,7 +127,8 @@ MODEL_OPTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
 )
 """The models offered for every setting that takes a Pydantic AI model string (the checkers, the
 narrator, the summarizer, the honesty reviewer and appeal judge, the redaction agent, calu's own
-coding agent): (provider, ((model string, label), ...)). A suggestion list, not a limit: the
+coding agent): (provider, ((model string, label), ...)). The provider's text is the heading in the
+list and names the variable with its key in parentheses. A suggestion list, not a limit: the
 field takes any model string.
 The Bedrock entries are model ids; an account that reaches a model only through a regional
 inference profile needs that profile's id instead (`calu config models auto` finds one)."""

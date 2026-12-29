@@ -586,13 +586,13 @@ function cardSpecs(shown: SettingsData): CardSpec[] {
     {
       id: 'agents',
       label: 'Coding agents',
-      keywords: 'coding agents agent harness enabled default claude antigravity pydantic ai models provider session start',
-      render: () => renderAgentsCard(ui.cards, cardHost),
+      keywords: 'coding agents agent harness enabled default claude antigravity pydantic ai models provider session start mistral openai gpt subq savant key',
+      render: () => renderAgentsCard(ui.cards, cardHost, Array.isArray(shown.presets?.presets) ? shown.presets.presets : []),
     },
     {
       id: 'models',
       label: 'Models',
-      keywords: 'models model presets anthropic bedrock fireworks mistral haiku sonnet roles claude effort',
+      keywords: 'models model presets anthropic bedrock fireworks mistral openai gpt subq savant haiku sonnet roles claude effort key',
       render: () => renderModelsCard(shown, ui.cards, cardHost),
     },
     {

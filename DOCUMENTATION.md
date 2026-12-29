@@ -311,22 +311,26 @@ beside the checkers' keys, in `/etc/calu/.env` for a root installation and in
    `grep_files`, `ask_user`, `start_subagent`, and `write_todos`, its todo list for longer work. Open a
    `write_todos` row in the chat to see which steps are done, in progress and open. The file
    tools reach only files inside the project.
-2. **Add your provider credentials.** Put the API key for your chosen model provider in
-   `~/.config/calu/.env` (or in the environment, or encrypted in PostgreSQL with
-   `calu keys set <VAR>`):
+2. **Add your provider credentials.** Put the API key for your chosen model provider in Calu's key
+   file: `/etc/calu/.env` for a root installation (`sudoedit /etc/calu/.env`), and
+   `~/.config/calu/.env` for your own. The environment works too, and so does PostgreSQL, where
+   `calu keys set <VAR>` stores the key encrypted. `calu serve` reads the keys when it starts, so
+   start it again afterwards.
 
    | Provider | Env variable / auth | Example model string |
    |---|---|---|
    | Mistral (EU endpoint by default; `MISTRAL_BASE_URL` overrides) | `MISTRAL_API_KEY` | `mistral:mistral-5-flash` |
    | SubQ (4M context window, OpenAI-compatible Responses API; `SUBQ_BASE_URL` overrides) | `SUBQ_API_KEY` | `subq:subq-savant-latest` |
-   | Anthropic API | `ANTHROPIC_API_KEY` | `anthropic:claude-sonnet-4-6` |
-   | OpenAI API | `OPENAI_API_KEY` | `openai:gpt-4.1` |
+   | Anthropic API | `ANTHROPIC_API_KEY` | `anthropic:claude-sonnet-5-5` |
+   | OpenAI API | `OPENAI_API_KEY` | `openai:gpt-6.2-sol`, or the smaller `openai:gpt-6-luna` |
    | Fireworks | `FIREWORKS_API_KEY` | `fireworks:accounts/fireworks/models/<model>` |
    | AWS Bedrock | the usual AWS credentials, and a region in `AWS_DEFAULT_REGION` | `bedrock:eu.anthropic.claude-sonnet-4-6-v1:0` |
    | Local Ollama | `OLLAMA_BASE_URL`, usually `http://localhost:11434/v1` | `ollama:qwen2.5-coder:32b` |
 
    Google's models don't work here yet, because Calu doesn't install Google's client
-   library. `calu doctor --keys` checks your keys.
+   library. `calu doctor --keys` checks your keys (`sudo calu doctor --keys` for a root
+   installation). Its line "harness pydantic_ai" is about Calu's default settings, not about the
+   model you chose, because `calu doctor` doesn't read your settings for it.
 
    Calu removes the provider keys it knows from the environment of the agent's commands. It
    leaves AWS credentials there, as your own tools may need them; hide them with
@@ -343,7 +347,10 @@ beside the checkers' keys, in `/etc/calu/.env` for a root installation and in
 
    A project's network policy goes first: `full` opens the network, `none` closes it.
    `proxy` closes it too, because this harness has no proxy that could filter.
-4. **Enable it, set optional defaults, and start:**
+4. **Enable it, choose a model, and start.** In VSCode, the card **Coding agents** of the settings
+   has the switch and the list of models. In the web interface they are under **Agents and models**.
+   Each list has models of Anthropic, Bedrock, Mistral, OpenAI and SubQ, names the key they need,
+   and takes any other model string too. In a terminal:
    ```bash
    calu config set pydantic_ai.enabled true
    calu config set pydantic_ai.model mistral:mistral-5-flash
@@ -367,9 +374,15 @@ calu config set pydantic_ai.compact_at_tokens 200000    # cheaper, but forgets d
 calu config set pydantic_ai.context_window 1048576      # if a session says it doesn't know the size
 ```
 
-You need the second setting for `mistral:mistral-5-flash`, for example. Pydantic AI doesn't know
-how large its window is, and Calu then assumes 128,000 tokens. For `subq:subq-savant-latest`, Calu
-already sets its 4M context window (`4,194,304` tokens) automatically.
+You need the second setting only for a model whose window Calu doesn't know. It then assumes 128,000
+tokens, and the session says so. Calu knows the windows of the models in the settings' list, such
+as 1 million tokens for Mistral 5 Flash and the GPT-6 models, and 4,194,304 for SubQ Savant. The
+setting counts for every model of this harness, so a value for a small one also limits a large one.
+
+For SubQ Savant a higher limit can make sense: with the default of 600,000 tokens it uses a seventh
+of its window. Calu compacts at 85% of the window at the latest, which is about 3,560,000 tokens there.
+Every request sends the whole conversation, so check first how much of it your provider serves from
+its cache, and what that costs.
 
 Check whether your model charges more for long prompts. Claude Haiku 5.5 costs five times as much
 once a prompt is longer than 100,000 tokens, so set `compact_at_tokens` to 100,000 for it.
@@ -1927,7 +1940,8 @@ open in the web-based git browser that your project already uses (`web.git_url_t
 - Checker instructions are shared by every project and edited in the global scope.
 - Each checker's pane shows the checker's track record: its decisions, its cost, and the steps
   it approved that a person then denied. Use those steps to correct the instructions.
-- A model field offers a list by provider (Anthropic, AWS Bedrock, Mistral, SubQ); "Other"
+- A model field offers a list by provider (Anthropic, AWS Bedrock, Mistral, OpenAI, SubQ), with the
+  key each one needs; "Other"
   takes any model string Pydantic AI supports. The
   Bedrock entries are model ids. An account that reaches a model only through a regional
   inference profile needs that profile's id. `calu config models auto` finds the EU Haiku

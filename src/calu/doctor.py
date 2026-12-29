@@ -946,7 +946,10 @@ def harness_findings() -> list[Finding]:
             Finding(
                 f"harness {name}",
                 not missing,
-                " ".join(missing) or f"{harness.product_name} is ready",
+                # Without the settings, this can name another model than the one a session gets.
+                f"with calu's default settings, not yours: {' '.join(missing)}"
+                if missing
+                else f"{harness.product_name} is ready",
                 essential=False,
             )
         )
