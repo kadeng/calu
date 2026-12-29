@@ -10,6 +10,9 @@ A checker request has this layout; each text is its own content block:
                   step n                                               <- CachePoint (write)
     step to check
 
+The instructions hold the checker's rules in one block `<rules>`. In every text that calu did not
+write, also in what the tools read, a tag of that name is encoded (`calu.rules_block`).
+
 Caching per checked tool call: the previous check ended its cached prefix after its last step.
 That step is this check's step n-1. This check repeats all blocks before it byte for byte
 (`TurnRecord.render_parts`). The CachePoint after step n-1 therefore reads that entry, and the
@@ -53,6 +56,7 @@ from calu.checkers.render import render_step_cut
 from calu.checkers.rules import Rules
 from calu.checkers.tools import CodeTools, StepTimes
 from calu.models import MAX_ANSWER_TOKENS, cache_settings, run_bounded
+from calu.rules_block import encode_rules_tags
 
 log = logging.getLogger(__name__)
 
@@ -174,7 +178,9 @@ def context_parts(context: CheckContext, prefix_heading: str) -> list[str | Cach
     Layout and the reason for the cache point positions: module docstring. Empty parts are
     left out. Of the candidate positions (after the prefix, after the completed turns, after
     each of the last two steps) only the last two are kept, because the `Caching` capability
-    uses two more and providers accept four.
+    uses two more and providers accept four. A tag `rules` in the texts is encoded
+    (`encode_rules_tags`), block by block, so that an earlier block stays the same in the next
+    check.
 
     Args:
         context: The check context.
@@ -197,7 +203,8 @@ def context_parts(context: CheckContext, prefix_heading: str) -> list[str | Cach
             parts.append(CachePoint())
     points = [i for i, p in enumerate(parts) if isinstance(p, CachePoint)]
     drop = set(points[:-2])
-    return [p for i, p in enumerate(parts) if i not in drop]
+    kept = [p for i, p in enumerate(parts) if i not in drop]
+    return [encode_rules_tags(p) if isinstance(p, str) else p for p in kept]
 
 
 AGENTS_KEPT = 16
@@ -304,12 +311,13 @@ class Checker:
             root = None
         held = self._agents.get(root)
         if held is None or instructions != held[1]:
-            if root is None:
-                tools = CodeTools(workspace=self.workspace, rules=self.rules, times=self.times)
-            else:
-                tools = CodeTools(
-                    workspace=root, rules=self.rules, times=self.times, named_from=self.workspace
-                )
+            tools = CodeTools(
+                workspace=self.workspace if root is None else root,
+                rules=self.rules,
+                times=self.times,
+                named_from=None if root is None else self.workspace,
+                encode_rules=True,
+            )
             capabilities: list[Any] = [
                 Caching(messages=False),
                 # The only tools: calu's own read-only ones, which confine every read to
@@ -348,7 +356,8 @@ class Checker:
     def build_prompt(self, step: Step, context: CheckContext, extra: str = "") -> CheckPrompt:
         """Return the user prompt parts for checking `step` with `context`.
 
-        Empty context parts and their cache points are left out (layout: module docstring).
+        Empty context parts and their cache points are left out (layout: module docstring). A tag
+        `rules` in the texts is encoded (`calu.rules_block`).
 
         Args:
             step: The tool call to check.
@@ -369,9 +378,9 @@ class Checker:
         rendered = render_step_cut(step, self.workspace)
         parts = CheckPrompt(context_parts(context, "# Project context"))
         parts.unseen_chars = rendered.unseen_chars
-        parts.append("# Step to check\n\n" + rendered.text)
+        parts.append(encode_rules_tags("# Step to check\n\n" + rendered.text))
         if extra:
-            parts.append(extra)
+            parts.append(encode_rules_tags(extra))
         return parts
 
     async def check(

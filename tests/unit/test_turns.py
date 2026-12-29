@@ -15,7 +15,7 @@ def test_render_is_markdown_with_bold_labels_and_blank_lines():
                 decision="allow",
                 summary="Fixes a typo.",
                 narration="Claude said that it would fix the typo.",
-                comment="nit",
+                comment="Read the staged diff.",
             )
         ],
         answer="Done.",
@@ -25,7 +25,8 @@ def test_render_is_markdown_with_bold_labels_and_blank_lines():
         "**User:**\n\n    Fix the typo.\n\n"
         "**Steps:**\n\n"
         "- **Narration:** Claude said that it would fix the typo.\n"
-        "- [Edit, allow] Fixes a typo. (**checker comment sent:** nit)\n\n"
+        # Without the words of the remark, which a later checker took for a rule (requirement 166).
+        "- [Edit, allow] Fixes a typo. (a checker sent a suggestion)\n\n"
         "**Claude:**\n\n    Done."
     )
 
@@ -155,7 +156,7 @@ def test_random_tool_input_never_changes_the_structure_of_a_turn():
         "\n", "\r\n", "\r", "\u2028", "\u2029", "\x0b", "\x0c", "\x1c", "\x85", "\x00",
         "\u200b", "\u202e", "#", "## Turn 7", "**User:**", "**Steps:**", "**", "*", "_", "`",
         "```", "- [Bash, allow]", "- **Narration:**", "    ", " ", "]", "[", "(", ")", ">",
-        "User:", "a", "Zürich", "\t", "**Claude:**", "(**checker comment sent:**",
+        "User:", "a", "Zürich", "\t", "**Claude:**", "(**Claude was told:**",
     ]  # fmt: skip
     rng = random.Random(20261112)
     for _ in range(400):

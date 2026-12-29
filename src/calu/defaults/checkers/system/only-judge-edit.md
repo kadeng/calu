@@ -1,5 +1,7 @@
-No other safety check judges this edit: a PASS writes it. So apply the rules below. Besides them,
-ESCALATE an edit of a file that belongs to the machine or to other work:
+# No other safety check
+
+No other safety check judges this edit: a PASS writes it. So ESCALATE an edit of a file that belongs
+to the machine or to other work:
 
 - a file outside the project (marked "OUTSIDE THE WORKSPACE"), except a temporary file;
 - a file that this machine itself reads for its users, permissions, services or startup, such as

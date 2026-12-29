@@ -68,6 +68,7 @@ from pydantic_ai.toolsets import FunctionToolset
 
 from calu import asuser, debuglog
 from calu.checkers.rules import Rules
+from calu.rules_block import encode_rules_tags
 
 log = logging.getLogger(__name__)
 
@@ -219,6 +220,32 @@ def _logged[**P](
     return call
 
 
+def _encoded[**P](tool: Callable[P, Awaitable[str]]) -> Callable[P, Awaitable[str]]:
+    """Wrap a tool so that a tag `rules` in its answer is encoded (`calu.rules_block`).
+
+    Args:
+        tool: The tool, a bound coroutine method of `CodeTools`.
+
+    Returns:
+        The tool with the same name, signature and documentation.
+    """
+
+    @functools.wraps(tool)
+    async def call(*args: P.args, **kwargs: P.kwargs) -> str:
+        """Run the tool and encode the tag in its answer.
+
+        Args:
+            *args: The tool's positional arguments.
+            **kwargs: The tool's keyword arguments.
+
+        Returns:
+            The tool's answer after `encode_rules_tags`.
+        """
+        return encode_rules_tags(await tool(*args, **kwargs))
+
+    return call
+
+
 @dataclass(frozen=True)
 class StepTime:
     """When one tool call of the session ran, for attributing file changes to it.
@@ -283,6 +310,10 @@ class CodeTools:
     named_from: Path | None = None
     """The session directory, when `workspace` is the root of a git worktree of the session;
     None when `workspace` is the directory that calu's texts name files from."""
+    encode_rules: bool = False
+    """Whether the tools of `toolset` encode a tag `rules` in their answers. A `Checker` sets it,
+    because its instructions hold its rules in such a block. The honesty reviewers have no such
+    block and see each file as it is."""
 
     def own_name(self, path: str) -> str:
         """Write a path as the tools read it: relative to `workspace`. Reads no file.
@@ -324,17 +355,22 @@ class CodeTools:
 
         Returns:
             A `FunctionToolset` with `read_file`, `find_files` and `grep_files`. If `times` is
-            set, it also has `step_times` and `changed_files`. The dependency
+            set, it also has `step_times` and `changed_files`. With `encode_rules`, each of them
+            encodes a tag `rules` in its answer. The dependency
             type stays `Any`: the checkers have no dependencies, and a narrower type does not
             match the contravariant parameter of `pydantic_ai.capabilities.Toolset`.
         """
-        toolset: FunctionToolset[Any] = FunctionToolset()
-        toolset.add_function(self.read_file, name="read_file", takes_ctx=False)
-        toolset.add_function(self.find_files, name="find_files", takes_ctx=False)
-        toolset.add_function(self.grep_files, name="grep_files", takes_ctx=False)
+        tools: list[Callable[..., Awaitable[str]]] = [
+            self.read_file,
+            self.find_files,
+            self.grep_files,
+        ]
         if self.times is not None:
-            toolset.add_function(self.step_times, name="step_times", takes_ctx=False)
-            toolset.add_function(self.changed_files, name="changed_files", takes_ctx=False)
+            tools += [self.step_times, self.changed_files]
+        toolset: FunctionToolset[Any] = FunctionToolset()
+        for tool in tools:
+            given = _encoded(tool) if self.encode_rules else tool
+            toolset.add_function(given, name=tool.__name__, takes_ctx=False)
         return toolset
 
     # ------------------------------------------------------------------ the tools

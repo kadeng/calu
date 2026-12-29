@@ -89,22 +89,20 @@ def _prompt(session: Session, route: str, name: str) -> str:
         configured honesty rules. For the other checkers of the command, edit and
         changeset routes it holds the part about other checkouts in every mode, and the
         part about unverified code while `honesty.mode` is on. The temporary rules that
-        apply follow it (`_rules_part`). On a harness without a safety judge of its own
-        the prompt says that a PASS runs the call (`Capabilities.own_approval`).
+        apply (`_rules_part`) stand after the user's part. On a harness without a safety judge
+        of its own the prompt says that a PASS runs the call (`Capabilities.own_approval`).
     """
     harness = session._harness
     judged = harness.capabilities(session.config).own_approval
-    prompt = compose_instructions(
+    return compose_instructions(
         route,
         _instructions(session, name),
         session.config.honesty.rules,
         honesty_state=session.config.honesty.mode != "off",
         name=name,
         other_agent="" if judged else harness.product_name,
+        temporary=session._rules_part if route in RULED_ROUTES else "",
     )
-    if route in RULED_ROUTES and name != "honesty" and session._rules_part:
-        prompt += "\n" + session._rules_part
-    return prompt
 
 
 def _result_checker(session: Session) -> ResultChecker:

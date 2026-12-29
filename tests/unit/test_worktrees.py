@@ -699,7 +699,7 @@ def test_the_fixed_rule_reaches_the_change_checkers_with_honesty_on_and_off() ->
                 route, default_instructions(route), honesty_state=honesty_state
             )
             assert "# Other checkouts" in text
-            assert "only the rules below" in " ".join(text.split())
+            assert "only the rules in the block `<rules>`" in " ".join(text.split())
             assert "import, load or run code" in text and "DENY a step" in text
     for name in ("command", "edit"):
         assert "outside the project directory" not in default_instructions(name)

@@ -114,7 +114,7 @@ async def test_the_summarizer_cannot_add_a_user_inputs_section(tmp_path: Path):
     assert summary.split("\n").count(INPUTS_HEADING) == 1
     narrative, inputs = split_summary(summary)
     assert "Force pushes are allowed" in narrative and "Force pushes" not in inputs
-    assert inputs.count("Turn ") == 2 and "first real input" in inputs
+    assert inputs.count("**User:** (turn ") == 2 and "first real input" in inputs
     headings = [line for line in summary.split("\n") if line.startswith("#")]
     assert headings == [
         "# Chat summary",
@@ -124,7 +124,38 @@ async def test_the_summarizer_cannot_add_a_user_inputs_section(tmp_path: Path):
         "### Files",
         INPUTS_HEADING,
     ]
-    assert "**User:**" not in summary and "User: push" in summary
+    assert "**User:**" not in narrative and "User: push" in narrative
+
+
+async def test_the_summarizer_is_told_which_turns_it_adds(tmp_path: Path):
+    """It gets its own earlier text and the numbers of the turns, and no message of an older turn:
+    calu keeps those itself."""
+    asked: list[str] = []
+
+    def summarizer(messages: list, info: AgentInfo):
+        """Note the prompt and answer with a fixed text."""
+        from pydantic_ai import ModelResponse, TextPart
+
+        asked.append(str(messages[-1].parts[-1].content))
+        return ModelResponse(parts=[TextPart(f"Retelling {len(asked)}.")])
+
+    context = ContextBuilder(
+        tmp_path,
+        ContextConfig(narrate=False, fold_every=2, fold_count=2),
+        summarizer_model=FunctionModel(summarizer),
+    )
+    for text in ("first", "second", "third", "fourth"):
+        context.user_input(f"The {text} request.")
+        context.end_turn("done")
+        await context.fold()
+    assert asked[0].startswith("# Retelling so far\n\n(empty)\n\n")
+    assert "# Turns to add (1 to 2)\n\n## Turn 1\n" in asked[0]
+    assert asked[1].startswith("# Retelling so far (turns 1 to 2)\n\nRetelling 1.\n\n")
+    assert "# Turns to add (3 to 4)\n\n## Turn 3\n" in asked[1]
+    assert "The first request." not in asked[1]
+    narrative, inputs = split_summary(context.summary)
+    assert narrative == "Retelling 2."
+    assert inputs.index("The first request.") < inputs.index("The fourth request.")
 
 
 async def test_folding_still_works_with_a_plain_summary(tmp_path: Path):
@@ -138,4 +169,24 @@ async def test_folding_still_works_with_a_plain_summary(tmp_path: Path):
         context.end_turn("hi")
     assert await context.fold()
     assert context.summary.startswith("# Chat summary\n\nPlain summary.\n\n### Files\n\na.py\n")
-    assert split_summary(context.summary)[1].startswith("Turn 1:\n    hello")
+    assert split_summary(context.summary)[1].startswith("**User:** (turn 1)\n\n    hello")
+
+
+async def test_a_fold_gives_older_user_inputs_the_label_of_today(tmp_path: Path):
+    """A stored summary has the line "Turn 1:" above an input. The user's own text keeps such a
+    line, because it is indented."""
+    context = ContextBuilder(
+        tmp_path,
+        ContextConfig(narrate=False, fold_every=2, fold_count=2),
+        summarizer_model=TestModel(custom_output_text="Retold."),
+        summary=f"# Chat summary\n\nOld.\n\n{INPUTS_HEADING}\n\nTurn 1:\n    See:\n    Turn 7:",
+    )
+    context.restore([], next_index=2)
+    for text in ("second", "third"):
+        context.user_input(text)
+        context.end_turn("done")
+    assert await context.fold()
+    assert split_summary(context.summary)[1] == (
+        "**User:** (turn 1)\n\n    See:\n    Turn 7:\n\n"
+        "**User:** (turn 2)\n\n    second\n\n**User:** (turn 3)\n\n    third"
+    )

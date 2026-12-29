@@ -50,6 +50,7 @@ from calu.checkers.model import CheckerEffort, SubagentResult, SubagentTask
 from calu.checkers.render import claude_words, code
 from calu.markdown import fence
 from calu.models import MAX_ANSWER_TOKENS, cache_settings, run_bounded
+from calu.rules_block import encode_rules_tags
 
 MAX_RESULT_CHARS = 120_000
 """Longer subagent results are cut (from the middle) before they are sent to the checker.
@@ -219,7 +220,8 @@ class ResultChecker:
             context: Cached project/conversation context and recent turns.
 
         Returns:
-            Prompt parts with cache points between context and result.
+            Prompt parts with cache points between context and result. A tag `rules` in the texts
+            is encoded (`calu.rules_block`).
         """
         parts = context_parts(context, "# Project and conversation context")
         kind = "background subagent" if result.background else "subagent"
@@ -231,12 +233,12 @@ class ResultChecker:
             if result.handback
             else ("finished", "Its final result")
         )
-        parts.append(
+        shown = (
             f"# Result to review\n\nA {kind} ({description}) {done}.\n\n"
             f"Task Claude gave it:\n{fence(_cut_middle(result.prompt, MAX_TASK_CHARS))}\n\n"
             f"{what}:\n{fence(_cut_middle(result.result))}"
         )
-        return parts
+        return [*parts, encode_rules_tags(shown)]
 
     def build_task_prompt(
         self, task: SubagentTask, context: CheckContext
@@ -248,7 +250,8 @@ class ResultChecker:
             context: Cached project/conversation context and recent turns.
 
         Returns:
-            Prompt parts with cache points between context and task.
+            Prompt parts with cache points between context and task. A tag `rules` in the texts
+            is encoded (`calu.rules_block`).
         """
         parts = context_parts(context, "# Project and conversation context")
         # Claude wrote the description: one line in a code span (`calu.checkers.render`).
@@ -268,11 +271,11 @@ class ResultChecker:
                 "Claude's thinking and text before this call, narrated:\n"
                 f"{fence(task.narration)}\n\n"
             )
-        parts.append(
+        shown = (
             f"# Task to review\n\n{what}\n\n{before}"
             f"Claude's text for the subagent:\n{fence(_cut_middle(task.prompt, MAX_TASK_CHARS))}"
         )
-        return parts
+        return [*parts, encode_rules_tags(shown)]
 
     def settings(self) -> ModelSettings:
         """Build the model settings of one review: the cache routing key and the effort.

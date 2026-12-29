@@ -148,11 +148,9 @@ class TurnRecord(BaseModel):
                 decision = f", {safe_name(s.decision)}" if s.decision else ""
                 if s.answered:
                     decision += f", {safe_name(s.answered)} by the user"
-                comment = (
-                    f" (**checker comment sent:** {inline(s.comment, MAX_COMMENT_CHARS)})"
-                    if s.comment
-                    else ""
-                )
+                # Without its text: a checker took its earlier suggestions for rules of the user
+                # and repeated them at every step (requirement 166).
+                comment = " (a checker sent a suggestion)" if s.comment else ""
                 if s.told:
                     comment += f" (**Claude was told:** {inline(s.told, MAX_COMMENT_CHARS)})"
                 summary = inline(s.summary, MAX_SUMMARY_CHARS)

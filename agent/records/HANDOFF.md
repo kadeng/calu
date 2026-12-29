@@ -54,6 +54,11 @@ review by Gemini Neon (`test-plan.md` CG), and the choice of the coding agent in
 goes to `main` as a whole, on the owner's word. The owner's upgrade then is: end all sessions and `calu serve`, `sudo calu upgrade` (answer "n" to
 the question about `calu setup` while anything runs), `sudo calu db migrate`, start again, install the new app and the VSCode extension, reload open pages.
 
+**On top of it: the branch `feature/checker-scope`** (local). The checkers judge by one block `<rules>` and do no general review (D401), and the chat
+summary is a chronological retelling (D402). Measured with Haiku and Savant (`test-plan.md` CH). Open: the edit checker without auto mode passes a
+script with `rm -rf "${CACHE_DIR:-}/"` in about one of twelve answers of Haiku, before and after the change. The sentence "Finding bugs is not your
+task" in `system/edit.md` probably causes it. Ask the owner before a change of the danger rules.
+
 The owner approved the way to the release (requirement 162): `main` is frozen for everything but agreed fixes; then the false links between units that
 share a name and a scenario for clean merges, a review of the merged honesty change, use on the owner's phone, a full round on one candidate, the
 release. calu2 did not answer in the evening of 2026-12-29; the owner had the review done through `agy`.

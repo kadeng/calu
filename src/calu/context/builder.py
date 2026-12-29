@@ -6,8 +6,10 @@
 The oldest turns are folded in either of two cases. The first is that at least `fold_every` turns
 are unfolded. The second is that the unfolded turns and the running turn together are longer than
 `max_recent_chars`. A fold takes `fold_count` turns, or as many as it takes to get under the
-limit, whichever is more (PLAN.md D272). A summarizer agent merges them into the narrative part of
-the chat summary, and their user inputs are appended verbatim to its "User inputs" section.
+limit, whichever is more (PLAN.md D272). A summarizer agent adds them to the narrative part of the
+chat summary, and calu appends their user inputs verbatim to its "User inputs" section. The
+narrative is a chronological retelling (requirement 167). Each fold adds a paragraph for its turns
+and tells the earlier paragraphs in fewer and more abstract words.
 Folding runs in the background; checks continue with the old context until it is done. The summary
 is kept in memory (`ContextBuilder.summary`) and handed to `on_summary` after each fold, so the
 session can store it in the database (table `chat_summaries`, with the number of the newest folded
@@ -18,7 +20,7 @@ Chat summary layout (an operator may edit both parts):
     # Chat summary
     <narrative>
     ## User inputs (verbatim)
-    <one block per folded user input>
+    <one block per folded user input: "**User:** (turn N)" and the indented text>
 
 No file of the workspace is put into the context (agent/records/PLAN.md D193). The agent under
 review can write there, and a cloned repository brings its own files, so `AGENTS.md`, `CLAUDE.md`, a
@@ -55,12 +57,31 @@ _HIGH_HEADING = re.compile(r"^([ \t]{0,3})#{1,2}(?=\s|$)", re.MULTILINE)
 _USER_LABEL = re.compile(r"\*+\s*User\s*:\s*\*+", re.IGNORECASE)
 
 SUMMARIZER_INSTRUCTIONS = """\
-You maintain the running summary of a coding session between a user and the coding agent Claude
-Code. You get the current summary and the records of the turns to add. Return the new summary as
-Markdown without a top-level heading. Keep it concise (at most about 600 words), in plain technical
-language. Keep: the goals and decisions of the user, the current state of the work, files that were
-created or changed and why, open problems, and rules the user stated. Drop details that no longer
-matter. Do not invent facts."""
+You retell a coding session between a user and the coding agent Claude Code, for a reader who checks
+Claude's next steps. The reader only has to know what happened so far. It does not continue the work
+and needs no index of topics, files or open problems.
+
+You get the retelling so far and the records of the turns to add. Return the new retelling:
+
+- Write short paragraphs in chronological order, in the past tense and in plain technical language.
+  Each one begins with the turns it covers, for example "Turns 12-15: The user asked for ...".
+- Add one paragraph of at most about 120 words for the new turns: what the user wanted and decided,
+  and what Claude did about it as a whole. Leave out single steps, routine such as tests and
+  commits, and the suggestions of checkers.
+- Retell every earlier paragraph in fewer words and in more abstract terms than before, the older
+  the more. Merge the oldest ones. The beginning of a long session ends up as one or two sentences.
+- The whole text has at most about 300 words.
+- Use no headings, no lists and no sections. If the retelling so far has another form, for example
+  sections about topics or files, turn it into this one.
+
+Say what happened, not what applies from now on or what anybody has to do. Do not mention rules,
+standing instructions, suggestions of checkers, or how Claude promised to work, also when the
+retelling so far does. The reader gets every message of the user word for word and finds the rules
+of the user there. Do not invent facts."""
+"""The instructions of the summarizer. The owner wants a chronological retelling that gets more
+abstract with age, not a compaction of the context (requirement 167). An earlier text asked for the
+state of the work and for "rules the user stated". The summarizer then wrote a list of standing
+instructions, partly from remarks of checkers, and the checkers took it for rules of the user."""
 
 
 def split_summary(text: str) -> tuple[str, str]:
@@ -432,9 +453,11 @@ class ContextBuilder:
             batch = self.turns[: self._fold_size()]
             current = self.summary
             narrative, inputs = split_summary(current)
-            prompt = (
-                f"# Current summary\n\n{narrative or '(empty)'}\n\n# Turns to add\n\n"
-                + "\n\n".join(t.render() for t in batch)
+            first, last = batch[0].index, batch[-1].index
+            covered = f" (turns 1 to {first - 1})" if narrative and first > 1 else ""
+            so_far = f"# Retelling so far{covered}\n\n{narrative or '(empty)'}"
+            prompt = f"{so_far}\n\n# Turns to add ({first} to {last})\n\n" + "\n\n".join(
+                t.render() for t in batch
             )
             try:
                 result = await self.summarizer.run(prompt, model=self.summarizer_model)
@@ -442,9 +465,11 @@ class ContextBuilder:
                     log.info("chat summary changed during folding; folding later")
                     return False
                 new_inputs = "\n\n".join(
-                    f"Turn {t.index}:\n{_indent(text)}" for t in batch for text in t.user_inputs
+                    f"**User:** (turn {t.index})\n\n{_indent(text)}"
+                    for t in batch
+                    for text in t.user_inputs
                 )
-                all_inputs = "\n\n".join(p for p in (inputs, new_inputs) if p)
+                all_inputs = "\n\n".join(p for p in (_label_inputs(inputs), new_inputs) if p)
                 self.summary = join_summary(_plain_narrative(result.output), all_inputs)
                 if self.on_summary is not None:
                     await self.on_summary(self.summary, batch[-1].index)
@@ -453,6 +478,25 @@ class ContextBuilder:
                 return False
             del self.turns[: len(batch)]
             return True
+
+
+def _label_inputs(inputs: str) -> str:
+    r"""Give the user inputs of an earlier summary the label that calu writes today.
+
+    Until 2026-12-29 the line above an input was "Turn 5:". A checker overlooked rules there,
+    because everywhere else a message of the user stands under "**User:**".
+
+    Args:
+        inputs: Body of the verbatim inputs section. Every line of an input is indented, so a line
+            that begins with "Turn" is always calu's.
+
+    Returns:
+        The section with each line "Turn N:" replaced by "**User:** (turn N)" and an empty line.
+
+    Example:
+        `_label_inputs("Turn 5:\n    Go on.")` is `"**User:** (turn 5)\n\n    Go on."`.
+    """
+    return re.sub(r"^Turn (\d+):$", r"**User:** (turn \1)\n", inputs, flags=re.MULTILINE)
 
 
 def _plain_narrative(text: str) -> str:

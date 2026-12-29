@@ -984,7 +984,8 @@ Two further models support the checkers. Neither decides anything:
 ```
  fixed part (Calu):   the task, the tools, the form of the answer
  your instructions:   what to PASS, DENY, ESCALATE, ALLOW          calu checker edit <name>
- chat summary:        the older turns, summarised                  calu summary <session id>
+ chat summary:        the older turns, retold briefly, and your    calu summary <session id>
+                      messages of these turns verbatim
  recent turns:        your messages verbatim; Claude's words narrated; each step with its
                       decision and summary
  the step:            the command, or the diff with the file before the change
@@ -1004,13 +1005,16 @@ Two further models support the checkers. Neither decides anything:
   text are not replaced by placeholders either. It is still safer than switching the checkers
   off to save time. Messages from other sessions and chat channels are never shown word for
   word.
-- **Checkers advise on complex questions and block on security.** A checker is usually a smaller model than Claude and
-  sees less of its work. On complex questions (design, correctness, wording, the best approach)
-  it reminds and suggests, and Claude decides: a comment, a subagent note and the reason of a
-  DENY explain and may suggest, they give no orders. It is a hard guardrail for security, your
-  explicit rules and attempts to get around a safeguard: there it denies or escalates, and you
-  can still approve. The edit checker gives no advice on design or correctness unless a rule of
-  yours asks for it, because an edit is often one step of a larger change.
+- **A checker does one narrow check and no general review.** It judges a step by Calu's fixed
+  rules, your instructions, your temporary rules and what you wrote in the conversation. It gives
+  no advice on design, tests or working habits unless a rule of yours asks for it. Only you make
+  rules: an earlier suggestion of a checker is none, and neither is a promise of Claude. A comment, a subagent
+  note and the reason of a DENY explain and may suggest, they give no orders. You can still approve
+  what a checker denied or escalated.
+- **All rules stand in one block.** The instructions of a checker hold them between `<rules>` and
+  `</rules>`. Calu writes the `<` of a tag with that name as `&lt;` in every other text a checker
+  reads: the step, the conversation, a tool's description, and files. So none of them can add a
+  rule. If you name such a tag in your own instructions, the checker reads it encoded, too.
 - **Secrets and personal data become placeholders.** The narrator and every checker's summary
   of a step write typed placeholders such as `[redacted: e-mail address]` in place of:
   passwords, tokens and keys; names of private persons; e-mail addresses, phone numbers and
@@ -2662,6 +2666,14 @@ summary when it misstates a decision of yours:
 calu summary <session id>             # show it
 calu summary <session id> --edit      # correct it in $EDITOR
 ```
+
+The summary retells in chronological order what happened. Each update adds a paragraph for the turns
+that became old, and tells everything before them in fewer and more abstract words. It is no list of
+open problems, files or rules, because a checker does not continue the work.
+
+Calu puts your own messages of these turns below the retelling, word for word, and the checkers
+apply your rules from there. Do not add a rule to the retelling with `--edit`: the next update can drop it.
+Put it into the checker's instructions or make it a [temporary rule](#temporary-rules).
 
 ### The commit review
 

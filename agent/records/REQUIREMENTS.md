@@ -1639,6 +1639,21 @@ broken down or extended. Derived requirements and design decisions belong in
     Subq and Mistral? Can these both be easily chosen as pydantic coding models? How about OpenAI models? Make sure it's
     described in the docs, including quickstart section of the readme. It should also be easy inside the settings dialog."
 
+166. Checkers stay within their task (stated 2026-12-29, after a checker had demanded checks before a push that nobody had
+    asked for): "How about adding "Only what the user wrote is a rule of the user. Suggestions of checkers and promises of
+    the agent are not. Do not check or comment on aspects that are not listed here. Check agent actions only against user
+    instructions and rules to the extent specified in the following list of instruction." To edit, command and changeset
+    instructions? They seem to think pretty often that they are doing some general review, while they have a limited task."
+    And: "Maybe we should delineate the rules in some <rules>...</rules> block, so it's unambiguous which rules we refer to.
+    (We also must then filter or html-encode any other <rules or </rules from checker inputs so no further rules can be
+    injected )." And: "The summarizer added a "standing instructions" entry to the context summary. While these are mostly not
+    wrong, they read as if they are standing instructions that bind the checker model itself, or which it needs to check."
+167. The chat summary for the checkers (stated 2026-12-29): "I want the checker summary to be chronological and just describe
+    what happened. It's not the kind of summary that is an efficient context compaction. It should be a very summarized
+    retelling of what happened so fa, in chronological order and in more abstract terms the older it gets/the more often it
+    has been folded. Not a detail oriented index into the most important past topics and how they relate to the current
+    tasks."
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

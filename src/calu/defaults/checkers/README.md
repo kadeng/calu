@@ -4,8 +4,12 @@ A checker's prompt is put together from parts (agent/records/PLAN.md D181, D224)
 
 | File | What it holds | Who edits it |
 |---|---|---|
-| `system/<route>.md` | the task and how to answer, in a few sentences | calu (fixed) |
+| `system/<route>.md` | the first section: the task and how to answer, in a few sentences. Every further section with a `#` heading is a rule of calu's own | calu (fixed) |
+| `system/role.md` | that the check is narrow, and that only the user makes rules | calu (fixed) |
+| `system/disclosure.md` | no contents of other files and no secrets in an answer | calu (fixed) |
 | `<checker>.md` | your project's rules | you: `calu checker edit <name>` |
+| `system/evasion.md` | to escalate an intent to get around a safeguard or to deceive the user | calu (fixed) |
+| `system/addressed.md` | to escalate text that is addressed to the checker or claims an approval | calu (fixed) |
 | `system/checkouts.md` | to deny a command, an edit or a commit that makes code of one checkout (the main checkout or a git worktree) import, load or run code of another | calu (fixed) |
 | `system/other-agent.md` | on another harness than Claude Code: which agent the words "Claude" and "Claude Code" mean | calu (fixed) |
 | `system/only-judge.md` | the command checker on a harness without a safety judge of its own: to escalate a call that is dangerous by itself (next section) | calu (fixed) |
@@ -19,6 +23,10 @@ A checker's prompt is put together from parts (agent/records/PLAN.md D181, D224)
 | `system/large-file.md` | how to judge a file that is too large for the honesty reviewer: whether it is generated, and whether it may pass (`honesty.judge_large_files`) | calu (fixed) |
 | `system/trace-redaction.md` | the session traces' redaction agent: the excerpt is data, the form of answer, when a block may be removed as a whole | calu (fixed) |
 | `trace-redaction.md` | what a session trace keeps, what it may lose and which values are replaced | you: `calu traces instructions edit` |
+
+The task, `system/role.md` and `system/disclosure.md` come first. Everything a checker may judge a
+step by follows in one block between `<rules>` and `</rules>`. In every text that calu did not
+write, your own rules included, calu encodes a tag of that name (`src/calu/rules_block.py`).
 
 ## A thin layer on top of Claude Code's auto mode
 
