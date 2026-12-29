@@ -9,7 +9,7 @@ import pytest
 from calu import herd
 from calu.config import CheckerConfig
 from calu.context.turns import TurnRecord
-from calu.db import Db, applied_versions, connect, migrate, migrations, roles
+from calu.db import Db, applied_versions, connect, connection, migrate, migrations, roles
 from calu.setup import setup
 from calu.store import (
     CheckerRun,
@@ -108,6 +108,111 @@ async def test_migration_17_removes_the_mode_shadow_and_its_log(db_url: str) -> 
         ]
         cur = await conn.execute("SELECT to_regclass('public.codalu_shadow')")
         assert await cur.fetchone() == (None,)
+    finally:
+        await conn.close()
+
+
+FUNCTIONS_IN_THE_CATALOG = (
+    "SELECT p.oid::regprocedure::text, p.prosecdef, p.provolatile::text, p.proconfig,"
+    "       ARRAY(SELECT acl::text FROM unnest(p.proacl) acl ORDER BY 1)"
+    "  FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace"
+    " WHERE n.nspname = 'public' AND p.proname LIKE 'calu\\_%' ORDER BY 1"
+)
+"""This query lists every function of calu with its argument types, whether it runs with its owner's
+rights, its volatility, its settings (the search path) and its grants."""
+
+COLUMN_GRANTS = (
+    "SELECT c.relname, a.attnum, ARRAY(SELECT acl::text FROM unnest(a.attacl) acl ORDER BY 1)"
+    "  FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid"
+    " WHERE c.relname IN ('sessions', 'session_requests') AND a.attacl IS NOT NULL ORDER BY 1, 2"
+)
+"""This query lists the grants on single columns. It names a column by its number, which a rename
+does not change."""
+
+
+async def test_migration_23_renames_the_conversation_id_and_keeps_everything_else(
+    db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A database at version 22 with rows is migrated.
+
+    - The values stay, and no function, comment or index has the old name.
+    - Every function keeps its properties and its grants. Only the relay function of eleven
+      parameters is gone, which nothing called since migration 16.
+    - The functions run. A session that proves who it is still reads the sessions of its own
+      conversation, and no others: the policy uses `calu_same_conversation`.
+    """
+    shipped = migrations()
+    conn = await connect(db_url)
+    try:
+        with monkeypatch.context() as before:
+            before.setattr(connection, "migrations", lambda: shipped[:22])
+            assert (await migrate(conn))[-1].version == 22
+        await conn.execute("INSERT INTO hosts (hostname) VALUES ('buildbox')")
+        ids: list[str] = []
+        for conversation in ("conv-1", "conv-1", "conv-2", None):
+            cur = await conn.execute(
+                "INSERT INTO sessions (host_id, os_user, directory, pid, claude_session_id)"
+                " VALUES ((SELECT id FROM hosts), 'ada', '/w', 1, %s) RETURNING id::text",
+                (conversation,),
+            )
+            ids += [row[0] for row in await cur.fetchall()]
+        await conn.execute(
+            "INSERT INTO turns (session_id, number, user_inputs, prompt_uuid, last_entry_uuid)"
+            " VALUES (%s, 1, '[\"first\"]', 'p1', 'e1'), (%s, 2, '[\"second\"]', 'p2', 'e2')",
+            (ids[0], ids[0]),
+        )
+        await conn.execute(
+            "INSERT INTO session_requests (hostname, os_user, directory, kind, claude_session_id)"
+            " VALUES ('buildbox', 'ada', '/w', 'fork', 'conv-1'),"
+            "        ('buildbox', 'ada', '/w', 'new', NULL)"
+        )
+        functions = await (await conn.execute(FUNCTIONS_IN_THE_CATALOG)).fetchall()
+        columns = await (await conn.execute(COLUMN_GRANTS)).fetchall()
+
+        assert [m.version for m in await migrate(conn)] == [m.version for m in shipped[22:]]
+
+        cur = await conn.execute("SELECT id::text, conversation_id FROM sessions")
+        assert dict(await cur.fetchall()) == dict(
+            zip(ids, ("conv-1", "conv-1", "conv-2", None), strict=True)
+        )
+        cur = await conn.execute("SELECT kind, conversation_id FROM session_requests ORDER BY id")
+        assert await cur.fetchall() == [("fork", "conv-1"), ("new", None)]
+        after = await (await conn.execute(FUNCTIONS_IN_THE_CATALOG)).fetchall()
+        (gone,) = [row for row in functions if row not in after]
+        assert gone[0].startswith("calu_relay_session_request(") and gone[0].count(",") == 10
+        assert [row for row in functions if row != gone] == after
+        assert columns and await (await conn.execute(COLUMN_GRANTS)).fetchall() == columns
+        cur = await conn.execute(
+            "SELECT proname FROM pg_proc WHERE pg_get_functiondef(oid) LIKE '%claude_session%'"
+            "   AND pronamespace = 'public'::regnamespace AND prokind = 'f'"
+            " UNION ALL SELECT indexname FROM pg_indexes WHERE indexdef LIKE '%claude_session%'"
+            " UNION ALL SELECT description FROM pg_description"
+            "            WHERE description LIKE '%claude_session%'"
+        )
+        assert await cur.fetchall() == []
+
+        await conn.execute("SET ROLE calu_admin")
+        cur = await conn.execute("SELECT id::text FROM calu_conversation_sessions('conv-1')")
+        assert [row[0] for row in await cur.fetchall()] == [ids[0], ids[1]], "with turns first"
+        cur = await conn.execute("SELECT * FROM calu_fork_point('conv-1', 2)")
+        assert await cur.fetchall() == [("e1", "p2")]
+        cur = await conn.execute("SELECT id, conversation_id FROM calu_recent_sessions('/w', 9)")
+        assert dict(await cur.fetchall())[ids[2]] == "conv-2"
+        await conn.execute("RESET ROLE")
+
+        key = secrets.token_hex(8)
+        await conn.execute(
+            "INSERT INTO session_keys (session_id, key_sha256) VALUES (%s, %s)",
+            (ids[0], hashlib.sha256(key.encode()).hexdigest()),
+        )
+        await conn.execute(
+            "SELECT set_config('calu.session_id', %s, false),"
+            " set_config('calu.session_key', %s, false)",
+            (ids[0], key),
+        )
+        await conn.execute("SET ROLE calu_session")
+        cur = await conn.execute("SELECT id::text FROM sessions")
+        assert {row[0] for row in await cur.fetchall()} == {ids[0], ids[1]}
     finally:
         await conn.close()
 

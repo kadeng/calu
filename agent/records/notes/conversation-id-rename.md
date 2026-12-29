@@ -1,6 +1,7 @@
 # Rename of `claude_session_id` to `conversation_id` (Q38)
 
-State: design of 2026-12-29, for review by calu2. Nothing is built. The owner wants it before the release, and early, so that the
+State: design of 2026-12-29, for review by calu2. The migration is built and tested on `feature/conversation-id`
+(`0023_conversation_id.sql`, `tests/db/test_schema.py`); the code still uses the old name. The owner wants it before the release, and early, so that the
 full round of tests runs on the final schema.
 
 ## Problem
@@ -36,6 +37,11 @@ the adapter of Claude Code (`src/calu/harness/adapters/claude/`) where they mean
   list of functions has to come from the catalog (`pg_proc.prosrc`), not from a search in the files.
 - `CREATE OR REPLACE FUNCTION` cannot change the name of a parameter; hence the `DROP`.
 - In a function whose parameter has the name of the column, the parameter stays qualified with the function's name, as now.
+- By the migration files, five functions name the column. Four get a `DROP` and `CREATE`, because a parameter or a result column is renamed:
+  `calu_conversation_sessions`, `calu_fork_point`, `calu_recent_sessions` and `calu_relay_session_request` (its newest form is in 0016).
+  0016 left the older form of the last one, with eleven parameters, in the database. Nothing calls it, and 0023 drops it.
+- `calu_same_conversation(other uuid)` uses the column in its body only. It gets `CREATE OR REPLACE`: the policies `session_reads` on
+  `chat_summaries`, `sessions`, `steps` and `turns` depend on it, so a `DROP` would fail.
 
 ## Old and new programs together
 
@@ -67,5 +73,7 @@ Android app (new version). 4. Documents. All on one branch; it reaches `main` as
 
 1. Clean cut, or accept the old name in requests for one version?
 2. Is the old name stored inside JSON values in the database (events, payloads, settings), where the rename of a column does not reach it?
+   Found so far: the audit log keeps whole rows, but only of `checker_types`, `config` and `rules`, which do not have the column.
 3. Do row level security policies, triggers or views use the column, besides the functions?
+   Found so far: no policy names it. Four policies reach it through `calu_same_conversation`; see "The migration".
 4. Does the app say anything when the protocol version differs, or does it fail silently?

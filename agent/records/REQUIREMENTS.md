@@ -1623,6 +1623,18 @@ broken down or extended. Derived requirements and design decisions belong in
     1006).) And a bit less frequently I see connection lost errors, after which I have to also restart the bridge AND
     re-login with password in the ide realtime chat pane in the android app. This might have to do with a long session, bad
     wlan, high system load or energy management in Android."
+162. The way to the release (stated 2026-12-29). Agreed on the recommended steps: freeze, review, early decisions, use, a full
+    round of tests, release. "Use calu2 in #calu for a second opinion and as a reviewer. Make the change to the db schema
+    early, so we don't need to retest everything again after. Also fix the 120s delay early and fix the AWS scanning thing."
+    "You can also try using subq savant as a reviewer for calu at some point, maybe (due to its 4M context window) it can
+    see things that nobody else sees. For smaller reviews it's certainly not as capable as you or Gemini Neon, treat it as a
+    Haiku-like model in other respects."
+163. Example code (stated 2026-12-29): "Careful, don't make example code that's intentionally dishonest honest."
+164. Choosing the agent (stated 2026-12-29): "the session drop down in the web chat when resuming a session only seems to show
+    claude sessions, I could not find any agy sessions in there. Next, if I start a new session from within the Android UI, I
+    see no option to select the harness." Agreed on the proposal, for right after the rename of `claude_session_id`: the app
+    asks for agent and model under "New session"; the session list names the agent of running sessions too, and offers more
+    than 20 stored conversations.
 
 ## Soft goals and priorities
 
