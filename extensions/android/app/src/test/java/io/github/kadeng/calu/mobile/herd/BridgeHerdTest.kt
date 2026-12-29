@@ -98,6 +98,8 @@ class BridgeHerdTest {
 
         assertEquals("n1", link.start("~/work/api", "Add a health check").getValue("session_id").jsonPrimitive.content)
         link.start("/srv/api", null)
+        link.start("/srv/api", null, AgentChoice("pydantic_ai", "Pydantic AI", "subq:subq-savant-latest"))
+        link.start("/srv/api", null, AgentChoice("antigravity", "Antigravity CLI", null))
         link.cancelStart()
 
         assertEquals(
@@ -105,10 +107,33 @@ class BridgeHerdTest {
                 "ide.start" to """{"kind":"new","directory":"~/work/api","prompt":"Add a health check"}""",
                 // Without a first message the member is left out: the session then waits for one.
                 "ide.start" to """{"kind":"new","directory":"/srv/api"}""",
+                "ide.start" to
+                    """{"kind":"new","directory":"/srv/api","harness":"pydantic_ai","model":"subq:subq-savant-latest"}""",
+                // The agent's own default model has no name.
+                "ide.start" to """{"kind":"new","directory":"/srv/api","harness":"antigravity"}""",
                 "ide.start.cancel" to "{}",
             ),
             bridge.requests.map { (method, params) -> method to params.toString() },
         )
+    }
+
+    @Test
+    fun theAgentsAreAskedForWithTheDirectoryAndAnOlderServerHasNone() = runTest {
+        val (herd, bridge) = herd(
+            "ide.agents" to """{"agents":[{"harness":"claude","name":"Claude Code","model":"opus"},
+                {"harness":"antigravity","name":"Antigravity CLI","model":null}]}""",
+        )
+        assertEquals(
+            listOf(AgentChoice("claude", "Claude Code", "opus"), AgentChoice("antigravity", "Antigravity CLI", null)),
+            herd.agents("~/work/api"),
+        )
+        assertEquals("ide.agents" to """{"directory":"~/work/api"}""", bridge.requests.single().let { it.first to it.second.toString() })
+
+        val (older, _) = herd()
+        assertEquals(emptyList<AgentChoice>(), older.agents("~/work/api"))
+
+        val (refusing, _) = herd("ide.agents" to """{"code":-32602,"message":"directory is an absolute path"}""")
+        assertEquals(-32602, (runCatching { refusing.agents("api") }.exceptionOrNull() as RpcError).code)
     }
 
     @Test
@@ -197,7 +222,7 @@ class BridgeHerdTest {
     fun aRunningSessionHasNoEnd() = runTest {
         val (herd, bridge) = herd(
             "ide.herd.sessions" to """{"sessions":[
-                {"id":"s1","name":"release","where":"box:/work","state":"running","open_escalations":2,
+                {"id":"s1","name":"release","agent":"Antigravity CLI","where":"box:/work","state":"running","open_escalations":2,
                  "started_at":"2026-12-03T09:00:00+00:00","ended_at":null,"stale":false,"conversation_id":"c1"},
                 {"id":"s2","name":"","where":"box:/old","state":"ended","open_escalations":0,
                  "started_at":"2026-12-02T09:00:00+00:00","ended_at":"2026-12-02T10:00:00+00:00","stale":true,
@@ -214,8 +239,10 @@ class BridgeHerdTest {
             startedAt = "2026-12-03T09:00:00+00:00",
             endedAt = null,
             stale = false,
+            agent = "Antigravity CLI",
         )
         assertEquals(running, sessions[0])
+        assertEquals("", sessions[1].agent)
         assertEquals("2026-12-02T10:00:00+00:00", sessions[1].endedAt)
         assertTrue(sessions[1].stale)
         assertNull(sessions[0].endedAt)

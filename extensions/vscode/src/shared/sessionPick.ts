@@ -6,6 +6,7 @@
  *                                          ── Running in this workspace ──   -> ide.attach
  *                                          ── Other running sessions ──      -> ide.attach
  *                                          ── Stored conversations ──        -> ide.start resume | fork
+ *                                          Show older conversations…         -> the list again, longer
  */
 
 import type { IdeSessionsResult, RunningSession, StoredConversation } from '../bridgeProtocol';
@@ -16,7 +17,9 @@ export type SessionChoice =
   | { kind: 'new' }
   | { kind: 'attach'; sessionId: string }
   /** Resume the stored conversation, or (via the entry's button) fork it. */
-  | { kind: 'stored'; conversationId: string };
+  | { kind: 'stored'; conversationId: string }
+  /** Show the list again with older stored conversations. */
+  | { kind: 'older' };
 
 /** One row of the QuickPick: an entry or a separator line. */
 export type SessionPick =
@@ -64,11 +67,12 @@ export function oneLine(text: string, limit = 100): string {
  *
  * @param s The session.
  * @param attachedId Id of the attached session, or null.
- * @returns The row: label = name or directory name; description = state, open escalations,
- *   "stale" and "attached" marks; detail = directory and short id.
+ * @returns The row: label = name or directory name; description = coding agent, state, open
+ *   escalations, "stale" and "attached" marks; detail = directory and short id.
  */
 function runningPick(s: RunningSession, attachedId: string | null): SessionPick {
   const marks = [
+    s.agent ?? '',
     s.state,
     s.open_escalations > 0 ? `${s.open_escalations} waiting for a decision` : '',
     s.stale ? 'stale (its process seems gone)' : '',
@@ -159,7 +163,7 @@ export function withoutCodicons(text: string): string {
  * @param attachedId Id of the attached session, or null.
  * @returns "New session…" first; then the running sessions of the workspace, the other running
  *   sessions, and the stored conversations that no running session uses, each group under a
- *   separator and omitted when empty.
+ *   separator and omitted when empty. "Show older conversations…" is last if there are more.
  */
 export function buildSessionPicks(sessions: Partial<IdeSessionsResult>, attachedId: string | null): SessionPick[] {
   const running = Array.isArray(sessions.running) ? sessions.running.filter((s) => s && typeof s.id === 'string') : [];
@@ -181,6 +185,16 @@ export function buildSessionPicks(sessions: Partial<IdeSessionsResult>, attached
   if (here.length > 0) picks.push({ separator: true, label: 'Running in this workspace' }, ...here.map((s) => runningPick(s, attachedId)));
   if (elsewhere.length > 0) picks.push({ separator: true, label: 'Other running sessions' }, ...elsewhere.map((s) => runningPick(s, attachedId)));
   if (stored.length > 0) picks.push({ separator: true, label: 'Stored conversations (resume or fork)' }, ...stored.map(storedPick));
+  if (sessions.more === true) {
+    picks.push({
+      separator: false,
+      label: 'Show older conversations…',
+      description: '',
+      detail: 'List more of the stored conversations of this folder',
+      choice: { kind: 'older' },
+      current: false,
+    });
+  }
   return picks;
 }
 

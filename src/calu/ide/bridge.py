@@ -679,17 +679,21 @@ class Bridge:
         Side effect: closes the open escalations of sessions that are gone (`herd.sessions`).
 
         Args:
-            params: `all` (also the sessions of other hosts), `password`.
+            params: `all` (also the sessions of other hosts), `limit` (how many stored
+                conversations at most; absent for `database.STORED_LIMIT`), `password`.
 
         Returns:
-            `running` and `stored`.
+            `running`, `stored` and `more`.
 
         Raises:
-            RpcError: `NEEDS_PASSWORD` or `NO_DATABASE`.
+            RpcError: `NEEDS_PASSWORD`, `NO_DATABASE`, or `INVALID_PARAMS` for a `limit` that is
+                no whole number.
         """
         every_host = bool(params.get("all"))
+        wanted = _number(params, "limit")
+        limit = database.STORED_LIMIT if wanted is None else wanted
         return await self.access.read(
-            lambda db: database.sessions_view(db, self.workspace, every_host),
+            lambda db: database.sessions_view(db, self.workspace, every_host, limit),
             _password(params),
         )
 
@@ -1069,19 +1073,28 @@ class Bridge:
         return {}
 
     async def _agents(self, params: dict[str, Any]) -> dict[str, Any]:
-        """Answer `ide.agents`: what a new session in the workspace can run on.
+        """Answer `ide.agents`: what a new session in a directory can run on.
 
         Args:
-            params: `password`.
+            params: `directory`, as `ide.start` takes it (without it the bridge's workspace), and
+                `password`. The settings of the directory's project decide, so the choices can
+                differ from one directory to the next.
 
         Returns:
             `{agents}`: one `{harness, name, model}` per choice, in the order to show them
             (`calu.harness.choices.choices_in`). `harness` and `model` are what `ide.start`
-            takes; `model` is null for the agent's own default.
+            takes; `model` is null for the agent's own default. A directory that does not exist
+            gets the choices of the global settings.
 
         Raises:
-            RpcError: `NEEDS_PASSWORD` or `NO_DATABASE`.
+            RpcError: `NEEDS_PASSWORD`, `NO_DATABASE`, or `INVALID_PARAMS` for a `directory`
+                that `_named_directory` refuses.
         """
+        named = _text(params, "directory")
+        directory = self.workspace
+        if named:
+            named_path = _named_directory(named)
+            directory = Path(await anyio.to_thread.run_sync(os.path.realpath, named_path))
 
         async def work(db: Db) -> dict[str, Any]:
             """Read the choices.
@@ -1094,7 +1107,7 @@ class Bridge:
             """
             return {
                 "agents": [
-                    asdict(choice) for choice in await choices_in(db, self.workspace, self.hostname)
+                    asdict(choice) for choice in await choices_in(db, directory, self.hostname)
                 ]
             }
 

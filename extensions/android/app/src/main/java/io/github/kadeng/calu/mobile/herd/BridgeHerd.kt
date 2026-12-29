@@ -112,8 +112,17 @@ class BridgeHerd(
                 startedAt = row.textOf("started_at"),
                 endedAt = row.textOf("ended_at").ifEmpty { null },
                 stale = (row["stale"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                agent = row.textOf("agent"),
             )
         }
+
+    override suspend fun agents(directory: String): List<AgentChoice> = try {
+        ask("ide.agents", buildJsonObject { put("directory", directory) }).array("agents").map { row ->
+            AgentChoice(row.textOf("harness"), row.textOf("name"), row.textOf("model").ifEmpty { null })
+        }
+    } catch (_: TooOld) {
+        emptyList()
+    }
 
     override suspend fun history(sessionId: String, limit: Int): History {
         val answer = ask(

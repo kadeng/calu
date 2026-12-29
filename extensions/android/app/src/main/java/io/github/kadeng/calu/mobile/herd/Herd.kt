@@ -42,7 +42,21 @@ data class SessionInfo(
     val endedAt: String?,
     /** True if its process seems gone. */
     val stale: Boolean,
+    /** The coding agent it runs on, e.g. "Claude Code"; "" from a server that does not say it. */
+    val agent: String = "",
 )
+
+/**
+ * A coding agent with one of its models, on which a new session can run (`ide.agents`).
+ *
+ * @property harness The agent's name in calu's settings, e.g. "pydantic_ai".
+ * @property name Its name for people, e.g. "Claude Code".
+ * @property model The model as the agent names it; null for the agent's own default.
+ */
+data class AgentChoice(val harness: String, val name: String, val model: String?) {
+    /** Names this choice among the others of a server. */
+    val key: String get() = if (model == null) harness else "$harness $model"
+}
 
 /** One recorded turn of a conversation, as Markdown. */
 data class Turn(val index: Int, val markdown: String, val startedAt: String)
@@ -112,6 +126,17 @@ interface Herd {
      * @param all True adds the sessions that ended last.
      */
     suspend fun sessions(all: Boolean): List<SessionInfo>
+
+    /**
+     * List what a new session in a directory can run on, the default first. The settings of the
+     * directory's project decide.
+     *
+     * @param directory An absolute path on the server, or one that begins with `~/`.
+     * @return The choices; empty from a server that does not know the request.
+     * @throws NeedsPassword if the server needs the calu user password first.
+     * @throws io.github.kadeng.calu.mobile.rpc.RpcError for a directory that is written in another way.
+     */
+    suspend fun agents(directory: String): List<AgentChoice>
 
     /** Read the newest [limit] recorded turns of a session's conversation, oldest first. */
     suspend fun history(sessionId: String, limit: Int): History

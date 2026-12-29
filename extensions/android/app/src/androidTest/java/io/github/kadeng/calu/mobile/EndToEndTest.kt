@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -410,6 +411,8 @@ class EndToEndTest {
         compose.onNodeWithTag(Tags.directory(START_DIRECTORY)).performClick()
         compose.onNodeWithTag(Tags.DIRECTORY_TAKEN).assertIsDisplayed()
         compose.type(compose.onNodeWithTag(Tags.NEW_MESSAGE), START_MESSAGE)
+        // "Start" waits until the server has said which agents the directory has.
+        compose.waitUntil(20_000) { compose.onAllNodes(hasTestTag(Tags.CONFIRM) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag(Tags.CONFIRM).performClick()
 
         // The server starts the session; the bridge attaches it and the chat shows its first turn.

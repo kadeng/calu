@@ -168,6 +168,8 @@ export interface RunningSession {
   id: string;
   /** Name given by the user ("" = none, at most 80 characters). */
   name?: string;
+  /** The coding agent it runs on, e.g. "Claude Code"; absent from an older calu. */
+  agent?: string;
   directory: string;
   /** Host the session runs on (other hosts are listed only with `all`). */
   hostname?: string;
@@ -207,6 +209,8 @@ export interface StoredConversation {
 export interface IdeSessionsResult {
   running: RunningSession[];
   stored: StoredConversation[];
+  /** True if a higher `limit` would return older conversations; absent from an older calu. */
+  more?: boolean;
 }
 
 /** Result of `ide.attach` and `ide.start`. */
@@ -462,7 +466,7 @@ export interface BridgeRequestParams {
   'ide.status': Record<string, never>;
   /** The calu user password; a wrong one is answered with error -32010. */
   'ide.unlock': { password: string };
-  'ide.sessions': { all?: boolean } & WithPassword;
+  'ide.sessions': { all?: boolean; limit?: number } & WithPassword;
   /**
    * `automatic`: true for a reattach the editor makes by itself. For such a reattach the
    * bridge does not resume a stopped session while another session runs in its directory,

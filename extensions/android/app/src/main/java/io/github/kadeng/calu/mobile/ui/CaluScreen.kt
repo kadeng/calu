@@ -284,6 +284,7 @@ private fun MainScreen(
                     onOpen = controller::openHistory,
                     onClose = controller::closeHistory,
                     onChat = controller::openChat,
+                    agentsIn = controller::agentsIn,
                     onStart = controller::startChat,
                 )
                 Tab.TERMINAL -> TerminalTab(controller.terminal, controller.settings, state.link is Link.Online) {

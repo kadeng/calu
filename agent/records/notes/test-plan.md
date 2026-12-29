@@ -4213,6 +4213,11 @@ the migration. These were checked in the code and fixed:
 6. A comment in the database, `/sessions` of the line client with an older session, versions in test data, and a test that the next migration would have
    broken.
 
+**The agent choice and the longer session menu** (D400, app 0.6.0, the same branch) ran in these layers: unit 6,513, database 424, browser without
+the database 78, extension and pane 768, app JVM 243, emulator 98 of 106 with the 8 end-to-end tests skipped, and end to end without a password
+against a server that offers two agents (the default was started). Not tried: a session on the second agent that was started from the phone, and a
+look at the dialog with long model names on a small screen.
+
 Left as they are: an old line client, an old terminal client or an open page of the old web interface that says "Start" on a stopped session gets a new
 conversation and does not resume the old one (reload or upgrade it); PyCharm and the app do not show that the versions differ; the
 full-screen clients show the database's own error.

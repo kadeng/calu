@@ -1,5 +1,6 @@
 """`calu ide` against the test database: settings, models, checkers, sessions, `ide.start`."""
 
+import getpass
 import json
 import logging
 import socket
@@ -333,6 +334,16 @@ async def test_the_bridge_lists_the_agents_and_models_of_the_workspaces_project(
             "model": "mistral:mistral-5-flash",
         }
         assert await editor.request("ide.agents") == {"agents": [claude, own]}
+    # The phone's bridge runs in no project, so the phone names the directory.
+    async with bridged(other, store) as editor:
+        chosen = await editor.request("ide.agents", {"directory": str(demo)})
+        assert chosen == {"agents": [claude, own]}
+        missing = await editor.request("ide.agents", {"directory": str(tmp_path / "missing")})
+        assert missing == {"agents": [claude]}
+        with pytest.raises(Failed) as refused:
+            await editor.request("ide.agents", {"directory": "demo"})
+        assert refused.value.code == -32602
+    async with bridged(demo, store) as editor:
         rows = {
             row["key"]: row
             for row in (await editor.request("ide.settings.get", {"project": "demo"}))["rows"]
@@ -341,6 +352,53 @@ async def test_the_bridge_lists_the_agents_and_models_of_the_workspaces_project(
         assert kinds == {"enabled": "bool", "model": "model", "models": "lines"}
         # `agy` has names of its own for its models, not Pydantic AI's.
         assert rows["antigravity.model"]["kind"] == "text"
+
+
+async def test_the_list_names_the_agent_of_each_session_and_gives_older_conversations_on_request(
+    db_url: str, tmp_path: Path, store: CredentialStore
+):
+    """The workspace has 25 ended conversations of Antigravity CLI and a running session of it.
+    An agent that this calu does not know is listed by the name in the database."""
+    store.save("user", await prepare(db_url, tmp_path), None)
+    here = {"host": socket.gethostname(), "user": getpass.getuser(), "dir": str(tmp_path)}
+    async with owner_db(db_url) as db:
+        await db.execute(
+            "INSERT INTO hosts (hostname) VALUES (%s) ON CONFLICT DO NOTHING", (here["host"],)
+        )
+        await db.execute(
+            "WITH made AS ("
+            " INSERT INTO sessions (host_id, os_user, directory, pid, state, conversation_id,"
+            "                       harness, started_at, ended_at)"
+            " SELECT h.id, %s, %s, 1, 'stopped', 'agy-' || n, 'antigravity',"
+            "        now() - make_interval(hours => n), now() - make_interval(hours => n)"
+            "   FROM hosts h, generate_series(1, 25) n WHERE h.hostname = %s"
+            " RETURNING id, conversation_id, started_at)"
+            " INSERT INTO turns (session_id, number, user_inputs, started_at, ended_at, created_at)"
+            " SELECT id, 1, jsonb_build_array('asked ' || conversation_id), started_at, started_at,"
+            "        started_at FROM made",
+            (here["user"], here["dir"], here["host"]),
+        )
+        for harness in ("antigravity", "of a later calu"):
+            await db.execute(
+                "INSERT INTO sessions (host_id, os_user, directory, pid, state, harness)"
+                " SELECT id, %s, %s, 1, 'idle', %s FROM hosts WHERE hostname = %s",
+                (here["user"], here["dir"], harness, here["host"]),
+            )
+    async with bridged(tmp_path, store) as editor:
+        listed = await editor.request("ide.sessions")
+        assert {row["agent"] for row in listed["running"]} == {"Antigravity CLI", "of a later calu"}
+        assert [row["conversation_id"] for row in listed["stored"]] == [
+            f"agy-{n}" for n in range(1, 21)
+        ]
+        assert {row["agent"] for row in listed["stored"]} == {"Antigravity CLI"}
+        assert listed["more"] is True
+        older = await editor.request("ide.sessions", {"limit": 25})
+        assert older["stored"][-1]["conversation_id"] == "agy-25" and older["more"] is False
+        with pytest.raises(Failed) as refused:
+            await editor.request("ide.sessions", {"limit": "all"})
+        assert refused.value.code == -32602
+        herd_rows = (await editor.request("ide.herd.sessions", {"all": False}))["sessions"]
+        assert {row["agent"] for row in herd_rows} == {"Antigravity CLI", "of a later calu"}
 
 
 async def test_a_session_is_started_named_listed_renamed_and_attached_again(

@@ -579,8 +579,8 @@ decides what's on offer, and a model you type by name still works.
 
 **Choosing for a session**
 
-- **VSCode, the chat pane, and the web interface** ask when you start a session, but only if
-  there's more than one choice. The default comes first. In a running session, the model
+- **VSCode, the chat pane, the web interface, and the Android app** ask when you start a session,
+  but only if there's more than one choice. The default comes first. In a running session, the model
   selector below the message box switches between the models of that session's harness, and
   Calu's own agent can change providers in the middle of a conversation.
 - **The command line** never asks. Without `--harness` it takes the only enabled harness, or
@@ -591,9 +591,9 @@ decides what's on offer, and a model you type by name still works.
   calu start ~/projects/ml --harness pydantic_ai --model mistral:mistral-5-flash
   ```
 - **A resumed, continued, or forked conversation** stays on the harness it started on.
-- **PyCharm and the Android app** don't ask yet and take the default.
+- **PyCharm** doesn't ask yet and takes the default.
 - **Your own client** can send `harness` and `model` with `ide.start` or `relay.start`.
-  `ide.agents` lists the choices.
+  `ide.agents` lists the choices, for the bridge's workspace or for the `directory` you name.
 
 **Claude Code stays unchanged on `claude`.** When a session uses `claude`, Calu runs the
 real `claude` binary, so models, tools, skills, subagents, slash commands, plugins, MCP
@@ -1994,6 +1994,11 @@ chat pane: http://calu.localhost:8800/pane (in its own window, or in a frame; ..
   password, or the password of calu web. It keeps the password in the page's memory for
   reconnects and stores it nowhere; a reload asks again. A wrong password waits as on the
   sign-in page.
+- **The session menu** (in VSCode, too) lists the running sessions with their coding agents, and
+  below them the stored conversations of this folder, the newest 20 first. **Show older
+  conversations…** lists more. A conversation of any coding agent is there if it ran through Calu
+  in this folder. One that you started without Calu is found for Claude Code only. For the
+  conversations of another folder, open the menu in a chat of that folder.
 - **A lost connection.** The pane connects again by itself after 1, 2, 5, 10 and then every 30
   seconds, and at once when its tab becomes visible or the browser has a network again. It
   attaches to the same session and goes on where it was. It asks for the password only if

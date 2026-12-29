@@ -7,7 +7,7 @@ steps that wait there, write to Claude and stop a turn. A terminal gives you a s
 For everything else the app shows the server's web interface. It reaches calu through SSH with a key
 of its own.
 
-State: version 0.5.1, built and tested in an emulator with the screen of a Samsung Galaxy A36
+State: version 0.6.0, built and tested in an emulator with the screen of a Samsung Galaxy A36
 (1080x2340, Android 16). It has not run on a real phone yet; "What is not tested" at the end
 says what that leaves open. It runs on Android 12 and later.
 
@@ -281,17 +281,19 @@ flow](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-ad
   a question like any other step. A step whose session is gone can only be dismissed. If a step
   is decided elsewhere while you have it open, the view says so and keeps your note until you
   leave it. The list follows the server by itself.
-- **Sessions**: the running sessions, on request also the ones that ended last. A tap on a
+- **Sessions**: the running sessions with their coding agents, on request also the ones that ended last. A tap on a
   session that runs on the server you are connected to opens the chat with it. A tap on an
   ended one shows the recorded turns of its conversation, the newest 50, on request up to
   200, and **Continue**. The list also names the sessions of other hosts that use the same
   database; such a session shows its recorded turns and nothing more, because this server
   cannot attach it.
-- **New session**, above the list: asks for the directory on the server where Claude works
+- **New session**, above the list: asks for the directory on the server where the agent works
   and for a first message, which may stay empty. The directory is a whole path
   (`/home/you/project`) or one in your home there (`~/project`). The directories of the
   server's listed sessions are offered. The directory has to exist, and the calu server has
-  to serve it. By
+  to serve it. If calu's settings allow more than one coding agent or model there, the dialog
+  shows them, with the default chosen; "Which harnesses and models there are to choose from" in
+  `DOCUMENTATION.md` says how to add some. By
   default a calu server ends the session that runs in a directory when a new one starts
   there; the dialog says so when you choose such a directory. The session opens as a chat.
 - **Terminal**: a shell on the server, see "The terminal".

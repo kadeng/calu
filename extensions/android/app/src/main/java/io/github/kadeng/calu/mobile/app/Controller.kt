@@ -9,6 +9,7 @@ import io.github.kadeng.calu.mobile.chat.placeholderFor
 import io.github.kadeng.calu.mobile.chat.sessionId
 import io.github.kadeng.calu.mobile.data.SettingsStore
 import io.github.kadeng.calu.mobile.data.isMuted
+import io.github.kadeng.calu.mobile.herd.AgentChoice
 import io.github.kadeng.calu.mobile.herd.Changed
 import io.github.kadeng.calu.mobile.herd.Decision
 import io.github.kadeng.calu.mobile.herd.Escalation
@@ -65,6 +66,9 @@ const val HISTORY_FIRST = 50
 
 /** How long `calu web` may take to answer before a chat opens without its chat pane, in milliseconds. */
 private const val PANE_ANSWER_MS = 5_000L
+
+/** How long the server may take to list the coding agents for a new session, in milliseconds. */
+private const val AGENTS_ANSWER_MS = 10_000L
 
 /** The state of the connection to the server. */
 sealed interface Link {
@@ -491,14 +495,34 @@ class Controller(
      *
      * @param directory Where Claude works: an absolute path on the server, or one that
      *   begins with `~/`.
-     * @param prompt The first message to Claude; blank starts a session that waits for one.
+     * @param prompt The first message to the agent; blank starts a session that waits for one.
+     * @param agent The coding agent and model, one of [agentsIn]; null for the server's default.
      */
-    fun startChat(directory: String, prompt: String) {
+    fun startChat(directory: String, prompt: String, agent: AgentChoice? = null) {
         if (current.value.link is Link.Online && !current.value.canStart) {
             return say("The calu on the server is too old to start a session from here. Update calu there.")
         }
-        val start = NewSession(directory.trim(), prompt.trim())
+        val start = NewSession(directory.trim(), prompt.trim(), agent)
         chatWith(placeholderFor(start, current.value.host), start)
+    }
+
+    /**
+     * Ask the server what a new session in a directory can run on.
+     *
+     * @param directory As for [startChat].
+     * @return The choices, the server's default first. Empty if there is nothing to choose from: no
+     *   connection, no answer within [AGENTS_ANSWER_MS], a server that does not know the
+     *   request, or a directory it refuses. A start then takes the default or says what is wrong.
+     */
+    suspend fun agentsIn(directory: String): List<AgentChoice> {
+        val open = opened?.takeIf { current.value.link is Link.Online } ?: return emptyList()
+        return try {
+            withTimeoutOrNull(AGENTS_ANSWER_MS) { open.herd.agents(directory.trim()) }.orEmpty()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     /**

@@ -60,6 +60,21 @@ describe('buildSessionPicks', () => {
     expect(buildSessionPicks({ running: [], stored: [own] }, null)[2]).toMatchObject({ description: 'Antigravity CLI · 1 turn · 2 h ago' });
   });
 
+  it('names the coding agent of a running session, and nothing for an older calu that does not say it', () => {
+    const [stale, here] = sessions.running;
+    const picks = buildSessionPicks({ running: [{ ...here, agent: 'Antigravity CLI' }, stale], stored: [] }, null);
+    expect(picks[2]).toMatchObject({ description: 'Antigravity CLI · escalated · 2 waiting for a decision' });
+    expect(picks[4]).toMatchObject({ description: 'idle · stale (its process seems gone)' });
+  });
+
+  it('offers older conversations last, only if there are more', () => {
+    const last = buildSessionPicks({ ...sessions, more: true }, null).at(-1);
+    expect(last).toMatchObject({ label: 'Show older conversations…', choice: { kind: 'older' } });
+    for (const more of [false, undefined]) {
+      expect(buildSessionPicks({ ...sessions, more }, null).at(-1)).toMatchObject({ choice: { kind: 'stored' } });
+    }
+  });
+
   it('offers only a new session when nothing is listed', () => {
     expect(buildSessionPicks({}, null)).toHaveLength(1);
     expect(buildSessionPicks({ running: 'x', stored: null } as unknown as IdeSessionsResult, null)).toHaveLength(1);

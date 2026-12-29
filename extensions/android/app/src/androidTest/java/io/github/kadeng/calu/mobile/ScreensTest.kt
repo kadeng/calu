@@ -11,7 +11,10 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -33,6 +36,7 @@ import io.github.kadeng.calu.mobile.app.Link
 import io.github.kadeng.calu.mobile.data.ConnectionSettings
 import io.github.kadeng.calu.mobile.data.MUTED_FOREVER
 import io.github.kadeng.calu.mobile.data.MemorySettings
+import io.github.kadeng.calu.mobile.herd.AgentChoice
 import io.github.kadeng.calu.mobile.herd.Decision
 import io.github.kadeng.calu.mobile.herd.Turn
 import io.github.kadeng.calu.mobile.review.CommitInfo
@@ -1017,14 +1021,54 @@ class ScreensTest {
         compose.onNodeWithTag(Tags.NEW_DIRECTORY).performTextReplacement("~/work/api")
         compose.onAllNodesWithTag(Tags.DIRECTORY_TAKEN).assertCountEquals(0)
         compose.type(compose.onNodeWithTag(Tags.NEW_MESSAGE), "Add a health check")
-        compose.onNodeWithTag(Tags.CONFIRM).assertIsEnabled().performClick()
+        // The dialog first asks which agents the directory has. There is nothing to choose from here.
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(Tags.CONFIRM) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithText("Agent and model").assertCountEquals(0)
+        compose.onNodeWithTag(Tags.CONFIRM).performClick()
 
         compose.await(Tags.CHAT_INPUT)
         compose.await(Tags.USER_MESSAGE)
         assertEquals(listOf<Pair<String, String?>>("~/work/api" to "Add a health check"), herd.chat.started)
+        assertEquals(listOf<AgentChoice?>(null), herd.chat.startedOn)
         compose.onNodeWithTag(Tags.USER_MESSAGE).assertTextEquals("Add a health check")
         // Until the list is read again, the chat names the session by its directory.
         compose.onNodeWithText("api").assertIsDisplayed()
+    }
+
+    @Test
+    fun theAgentOfANewSessionIsChosenAmongThoseOfItsDirectory() {
+        val claude = AgentChoice("claude", "Claude Code", "opus")
+        val savant = AgentChoice("pydantic_ai", "Pydantic AI", "subq:subq-savant-latest")
+        val herd = FakeHerd().apply {
+            allSessions.add(session("a", where = "buildbox:/srv/one"))
+            allSessions.add(session("b", where = "buildbox:/srv/two"))
+            agents["/srv/one"] = listOf(claude, savant)
+            agents["/srv/two"] = listOf(claude)
+        }
+        online(herd)
+        compose.onNodeWithTag(Tags.TAB_SESSIONS).performClick()
+        compose.await(Tags.NEW_SESSION)
+        compose.onNodeWithTag(Tags.NEW_SESSION).performClick()
+
+        compose.onNodeWithTag(Tags.directory("/srv/one")).performClick()
+        compose.await(Tags.agent(savant.key))
+        // The server's default is chosen until the user chooses.
+        compose.onNodeWithTag(Tags.agent(claude.key)).assertIsSelected()
+        compose.onNodeWithTag(Tags.agent(savant.key)).performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithTag(Tags.agent(claude.key)).assertIsNotSelected()
+
+        // A directory with one agent has nothing to choose from; the choice is there again afterwards.
+        compose.onNodeWithTag(Tags.directory("/srv/two")).performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag(Tags.agent(savant.key)).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag(Tags.directory("/srv/one")).performScrollTo().performClick()
+        compose.await(Tags.agent(savant.key))
+        compose.onNodeWithTag(Tags.agent(savant.key)).assertIsSelected()
+
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(Tags.CONFIRM) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(Tags.CONFIRM).performClick()
+        compose.await(Tags.CHAT_INPUT)
+        assertEquals(listOf<Pair<String, String?>>("/srv/one" to null), herd.chat.started)
+        assertEquals(listOf<AgentChoice?>(savant), herd.chat.startedOn)
     }
 
     @Test

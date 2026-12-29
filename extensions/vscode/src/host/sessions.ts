@@ -45,6 +45,9 @@ import { errorCode, errorText, type BridgeCore } from './bridgeCore';
 /** Milliseconds a session request waits before the chat says that no server may be running. */
 export const SLOW_START_MS = 3000;
 
+/** "Show older conversations…" asks for this many times as many as the list had. */
+const OLDER_FACTOR = 5;
+
 /** Milliseconds `reattach` waits before the chat says that the session is being resumed. */
 export const RESUME_NOTICE_MS = 1000;
 
@@ -214,12 +217,23 @@ export class Sessions {
    *   Failures are shown to the user; the promise does not reject.
    */
   async pick(): Promise<void> {
+    await this.pickFrom(undefined);
+  }
+
+  /**
+   * Show the picker with a number of stored conversations, and again with more of them if the
+   * user asks for older ones.
+   *
+   * @param limit How many stored conversations to ask for; `undefined` for the bridge's default.
+   * @returns As `pick`.
+   */
+  private async pickFrom(limit: number | undefined): Promise<void> {
     let sessions: IdeSessionsResult;
     try {
       // The chat says "Listing the sessions…" until the picker opens.
       sessions = await this.busy.run('list', BUSY_TEXT.list, async () => {
         await this.bridge.ensureStarted();
-        return this.bridge.request('ide.sessions', {});
+        return this.bridge.request('ide.sessions', limit === undefined ? {} : { limit });
       });
     } catch (error) {
       this.dispatch({ method: 'ui.sessions', params: { error: errorText(error) } });
@@ -229,7 +243,8 @@ export class Sessions {
     this.dispatch({ method: 'ui.sessions', params: { running: sessions.running } });
     const chosen = await this.ui.pickSession(buildSessionPicks(sessions, this.attachedId));
     if (!chosen) return;
-    if (chosen.choice.kind === 'new') await this.newSession();
+    if (chosen.choice.kind === 'older') await this.pickFrom(sessions.stored.length * OLDER_FACTOR);
+    else if (chosen.choice.kind === 'new') await this.newSession();
     else if (chosen.choice.kind === 'attach') await this.open(chosen.choice.sessionId);
     else if (chosen.fork) await this.fork(chosen.choice.conversationId);
     else await this.resumeConversation(chosen.choice.conversationId);

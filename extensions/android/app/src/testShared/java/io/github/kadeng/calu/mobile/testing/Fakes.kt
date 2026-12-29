@@ -6,6 +6,7 @@ import io.github.kadeng.calu.mobile.app.Notifier
 import io.github.kadeng.calu.mobile.chat.DiffLine
 import io.github.kadeng.calu.mobile.chat.SessionLink
 import io.github.kadeng.calu.mobile.chat.fileDiff
+import io.github.kadeng.calu.mobile.herd.AgentChoice
 import io.github.kadeng.calu.mobile.herd.Changed
 import io.github.kadeng.calu.mobile.herd.Decision
 import io.github.kadeng.calu.mobile.herd.Escalation
@@ -216,6 +217,22 @@ class FakeHerd(private val password: String? = null) : Herd {
         return allSessions.filter { all || it.endedAt == null }
     }
 
+    /** What a new session can run on, by directory; a directory that is not here has nothing to choose from. */
+    val agents = mutableMapOf<String, List<AgentChoice>>()
+
+    /** If set, every [agents] throws it. */
+    var agentsFailure: Exception? = null
+
+    /** False makes [agents] never answer. */
+    var answersAgents = true
+
+    override suspend fun agents(directory: String): List<AgentChoice> {
+        check()
+        agentsFailure?.let { throw it }
+        if (!answersAgents) awaitCancellation()
+        return agents[directory].orEmpty()
+    }
+
     override suspend fun history(sessionId: String, limit: Int): History {
         check()
         holdHistory?.await()
@@ -348,6 +365,9 @@ class FakeSessionLink : SessionLink {
     /** Every session the app asked the server to start: directory and first message. */
     val started = mutableListOf<Pair<String, String?>>()
 
+    /** The agent the app asked for with each entry of [started]; null for the server's default. */
+    val startedOn = mutableListOf<AgentChoice?>()
+
     private val live = MutableSharedFlow<ViewEvent>(extraBufferCapacity = 256)
 
     /**
@@ -427,8 +447,9 @@ class FakeSessionLink : SessionLink {
      * Start a session: the scripted server names it "started-1", "started-2", ... and answers
      * as an attach to it does. A first message is held as the session's next event.
      */
-    override suspend fun start(directory: String, prompt: String?): JsonObject {
+    override suspend fun start(directory: String, prompt: String?, agent: AgentChoice?): JsonObject {
         started.add(directory to prompt)
+        startedOn.add(agent)
         log.add("start $directory")
         holdStart?.await()
         fail()

@@ -89,6 +89,8 @@ interface Script {
   forkOf?: string;
   /** The session to choose in the session picker. */
   attachTo?: string;
+  /** How many times "Show older conversations…" is chosen in the session picker, where it is offered. */
+  older?: number;
   asked: string[];
 }
 
@@ -129,7 +131,7 @@ function fakeUi(script: Script): HostUi & SessionsUi {
     handle: async () => undefined,
     error: () => undefined,
     info: () => undefined,
-    pickSession: async () => (script.attachTo ? { choice: { kind: 'attach', sessionId: script.attachTo }, fork: false } : script.forkOf ? { choice: { kind: 'stored', conversationId: script.forkOf }, fork: true } : undefined),
+    pickSession: async (picks) => (script.older && script.older-- > 0 && picks.some((p) => !p.separator && p.choice.kind === 'older') ? { choice: { kind: 'older' }, fork: false } : script.attachTo ? { choice: { kind: 'attach', sessionId: script.attachTo }, fork: false } : script.forkOf ? { choice: { kind: 'stored', conversationId: script.forkOf }, fork: true } : undefined),
     pickAgent: async (agents) => {
       script.asked.push(...agents.map((a) => `${a.name} · ${a.model}`));
       return agents[script.agent ?? agents.length];
@@ -961,6 +963,26 @@ describe('ChatHost', () => {
     await cut.host.sessions.pick();
     expect(cut.bridge.last('ide.start')).toEqual({ kind: 'resume', conversation_id: 'C7', fork_before_turn: 3, name: 'fork of demo' });
     cut.host.dispose();
+  });
+
+  it('lists more stored conversations each time older ones are asked for, until there are no more', async () => {
+    const asked: unknown[] = [];
+    const all = Array.from({ length: 120 }, (_, n) => ({ conversation_id: `C${n}`, last_input: 'x', turns: 1, age_s: n, running: false, outside: false }));
+    const answers: Record<string, Answer> = {
+      'ide.sessions': (p) => {
+        asked.push(p);
+        const limit = typeof p.limit === 'number' ? p.limit : 20;
+        return { running: [], stored: all.slice(0, limit), more: all.length > limit };
+      },
+      'ide.start': () => ({ ...ATTACH, session_id: 's2' }),
+    };
+    const { bridge, host } = await started(answers, { older: 9, forkOf: 'C119', inputs: [''] });
+    asked.length = 0;
+    await host.sessions.pick();
+    // What follows is the refresh of the list after the start.
+    expect(asked.slice(0, 3)).toEqual([{}, { limit: 100 }, { limit: 500 }]);
+    expect(bridge.last('ide.start')).toMatchObject({ kind: 'fork', conversation_id: 'C119' });
+    host.dispose();
   });
 
   it('/start asks first while the attached session runs, and needs a conversation', async () => {

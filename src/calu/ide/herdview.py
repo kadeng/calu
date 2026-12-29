@@ -83,13 +83,14 @@ def session_json(row: herd.SessionRow) -> dict[str, Any]:
         row: The session.
 
     Returns:
-        `{id, name, where, state, open_escalations, started_at, ended_at, stale,
-        conversation_id}`; the times are ISO 8601, `ended_at` and `conversation_id` null
-        if there is none.
+        `{id, name, agent, where, state, open_escalations, started_at, ended_at, stale,
+        conversation_id}`; `agent` names the coding agent for people, the times are ISO 8601,
+        `ended_at` and `conversation_id` null if there is none.
     """
     return {
         "id": row.id,
         "name": row.name,
+        "agent": row.agent,
         "where": f"{row.hostname}:{row.directory}",
         "state": row.state,
         "open_escalations": row.open_escalations,

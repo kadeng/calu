@@ -6,9 +6,11 @@ import io.github.kadeng.calu.mobile.chat.chatStatus
 import io.github.kadeng.calu.mobile.data.ConnectionSettings
 import io.github.kadeng.calu.mobile.data.MUTED_FOREVER
 import io.github.kadeng.calu.mobile.data.MemorySettings
+import io.github.kadeng.calu.mobile.herd.AgentChoice
 import io.github.kadeng.calu.mobile.herd.Decision
 import io.github.kadeng.calu.mobile.herd.TooOld
 import io.github.kadeng.calu.mobile.herd.Turn
+import io.github.kadeng.calu.mobile.rpc.RpcError
 import io.github.kadeng.calu.mobile.ssh.ChangedHostKey
 import io.github.kadeng.calu.mobile.ssh.KeyRefused
 import io.github.kadeng.calu.mobile.ssh.SshTarget
@@ -775,6 +777,29 @@ class ControllerTest {
         val chat = controller.state.value.chat!!
         assertEquals(ChatPhase.Attached, chat.phase)
         assertEquals("started-1", chat.view.session.sessionId)
+    }
+
+    @Test
+    fun theAgentsOfADirectoryAreAskedForAndTheChosenOneIsStarted() = runTest {
+        val savant = AgentChoice("pydantic_ai", "Pydantic AI", "subq:subq-savant-latest")
+        val offered = listOf(AgentChoice("claude", "Claude Code", "opus"), savant)
+        val herd = FakeHerd().apply { agents["~/work/api"] = offered }
+        val (controller, _) = online(herd)
+        assertEquals(offered, controller.agentsIn(" ~/work/api "))
+
+        controller.startChat("~/work/api", "", savant)
+        runCurrent()
+        assertEquals(listOf<AgentChoice?>(savant), herd.chat.startedOn)
+
+        // Nothing to choose from is no failure: the start takes the default or says what is wrong.
+        herd.agentsFailure = RpcError(-32602, "directory is an absolute path")
+        assertEquals(emptyList<AgentChoice>(), controller.agentsIn("work"))
+        herd.agentsFailure = null
+        herd.answersAgents = false
+        assertEquals(emptyList<AgentChoice>(), controller.agentsIn("~/work/api"))
+        controller.disconnect()
+        runCurrent()
+        assertEquals(emptyList<AgentChoice>(), controller.agentsIn("~/work/api"))
     }
 
     @Test

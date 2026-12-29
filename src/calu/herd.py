@@ -127,6 +127,17 @@ class SessionRow:
     machine: str | None = None
     """Where that process runs (`sessions.machine`, `calu.machine`); None if not recorded. A
     client checks both again when its connection breaks (`process_gone`)."""
+    harness: str = "claude"
+    """The coding agent's name in the settings (`sessions.harness`), e.g. "antigravity"."""
+
+    @property
+    def agent(self) -> str:
+        """Name the session's coding agent for people.
+
+        Returns:
+            As `agent_name`, e.g. "Claude Code".
+        """
+        return agent_name(self.harness)
 
     @property
     def stale(self) -> bool:
@@ -393,6 +404,21 @@ async def sessions(db: Db, active_only: bool = True, recent_ended: int = 0) -> l
     return _session_rows(rows)
 
 
+def agent_name(harness: str) -> str:
+    """Name a coding agent for people.
+
+    Args:
+        harness: Its name in the settings and in the database, e.g. "claude".
+
+    Returns:
+        Its product name, e.g. "Claude Code"; `harness` itself for one this calu does not know,
+        because another version of calu that writes to the database may know other agents.
+    """
+    if harness in harness_registry.known():
+        return harness_registry.get(harness).product_name
+    return harness
+
+
 def _session_query(name: str) -> str:
     """Build the SELECT of `SessionRow`'s columns, without a WHERE clause.
 
@@ -409,7 +435,7 @@ def _session_query(name: str) -> str:
         "  WHERE e.session_id = s.id AND e.state = 'open') AS open_escalations,"
         " coalesce(s.address, ''), s.last_seen,"
         # The database measures the silence, so a reader needs no clock of its own.
-        f" extract(epoch FROM (now() - s.last_seen))::float8, {name}, s.pid, s.machine"
+        f" extract(epoch FROM (now() - s.last_seen))::float8, {name}, s.harness, s.pid, s.machine"
         " FROM sessions s JOIN hosts h ON h.id = s.host_id"
     )
 
@@ -426,8 +452,8 @@ def _session_rows(rows: Sequence[Sequence[Any]]) -> list[SessionRow]:
     """
     this, host = machine.here(), socket.gethostname()
     listed = []
-    for *fields, pid, recorded in rows:
-        row = SessionRow(*fields, pid=pid, machine=recorded)
+    for *fields, harness, pid, recorded in rows:
+        row = SessionRow(*fields, pid=pid, machine=recorded, harness=harness)
         if row.ended_at is None and row.hostname == host:
             row = dataclasses.replace(row, gone=process_gone(pid, recorded, this))
         listed.append(row)
@@ -989,11 +1015,7 @@ async def stored_conversations(
             The row, with `agent`, and with `last_input` from the transcript where calu
             stored none.
         """
-        # Another version of calu that writes to this database may know other agents.
-        name = known.get(row.conversation_id, "claude")
-        if name in harness_registry.known():
-            name = harness_registry.get(name).product_name
-        row = dataclasses.replace(row, agent=name)
+        row = dataclasses.replace(row, agent=agent_name(known.get(row.conversation_id, "claude")))
         if row.outside or row.last_input or row.conversation_id not in kept:
             return row
         return dataclasses.replace(row, last_input=own_words(last_input(row.conversation_id)))

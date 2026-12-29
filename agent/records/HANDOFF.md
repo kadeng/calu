@@ -49,13 +49,22 @@ Both `feature/subq-savant` (SubQ Savant model support for checkers and calu's Py
 and `feature/honesty-carry-forward` (carry honesty trust forward on clean commits made inside or outside plain `git commit`, block certification on
 pending `recheck` units, skip `not_text` blobs, and clear dishonest and `recheck` marks when trusting a clean checkout) are merged into `main`.
 
+**In flight: the branch `feature/conversation-id`** (local). It has the rename of `claude_session_id` with migration 0023 (D399), the fixes from its
+review by Gemini Neon (`test-plan.md` CG), and the choice of the coding agent in the Android app with the longer session menu (D400, app 0.6.0). It
+goes to `main` as a whole, on the owner's word. The owner's upgrade then is: end all sessions and `calu serve`, `sudo calu upgrade` (answer "n" to
+the question about `calu setup` while anything runs), `sudo calu db migrate`, start again, install the new app and the VSCode extension, reload open pages.
+
+The owner approved the way to the release (requirement 162): `main` is frozen for everything but agreed fixes; then the false links between units that
+share a name and a scenario for clean merges, a review of the merged honesty change, use on the owner's phone, a full round on one candidate, the
+release. calu2 did not answer in the evening of 2026-12-29; the owner had the review done through `agy`.
+
 The full round of tests ran on `d6b2d0a7`, whose checks on GitHub pass. The debug APK 0.5.0 is built from it. calu on this
 machine was upgraded to that commit by the owner on 2026-12-27, who goes on working inside calu. They did not say whether `sudo calu db migrate`
 ran. Migration 0022 adds two indexes only, so calu works without it and is slower with many steps.
 
 ## Waiting for the owner
 
-1. Q38 (when `claude_session_id` is renamed); whether `src/calu/refindex/lsp.py` and most of `servers.py` can go; whether `/honesty` in the
+1. Whether `src/calu/refindex/lsp.py` and most of `servers.py` can go; whether `/honesty` in the
    terminal client sets the conversation's mode as in the other clients.
 2. The key and the Antigravity login in the container `calu-uitest-4`: an agent was refused their removal. The owner removes them.
 3. Should a mere comment of the edit checker on a file that a command wrote start a new turn, with honesty off (`backlog.md`, E4)? Proposed: it

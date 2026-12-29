@@ -2,6 +2,7 @@ package io.github.kadeng.calu.mobile.ui
 
 import io.github.kadeng.calu.logic.neutraliseBidi
 import io.github.kadeng.calu.mobile.data.MUTED_FOREVER
+import io.github.kadeng.calu.mobile.herd.AgentChoice
 import io.github.kadeng.calu.mobile.herd.SessionInfo
 import java.time.Duration
 import java.time.Instant
@@ -123,6 +124,9 @@ object Tags {
 
     /** The tag of the chip that offers [directory] for a new session. */
     fun directory(directory: String) = "directory-$directory"
+
+    /** The tag of the chip that offers the coding agent with the key [key] ([AgentChoice.key]) for a new session. */
+    fun agent(key: String) = "agent-$key"
 }
 
 /**
@@ -197,6 +201,9 @@ fun sessionRunsIn(sessions: List<SessionInfo>, host: String, directory: String):
         it.endedAt == null && !it.stale && isOnServer(it, host) && it.where.substringAfter(':').trimEnd('/') == wanted
     }
 }
+
+/** What the chip of an offered coding agent says, e.g. "Claude Code · opus". */
+fun agentLabel(choice: AgentChoice): String = neutraliseBidi("${choice.name} · ${choice.model ?: "default model"}")
 
 /** What the chip of an offered directory says: its last part, or all of it if it has none. */
 fun directoryLabel(directory: String): String =

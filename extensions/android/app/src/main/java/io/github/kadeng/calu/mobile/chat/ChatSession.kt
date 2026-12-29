@@ -6,6 +6,7 @@ import io.github.kadeng.calu.json.bool
 import io.github.kadeng.calu.json.objOrEmpty
 import io.github.kadeng.calu.json.str
 import io.github.kadeng.calu.logic.sessionPhase
+import io.github.kadeng.calu.mobile.herd.AgentChoice
 import io.github.kadeng.calu.mobile.herd.SessionInfo
 import io.github.kadeng.calu.mobile.rpc.RpcClosed
 import io.github.kadeng.calu.state.EscalationStatus
@@ -40,9 +41,10 @@ const val MAX_DIFF_CALLS = 300
  * A session the user asked the server to start.
  *
  * @property directory Where it works: an absolute path on the server, or one that begins with `~/`.
- * @property prompt The first message to Claude; blank starts a session that waits for one.
+ * @property prompt The first message to the agent; blank starts a session that waits for one.
+ * @property agent The coding agent and model it runs on; null for the server's default.
  */
-data class NewSession(val directory: String, val prompt: String)
+data class NewSession(val directory: String, val prompt: String, val agent: AgentChoice? = null)
 
 /** What a chat says when the connection ended before the server answered the start of its session. */
 const val START_INTERRUPTED =
@@ -444,7 +446,7 @@ class ChatSession(
             check(!automatic) { START_INTERRUPTED }
             // The session does not exist yet: the server starts it, and the answer attaches it.
             startRefused = null
-            link.start(start.directory, start.prompt.ifBlank { null })
+            link.start(start.directory, start.prompt.ifBlank { null }, start.agent)
         } else {
             val target = known ?: state.session.id
             val after = if (known != null && !fresh) state.view.lastSeq else 0

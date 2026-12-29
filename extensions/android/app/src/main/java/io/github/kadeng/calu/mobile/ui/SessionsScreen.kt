@@ -23,6 +23,7 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -31,8 +32,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,7 +47,9 @@ import io.github.kadeng.calu.mobile.app.AppState
 import io.github.kadeng.calu.mobile.app.HISTORY_FIRST
 import io.github.kadeng.calu.mobile.app.HISTORY_MOST
 import io.github.kadeng.calu.mobile.app.HistoryState
+import io.github.kadeng.calu.mobile.herd.AgentChoice
 import io.github.kadeng.calu.mobile.herd.SessionInfo
+import kotlinx.coroutines.delay
 
 /**
  * The sessions of every host, and a button for a new one on a server that can start it.
@@ -60,8 +65,10 @@ import io.github.kadeng.calu.mobile.herd.SessionInfo
  * @param onOpen Opens the history of a session, asking for that many turns.
  * @param onClose Closes the history.
  * @param onChat Opens the chat with a session.
+ * @param agentsIn Asks the server what a new session in a directory can run on; empty if there is
+ *   nothing to choose from.
  * @param onStart Asks the server for a new session and opens the chat with it: the
- *   directory and the first message, which may be blank.
+ *   directory, the first message, which may be blank, and the chosen agent, or null for the default.
  */
 @Composable
 fun SessionsScreen(
@@ -71,7 +78,8 @@ fun SessionsScreen(
     onOpen: (SessionInfo, Int) -> Unit,
     onClose: () -> Unit,
     onChat: (SessionInfo) -> Unit,
-    onStart: (String, String) -> Unit,
+    agentsIn: suspend (String) -> List<AgentChoice>,
+    onStart: (String, String, AgentChoice?) -> Unit,
 ) {
     val history = state.history
     if (history != null) {
@@ -97,9 +105,10 @@ fun SessionsScreen(
         NewSessionDialog(
             state.sessions,
             state.host,
-            onStart = { directory, message ->
+            agentsIn,
+            onStart = { directory, message, agent ->
                 asking = false
-                onStart(directory, message)
+                onStart(directory, message, agent)
             },
             onDismiss = { asking = false },
         )
@@ -167,15 +176,26 @@ fun SessionsScreen(
     }
 }
 
+/** How long the directory has to stay unchanged before the dialog asks for its agents, in milliseconds. */
+private const val TYPING_PAUSE_MS = 300L
+
 /**
- * The question for a new session: the directory on the server where Claude works, and a
- * first message. The directories of the server's listed sessions are offered as chips; a tap
- * on one fills the field. "Start" needs a directory. The dialog says so if a listed session
- * runs in the chosen directory, because the server ends that one by default.
+ * The dialog asks for the directory on the server where the agent works, for the coding agent with
+ * its model, and for a first message. The directories of the server's listed sessions are
+ * offered as chips; a tap on one fills the field. The dialog says so if a listed session runs in
+ * the chosen directory, because the server ends that one by default.
+ *
+ *     the directory changes ──► pause ──► agentsIn(directory) ──► two or more: chips, the default chosen
+ *                                                             └─► none or one: nothing to choose
+ *
+ * "Start" needs a directory, and waits until the agents for it are known, so that nobody gets the
+ * default without having seen the choice. A chosen agent stays chosen if another directory offers it too.
  *
  * @param sessions The listed sessions.
  * @param host The name of the app's server in that list; "" if it is not known.
- * @param onStart Takes the directory and the first message, which may be blank.
+ * @param agentsIn As for [SessionsScreen].
+ * @param onStart Takes the directory, the first message, which may be blank, and the chosen
+ *   agent; null if there was nothing to choose from.
  * @param onDismiss Closes the dialog without a start.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -183,11 +203,22 @@ fun SessionsScreen(
 private fun NewSessionDialog(
     sessions: List<SessionInfo>,
     host: String,
-    onStart: (String, String) -> Unit,
+    agentsIn: suspend (String) -> List<AgentChoice>,
+    onStart: (String, String, AgentChoice?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var directory by rememberSaveable { mutableStateOf("") }
     var message by rememberSaveable { mutableStateOf("") }
+    var chosenKey by rememberSaveable { mutableStateOf("") }
+    // The directory whose agents are known, and these agents.
+    var offered by remember { mutableStateOf<Pair<String, List<AgentChoice>>?>(null) }
+    LaunchedEffect(directory) {
+        if (directory.isBlank()) return@LaunchedEffect
+        delay(TYPING_PAUSE_MS)
+        offered = directory to agentsIn(directory)
+    }
+    val agents = offered?.second.orEmpty().takeIf { it.size > 1 && directory.isNotBlank() }.orEmpty()
+    val agent = agents.firstOrNull { it.key == chosenKey } ?: agents.firstOrNull()
     val known = knownDirectories(sessions, host)
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -196,7 +227,7 @@ private fun NewSessionDialog(
             // It scrolls: with the keyboard open the fields do not all fit a small screen.
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Claude works in a directory on the server. It has to exist there, and the calu " +
+                    "The agent works in a directory on the server. It has to exist there, and the calu " +
                         "server has to serve it.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -208,11 +239,11 @@ private fun NewSessionDialog(
                     modifier = Modifier.fillMaxWidth().testTag(Tags.NEW_DIRECTORY),
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (offered in known) {
+                    for (path in known) {
                         AssistChip(
-                            onClick = { directory = offered },
-                            label = { Text(directoryLabel(offered)) },
-                            modifier = Modifier.testTag(Tags.directory(offered)),
+                            onClick = { directory = path },
+                            label = { Text(directoryLabel(path)) },
+                            modifier = Modifier.testTag(Tags.directory(path)),
                         )
                     }
                 }
@@ -225,6 +256,19 @@ private fun NewSessionDialog(
                         modifier = Modifier.testTag(Tags.DIRECTORY_TAKEN),
                     )
                 }
+                if (agents.isNotEmpty()) {
+                    Text("Agent and model", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (choice in agents) {
+                            FilterChip(
+                                selected = choice == agent,
+                                onClick = { chosenKey = choice.key },
+                                label = { Text(agentLabel(choice)) },
+                                modifier = Modifier.testTag(Tags.agent(choice.key)),
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     message, { message = it },
                     label = { Text("First message (optional)") },
@@ -235,8 +279,8 @@ private fun NewSessionDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onStart(directory, message) },
-                enabled = directory.isNotBlank(),
+                onClick = { onStart(directory, message, agent) },
+                enabled = directory.isNotBlank() && offered?.first == directory,
                 modifier = Modifier.testTag(Tags.CONFIRM),
             ) { Text("Start") }
         },
@@ -247,16 +291,17 @@ private fun NewSessionDialog(
 }
 
 /**
- * The status line of a session in the list: its state, when it started or ended, and a hint
- * if its process seems gone.
+ * The status line of a session in the list: its coding agent if the server says it, its state, when
+ * it started or ended, and a hint if its process seems gone.
  *
  * @param now Milliseconds since the epoch.
  */
 fun sessionStatus(session: SessionInfo, now: Long): String {
+    val agent = if (session.agent.isEmpty()) "" else "${session.agent} · "
     val ended = session.endedAt
     val time = if (ended != null) "ended ${age(ended, now)}" else "started ${age(session.startedAt, now)}"
     val gone = if (session.stale && ended == null) " · its process seems gone" else ""
-    return "${session.state} · $time$gone"
+    return "$agent${session.state} · $time$gone"
 }
 
 /**

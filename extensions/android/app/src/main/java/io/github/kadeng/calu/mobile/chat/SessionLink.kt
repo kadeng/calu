@@ -2,6 +2,7 @@ package io.github.kadeng.calu.mobile.chat
 
 import io.github.kadeng.calu.json.objOrEmpty
 import io.github.kadeng.calu.json.str
+import io.github.kadeng.calu.mobile.herd.AgentChoice
 import io.github.kadeng.calu.mobile.rpc.RpcClient
 import io.github.kadeng.calu.state.ViewEvent
 import kotlinx.coroutines.flow.Flow
@@ -43,13 +44,14 @@ interface SessionLink {
      *
      * @param directory Where the session works: an absolute path on the server, or one that
      *   begins with `~/`, the home of the SSH user there.
-     * @param prompt The first message to Claude; null starts a session that waits for one.
+     * @param prompt The first message to the agent; null starts a session that waits for one.
+     * @param agent The coding agent and model it runs on; null for the server's default.
      * @return As [attach]: `session_id` is the new session.
      * @throws io.github.kadeng.calu.mobile.rpc.RpcError if no server runs, or the server
      *   refuses, e.g. because the directory does not exist or it does not serve it.
      * @throws io.github.kadeng.calu.mobile.rpc.RpcClosed if the connection ended.
      */
-    suspend fun start(directory: String, prompt: String?): JsonObject
+    suspend fun start(directory: String, prompt: String?, agent: AgentChoice? = null): JsonObject
 
     /**
      * Take back a request of this connection that still waits for the calu server to start a
@@ -97,11 +99,13 @@ class BridgeSessionLink(private val rpc: RpcClient) : SessionLink {
         return rpc.request("ide.attach", params) as? JsonObject ?: JsonObject(emptyMap())
     }
 
-    override suspend fun start(directory: String, prompt: String?): JsonObject {
+    override suspend fun start(directory: String, prompt: String?, agent: AgentChoice?): JsonObject {
         val params = buildJsonObject {
             put("kind", "new")
             put("directory", directory)
             prompt?.let { put("prompt", it) }
+            agent?.let { put("harness", it.harness) }
+            agent?.model?.let { put("model", it) }
         }
         return rpc.request("ide.start", params) as? JsonObject ?: JsonObject(emptyMap())
     }

@@ -74,7 +74,11 @@ CHECKER_ROLE = "checker:"
 """Prefix of the role key of an extra checker type, whose model is in its definition row."""
 
 STORED_LIMIT = 20
-"""How many stored conversations of the workspace `ide.sessions` returns at most."""
+"""How many stored conversations of the workspace `ide.sessions` returns if it is not asked for
+more."""
+
+MOST_STORED = 500
+"""How many it returns at most."""
 
 
 def _json(value: Any) -> Any:
@@ -510,13 +514,14 @@ def session_json(row: herd.SessionRow, workspace: Path) -> dict[str, Any]:
         workspace: The editor's workspace folder, resolved.
 
     Returns:
-        `{id, name, directory, hostname, state, conversation_id, open_escalations,
-        started_at, stale, here}`; `here` says that the session runs on this host and its
-        directory is the workspace or an ancestor of it.
+        `{id, name, agent, directory, hostname, state, conversation_id, open_escalations,
+        started_at, stale, here}`; `agent` names the coding agent for people; `here` says that
+        the session runs on this host and its directory is the workspace or an ancestor of it.
     """
     return {
         "id": row.id,
         "name": row.name,
+        "agent": row.agent,
         "directory": row.directory,
         "hostname": row.hostname,
         "state": row.state,
@@ -528,7 +533,9 @@ def session_json(row: herd.SessionRow, workspace: Path) -> dict[str, Any]:
     }
 
 
-async def sessions_view(db: Db, workspace: Path, every_host: bool = False) -> dict[str, Any]:
+async def sessions_view(
+    db: Db, workspace: Path, every_host: bool = False, limit: int = STORED_LIMIT
+) -> dict[str, Any]:
     """List the running sessions and the stored conversations of the workspace.
 
     Side effect: closes the open escalations of sessions that are gone (`herd.sessions`).
@@ -538,13 +545,18 @@ async def sessions_view(db: Db, workspace: Path, every_host: bool = False) -> di
         workspace: The editor's workspace folder, resolved.
         every_host: Whether the sessions of other hosts are listed too; they cannot be
             attached from here.
+        limit: How many stored conversations to return at most, from 1 to
+            `MOST_STORED`; another number is taken as the nearest of these.
 
     Returns:
-        `running`: the sessions that have not ended, of this host (or of every host), as
-        `session_json`, those of the workspace first, then the newest first. `stored`: at
-        most `STORED_LIMIT` conversations of the workspace, of this host and OS user, those
-        that only Claude Code's own transcripts know included, the freshest first, each
-        `{conversation_id, last_input, turns, age_s, running, outside, agent, name}`.
+        `{running, stored, more}`:
+
+        - `running`: the sessions that have not ended, of this host (or of every host), as
+          `session_json`. Those of the workspace come first, then the newest first.
+        - `stored`: at most `limit` conversations of the workspace, of this host and OS user, the
+          freshest first. Those that only Claude Code's own transcripts know are included. Each is
+          `{conversation_id, last_input, turns, age_s, running, outside, agent, name}`.
+        - `more`: whether there are older ones that a higher `limit` would return.
 
     Raises:
         psycopg.Error: On database errors.
@@ -557,8 +569,14 @@ async def sessions_view(db: Db, workspace: Path, every_host: bool = False) -> di
     ]
     running = [session_json(row, workspace) for row in rows]
     running.sort(key=lambda entry: not entry["here"])  # stable: the newest stay first
-    merged = await herd.stored_conversations(db, workspace, host, user, STORED_LIMIT)
-    return {"running": running, "stored": [asdict(row) for row in merged]}
+    limit = min(max(limit, 1), MOST_STORED)
+    # One more than wanted tells whether there are older ones.
+    merged = await herd.stored_conversations(db, workspace, host, user, limit + 1)
+    return {
+        "running": running,
+        "stored": [asdict(row) for row in merged[:limit]],
+        "more": len(merged) > limit and limit < MOST_STORED,
+    }
 
 
 def pick_session(rows: list[herd.SessionRow], hint: str | None, workspace: Path) -> herd.SessionRow:

@@ -66,6 +66,10 @@ class TextsTest {
     fun theStatusOfASessionSaysWhenItStartedOrEnded() {
         assertEquals("running · started 3 h ago", sessionStatus(session("a"), now))
         assertEquals(
+            "Antigravity CLI · running · started 3 h ago",
+            sessionStatus(session("a").copy(agent = "Antigravity CLI"), now),
+        )
+        assertEquals(
             "ended · ended 5 min ago",
             sessionStatus(session("a", endedAt = "2026-12-03T11:55:00+00:00"), now),
         )
