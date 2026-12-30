@@ -1556,6 +1556,52 @@ async def update_instructions(db: Db, name: str) -> CheckerRow:
     return await set_checker(db, name, instructions_text=status.present)
 
 
+def to_reset(states: Sequence[InstructionState]) -> list[InstructionState]:
+    """Pick the stored texts that `reset_instructions` changes.
+
+    Args:
+        states: The stored texts (`instruction_states`).
+
+    Returns:
+        The checkers' instructions that are not the present shipped text, and every stored
+        setting. A setting that equals the present text counts too: as a stored copy it would
+        stay behind at the next upgrade.
+    """
+    return [state for state in states if state.key or state.status.kind != "current"]
+
+
+async def reset_instructions(db: Db, shown: Sequence[InstructionState]) -> None:
+    """Put every instruction text back to the one this calu ships, also the user's own texts.
+
+    A checker's instructions become the present shipped text. A setting (`SHIPPED_SETTINGS`) is
+    removed from its scope, global or project, so the shipped text applies. Models, limits,
+    whether a checker is enabled, and checkers calu ships no text for stay as they are. All
+    changes are made in one transaction. The database raises the versions, and its audit log
+    keeps the replaced texts.
+
+    Args:
+        db: A connection that may change `checker_types` and `config`.
+        shown: The stored texts the user has agreed to reset, all of `instruction_states`.
+
+    Raises:
+        AdminError: If a stored text is no longer the one in `shown`, or a scope's other
+            settings do not fit `Config`. Nothing is changed then.
+        psycopg.Error: On database errors.
+    """
+    async with db.exclusive() as conn, conn.transaction():
+        inside = Db(conn)
+        if await instruction_states(inside) != list(shown):
+            raise AdminError(
+                "somebody changed an instruction text just now; nothing was reset. "
+                "Run the command again"
+            )
+        for state in to_reset(shown):
+            if state.checker:
+                await set_checker(inside, state.checker, instructions_text=state.status.present)
+            else:
+                await unset_setting(inside, state.key, state.project)
+
+
 async def use_template(
     db: Db, name: str, template: Template, append: bool = False, replace: bool = False
 ) -> tuple[CheckerRow, bool]:

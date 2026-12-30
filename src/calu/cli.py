@@ -40,6 +40,9 @@
     calu checker list|show|set|edit|diff|update
                                    checker definitions; `edit NAME` opens the instructions in
                                    $EDITOR and stores them on save
+    calu instructions reset [--yes]
+                                   put all instructions back to the ones calu ships, also
+                                   texts you edited
     calu rules list [LIST] | add LIST PATTERN | edit LIST | remove|enable|disable ID
                                    the allow and deny lists (`edit` opens one in $EDITOR)
     calu honesty show|edit|reset   the honesty rules the change checkers read
@@ -7851,6 +7854,65 @@ def cmd_honesty(args: argparse.Namespace, store: CredentialStore) -> None:
     _text_setting(args, store, "honesty.rules", honesty_rules, "honesty-rules.md", "rules")
 
 
+def cmd_instructions(args: argparse.Namespace, store: CredentialStore) -> None:
+    """Put every instruction text back to the one this calu ships, also the user's own texts.
+
+    `reset` is the only action. The texts are the instructions of the checkers and the
+    narrator, the honesty rules and the redaction agent's instructions, the last two in the
+    global scope and in every project (`calu.admin.reset_instructions`). It prints the texts
+    that will change and says which are the user's own, then asks unless `--yes` is given.
+    Checkers that calu ships no text for are named and kept.
+
+    Args:
+        args: Parsed arguments (`action`: "reset"; `yes`).
+        store: The credential store.
+
+    Raises:
+        CliError: If there is no user login, or no terminal to ask on and no `--yes`.
+        CredentialError: If the credential store is corrupt (a wrong password is a CliError).
+        admin.AdminError: If a text changed while the question was open.
+        psycopg.Error: On database errors.
+    """
+    kinds = {
+        "current": "a stored copy of the present text",
+        "outdated": "an older version calu shipped",
+        "edited": "YOUR OWN TEXT",
+    }
+
+    async def work(db: Db) -> str:
+        """Show what changes, ask, and reset the texts.
+
+        Args:
+            db: The connection.
+
+        Returns:
+            The report.
+        """
+        shown = await admin.instruction_states(db)
+        changes = admin.to_reset(shown)
+        own = [row.name for row in await admin.checkers(db) if row.name not in SHIPPED_TEXTS]
+        kept = f"\nkept, because calu ships no text for them: {', '.join(own)}" if own else ""
+        if not changes:
+            return f"every instruction text is the one the installed calu ships{kept}"
+        print("These texts go back to the ones the installed calu ships:")
+        for state in changes:
+            print(f"  {state.what}: {kinds[state.status.kind]}")
+        if any(state.status.kind == "edited" for state in changes):
+            print(
+                "To keep a copy of your own text, answer no and save it first, for example with\n"
+                "  calu checker show NAME > FILE, calu honesty show > FILE or\n"
+                "  calu traces instructions show > FILE (the last two also with --project)"
+            )
+        if not args.yes:
+            default = "no" if sys.stdin.isatty() else None
+            if ask("Replace them all? yes/no", default, "--yes").lower() not in ("yes", "y"):
+                return "nothing was changed"
+        await admin.reset_instructions(db, shown)
+        return f"reset {len(changes)} text(s); a running session uses them from its next step{kept}"
+
+    _admin_command(store, work, args)
+
+
 def _stored_at(values: Mapping[str, Any], key: str) -> Any:
     """Return what a scope's stored settings hold at a dotted key, without defaults.
 
@@ -9309,6 +9371,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="for `stats` and `misses`: only the last N days (default: all of them)",
     )
     checker.set_defaults(handler=cmd_checker)
+
+    instructions = sub.add_parser(
+        "instructions",
+        help="put all instructions back to the ones calu ships",
+        description=(
+            "calu instructions reset [--yes]: replace the instructions of all checkers and the "
+            "narrator, the honesty rules and the redaction agent's instructions with the texts "
+            "of the installed calu, in every project, also texts you edited. Models, limits and "
+            "all other settings stay"
+        ),
+    )
+    instructions.add_argument("action", choices=["reset"])
+    instructions.add_argument(
+        "--yes", action="store_true", help="replace them without asking, also your own texts"
+    )
+    instructions.set_defaults(handler=cmd_instructions)
 
     honesty = sub.add_parser(
         "honesty",

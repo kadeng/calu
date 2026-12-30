@@ -2779,7 +2779,7 @@ Calu knows every version of the instructions it ever shipped.
 | Your stored text | Calu's behaviour |
 |---|---|
 | equals an older shipped version (also without the test triggers it had) | reported as out of date by `calu setup`, `calu doctor --db`, `calu checker show` and `edit`, and the checker's pane in the web settings |
-| edited by you | never replaced; reported as your own |
+| edited by you | reported as your own; no update replaces it, only `calu instructions reset` (below) |
 
 ```bash
 calu checker diff command      # your text against the one calu ships
@@ -2795,6 +2795,23 @@ calu checker update edit       # an unchanged older shipped text -> the present 
 - The honesty rules and the trace redaction instructions get the same report when a scope
   stores its own copy. `calu honesty reset` and `calu traces instructions reset` make the
   shipped text apply again.
+
+To go back to the shipped text everywhere, also where you edited it:
+
+```bash
+calu instructions reset        # lists what changes and asks
+calu instructions reset --yes  # does not ask
+```
+
+| Reset | Kept |
+|---|---|
+| the instructions of the command, edit, commit, subagent result and honesty checkers and of the narrator | models, limits, and which checkers are enabled |
+| the honesty rules and the trace redaction instructions, global and in every project | the allow and deny lists, temporary rules and all other settings |
+| | checkers you created yourself: Calu ships no text for them |
+
+The texts come from the installed version, so run `calu upgrade` first if you want the newest. The
+command does not save your own texts to a file. To keep one, save it first, for example with
+`calu checker show command > command.md`.
 
 ### Changes and the time they take effect
 
@@ -5606,6 +5623,7 @@ logins:
 | Command | Purpose | Login |
 |---|---|---|
 | `calu checker list\|show\|edit\|set\|diff\|update` | checker definitions: instructions, model, limits, enabled | user |
+| `calu instructions reset [--yes]` | put all instructions back to the ones Calu ships, also texts you edited | user |
 | `calu checker template list\|show\|use` | the templates of checker instructions shipped with Calu; `use` loads one into a checker | none for `list` and `show`; user for `use` |
 | `calu checker stats`, `calu checker misses` | the checkers' track record | user |
 | `calu rules list\|add\|edit\|remove\|enable\|disable\|add-set` | the allow and deny lists | user |

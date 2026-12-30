@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from calu.db import Db, connect
 from calu.defaults.instructions import (
     compose_instructions,
     default_instructions,
+    honesty_rules,
     legacy_instructions,
     superseded_instructions,
 )
@@ -543,6 +545,67 @@ async def test_an_older_shipped_text_is_offered_an_update_and_an_edited_one_neve
         await admin.set_checker(db, "edit", instructions_text=old)
         await seed_defaults(conn, "test:model", update_outdated=False)
         assert await admin.instructions(db, "edit") == old
+    finally:
+        await conn.close()
+
+
+async def test_a_reset_replaces_every_changed_text_and_nothing_else(db_url: str) -> None:
+    """D407: own, outdated and copied texts go, in every scope; other values stay."""
+    db, conn = await prepared(db_url)
+    try:
+        await admin.add_project(db, "demo", None, "none")
+        await admin.set_checker(
+            db, "command", instructions_text="Our own rules.", model="test:other", enabled=False
+        )
+        await admin.set_checker(
+            db, "edit", instructions_text=superseded_instructions("edit")[-1], request_limit=7
+        )
+        await admin.set_checker(db, "extra", instructions_text="Extra rules.", route="command")
+        await admin.set_setting(db, "honesty.rules", "Own honesty rules.")
+        await admin.set_setting(db, "honesty.rules", honesty_rules(), project="demo")
+        await admin.set_setting(db, "honesty.max_open_marks", 9, project="demo")
+        await admin.set_setting(db, "traces.redactor_instructions", "Own redaction.", "demo")
+        before = {row.name: row for row in await admin.checkers(db)}
+
+        shown = await admin.instruction_states(db)
+        assert [(s.checker or s.key, s.project, s.status.kind) for s in admin.to_reset(shown)] == [
+            ("command", None, "edited"),
+            ("edit", None, "outdated"),
+            ("honesty.rules", None, "edited"),
+            ("honesty.rules", "demo", "current"),
+            ("traces.redactor_instructions", "demo", "edited"),
+        ]
+        await admin.reset_instructions(db, shown)
+
+        assert await admin.instructions(db, "command") == default_instructions("command")
+        assert await admin.instructions(db, "edit") == default_instructions("edit")
+        assert await admin.instructions(db, "extra") == "Extra rules."
+        after = {row.name: row for row in await admin.checkers(db)}
+        for name in ("command", "edit"):
+            assert after[name] == replace(before[name], version=before[name].version + 1)
+        assert {n: r for n, r in after.items() if n not in ("command", "edit")} == {
+            n: r for n, r in before.items() if n not in ("command", "edit")
+        }
+        assert "rules" not in (await admin.settings(db)).get("honesty", {})
+        assert (await admin.settings(db, "demo"))["honesty"] == {"max_open_marks": 9}
+        assert admin.to_reset(await admin.instruction_states(db)) == []
+    finally:
+        await conn.close()
+
+
+async def test_a_reset_changes_nothing_when_a_text_changed_after_it_was_shown(
+    db_url: str,
+) -> None:
+    """D407: the user agreed to replace the texts of the list, not a newer one."""
+    db, conn = await prepared(db_url)
+    try:
+        await admin.set_checker(db, "command", instructions_text="Our own rules.")
+        shown = await admin.instruction_states(db)
+        await admin.set_setting(db, "honesty.rules", "Written meanwhile.")
+        with pytest.raises(admin.AdminError, match="nothing was reset"):
+            await admin.reset_instructions(db, shown)
+        assert await admin.instructions(db, "command") == "Our own rules."
+        assert (await admin.settings(db))["honesty"]["rules"] == "Written meanwhile."
     finally:
         await conn.close()
 

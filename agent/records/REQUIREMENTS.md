@@ -1674,6 +1674,8 @@ broken down or extended. Derived requirements and design decisions belong in
 171. The Android app's connection (stated 2026-12-30): "Calu's Android app should not post a notification for "Nothing waits". If
     it's connected and disconnects, it should retry the connection at regular intervals (maybe 1 minute) so escalation reach the
     user even if temporarily offline (maybe traveling or on the road )".
+172. Resetting the instructions (stated 2026-12-30): "Can you add a command to the cli tool that allows to reset all checker and agent
+    instructions to their "factory default" (of the latest installed version), even updates ones?"
 
 ## Soft goals and priorities
 
