@@ -69,6 +69,7 @@ async def test_yes_resets_without_a_question_and_a_second_run_finds_nothing(
     assert "  the command checker's instructions: YOUR OWN TEXT\n" in said
     assert "the edit checker's instructions" not in said, "it was not changed"
     assert "reset 1 text(s)" in said
+    assert "answer no" not in said, "nothing is asked, so there is nothing to answer"
     assert "kept, because calu ships no text for them: extra" in said
     assert await admin.instructions(db, "command") == default_instructions("command")
     assert await admin.instructions(db, "extra") == "Extra rules."
@@ -90,7 +91,9 @@ async def test_on_a_terminal_only_yes_resets(
     monkeypatch.setattr(cli.sys, "stdin", Terminal())
     monkeypatch.setattr("builtins.input", lambda _prompt: answer)
     assert await run(store, "reset") == 0
-    assert ("nothing was changed" in capsys.readouterr().out) is not is_reset
+    said = capsys.readouterr().out
+    assert "answer no and save it first" in said
+    assert ("nothing was changed" in said) is not is_reset
     expected = default_instructions("command") if is_reset else "Our own rules."
     assert await admin.instructions(db, "command") == expected
 

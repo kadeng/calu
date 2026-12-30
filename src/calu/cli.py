@@ -7897,14 +7897,16 @@ def cmd_instructions(args: argparse.Namespace, store: CredentialStore) -> None:
         print("These texts go back to the ones the installed calu ships:")
         for state in changes:
             print(f"  {state.what}: {kinds[state.status.kind]}")
-        if any(state.status.kind == "edited" for state in changes):
-            print(
-                "To keep a copy of your own text, answer no and save it first, for example with\n"
-                "  calu checker show NAME > FILE, calu honesty show > FILE or\n"
-                "  calu traces instructions show > FILE (the last two also with --project)"
-            )
         if not args.yes:
-            default = "no" if sys.stdin.isatty() else None
+            terminal = sys.stdin.isatty()
+            if terminal and any(state.status.kind == "edited" for state in changes):
+                print(
+                    "To keep a copy of your own text, answer no and save it first, for example "
+                    "with\n"
+                    "  calu checker show NAME > FILE, calu honesty show > FILE or\n"
+                    "  calu traces instructions show > FILE (the last two also with --project)"
+                )
+            default = "no" if terminal else None
             if ask("Replace them all? yes/no", default, "--yes").lower() not in ("yes", "y"):
                 return "nothing was changed"
         await admin.reset_instructions(db, shown)
@@ -9376,10 +9378,10 @@ def build_parser() -> argparse.ArgumentParser:
         "instructions",
         help="put all instructions back to the ones calu ships",
         description=(
-            "calu instructions reset [--yes]: replace the instructions of all checkers and the "
-            "narrator, the honesty rules and the redaction agent's instructions with the texts "
-            "of the installed calu, in every project, also texts you edited. Models, limits and "
-            "all other settings stay"
+            "calu instructions reset [--yes]: replace the instructions of calu's own checkers "
+            "and the narrator, the honesty rules and the redaction agent's instructions with "
+            "the texts of the installed calu, in every project, also texts you edited. Checkers "
+            "you created, models, limits and all other settings stay"
         ),
     )
     instructions.add_argument("action", choices=["reset"])

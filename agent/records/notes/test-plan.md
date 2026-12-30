@@ -4380,3 +4380,21 @@ Known limits:
 Not tested: a real phone, the battery rules of its maker, the cost in battery, Wi-Fi to mobile data on a device, Android 12 to 15.
 
 `e2e.sh` can fail in the terminal test if the name of the SSH box makes the prompt fill the row exactly (55 columns).
+
+## CL. Resetting all instructions (2026-12-30, requirement 172, D407)
+
+`tests/db/test_admin.py` (three tests with "reset" in their name) and `tests/db/test_instructions_command.py` run `calu instructions reset`
+against a real database: own, outdated and copied texts in both scopes, a checker of the user's own, `--yes`, the three answers, and no terminal.
+The test of a reset that fails halfway fails if the transaction is taken out.
+
+Gemini Neon reviewed the first commit through `agy`. Fixed:
+
+- `--yes` printed "answer no and save it first" and then replaced the texts.
+- `honesty.rules` with white space only (an emptied file in `calu honesty edit`) left the honesty checkers without rules, and the reset did not see
+  it. This is older than the command. Such a value now means the shipped rules, as the setting's description says.
+- The help said "all checkers", but checkers the user created are kept.
+- The tests did not cover a failure halfway, the narrator and the global redaction instructions.
+
+Known limit: a checker the user created under the name `honesty-rules` or `trace-redaction` counts as one of calu's texts and is reset too.
+
+Not tried: the command in the owner's own installation. The browser tests were not run, because no web code changed.

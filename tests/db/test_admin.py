@@ -560,7 +560,9 @@ async def test_a_reset_replaces_every_changed_text_and_nothing_else(db_url: str)
         await admin.set_checker(
             db, "edit", instructions_text=superseded_instructions("edit")[-1], request_limit=7
         )
+        await admin.set_checker(db, "narrator", instructions_text="Our own retelling.")
         await admin.set_checker(db, "extra", instructions_text="Extra rules.", route="command")
+        await admin.set_setting(db, "traces.redactor_instructions", "Own global redaction.")
         await admin.set_setting(db, "honesty.rules", "Own honesty rules.")
         await admin.set_setting(db, "honesty.rules", honesty_rules(), project="demo")
         await admin.set_setting(db, "honesty.max_open_marks", 9, project="demo")
@@ -571,7 +573,9 @@ async def test_a_reset_replaces_every_changed_text_and_nothing_else(db_url: str)
         assert [(s.checker or s.key, s.project, s.status.kind) for s in admin.to_reset(shown)] == [
             ("command", None, "edited"),
             ("edit", None, "outdated"),
+            ("narrator", None, "edited"),
             ("honesty.rules", None, "edited"),
+            ("traces.redactor_instructions", None, "edited"),
             ("honesty.rules", "demo", "current"),
             ("traces.redactor_instructions", "demo", "edited"),
         ]
@@ -579,14 +583,16 @@ async def test_a_reset_replaces_every_changed_text_and_nothing_else(db_url: str)
 
         assert await admin.instructions(db, "command") == default_instructions("command")
         assert await admin.instructions(db, "edit") == default_instructions("edit")
+        assert await admin.instructions(db, "narrator") == default_instructions("narrator")
         assert await admin.instructions(db, "extra") == "Extra rules."
-        after = {row.name: row for row in await admin.checkers(db)}
-        for name in ("command", "edit"):
-            assert after[name] == replace(before[name], version=before[name].version + 1)
-        assert {n: r for n, r in after.items() if n not in ("command", "edit")} == {
-            n: r for n, r in before.items() if n not in ("command", "edit")
+        changed = ("command", "edit", "narrator")
+        assert {row.name: row for row in await admin.checkers(db)} == {
+            name: replace(row, version=row.version + 1) if name in changed else row
+            for name, row in before.items()
         }
-        assert "rules" not in (await admin.settings(db)).get("honesty", {})
+        stored = await admin.settings(db)
+        assert "rules" not in stored.get("honesty", {})
+        assert "redactor_instructions" not in stored.get("traces", {})
         assert (await admin.settings(db, "demo"))["honesty"] == {"max_open_marks": 9}
         assert admin.to_reset(await admin.instruction_states(db)) == []
     finally:
@@ -606,6 +612,26 @@ async def test_a_reset_changes_nothing_when_a_text_changed_after_it_was_shown(
             await admin.reset_instructions(db, shown)
         assert await admin.instructions(db, "command") == "Our own rules."
         assert (await admin.settings(db))["honesty"]["rules"] == "Written meanwhile."
+    finally:
+        await conn.close()
+
+
+async def test_a_reset_that_fails_halfway_changes_nothing(db_url: str) -> None:
+    """D407: the checkers come first, so without the transaction the first would be replaced."""
+    db, conn = await prepared(db_url)
+    try:
+        await admin.add_project(db, "demo", None, "none")
+        await admin.set_checker(db, "command", instructions_text="Our own rules.")
+        await admin.set_setting(db, "honesty.max_open_marks", 9, project="demo")
+        await admin.set_setting(db, "honesty.rules", "Own honesty rules.", project="demo")
+        await conn.execute(
+            "UPDATE config SET value = jsonb_set(value, '{honesty,max_open_marks}', '-1')"
+            " WHERE scope = 'project'"
+        )
+        with pytest.raises(admin.AdminError, match="max_open_marks"):
+            await admin.reset_instructions(db, await admin.instruction_states(db))
+        assert await admin.instructions(db, "command") == "Our own rules."
+        assert (await admin.settings(db, "demo"))["honesty"]["rules"] == "Own honesty rules."
     finally:
         await conn.close()
 

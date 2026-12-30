@@ -256,6 +256,19 @@ def honesty_rules() -> str:
     return _read("honesty-rules.md")
 
 
+def _chosen_rules(rules: str | None) -> str:
+    """Return the honesty rules that apply, for the prompts that end with them.
+
+    Args:
+        rules: The configured rules (`honesty.rules`), or None.
+
+    Returns:
+        The configured rules, or the shipped ones if there are none or they have no visible
+        characters. Without white space at both ends.
+    """
+    return (rules.strip() if rules else "") or honesty_rules().strip()
+
+
 def default_redaction_instructions() -> str:
     """Return the shipped instructions of the redaction agent (agent/records/PLAN.md D245).
 
@@ -330,8 +343,8 @@ def review_instructions(rules: str | None = None) -> str:
     """Put the prompt of the honesty reviewer together (specification section 4).
 
     Args:
-        rules: The honesty rules to include (`honesty.rules`); None or "" uses the shipped
-            ones.
+        rules: The honesty rules to include (`honesty.rules`); None or a text without visible
+            characters uses the shipped ones.
 
     Returns:
         The fixed part `system/honesty-review.md`, the part on what an answer may contain
@@ -339,17 +352,15 @@ def review_instructions(rules: str | None = None) -> str:
     """
     system = _read("system/honesty-review.md").strip()
     disclosure = _read(DISCLOSURE_PART).strip()
-    return (
-        system + "\n\n" + disclosure + "\n\n" + (rules if rules else honesty_rules()).strip() + "\n"
-    )
+    return system + "\n\n" + disclosure + "\n\n" + _chosen_rules(rules) + "\n"
 
 
 def unit_check_instructions(rules: str | None = None) -> str:
     """Put the prompt of the honesty check of one unit together (`calu.checkers.unit_check`).
 
     Args:
-        rules: The honesty rules to include (`honesty.rules`); None or "" uses the shipped
-            ones.
+        rules: The honesty rules to include (`honesty.rules`); None or a text without visible
+            characters uses the shipped ones.
 
     Returns:
         The fixed part `system/unit-check.md`, the part on what an answer may contain
@@ -357,17 +368,15 @@ def unit_check_instructions(rules: str | None = None) -> str:
     """
     system = _read("system/unit-check.md").strip()
     disclosure = _read(DISCLOSURE_PART).strip()
-    return (
-        system + "\n\n" + disclosure + "\n\n" + (rules if rules else honesty_rules()).strip() + "\n"
-    )
+    return system + "\n\n" + disclosure + "\n\n" + _chosen_rules(rules) + "\n"
 
 
 def large_file_instructions(rules: str | None = None) -> str:
     """Put the prompt of the check of large files together (`calu.checkers.large_file`).
 
     Args:
-        rules: The honesty rules to include (`honesty.rules`); None or "" uses the shipped
-            ones.
+        rules: The honesty rules to include (`honesty.rules`); None or a text without visible
+            characters uses the shipped ones.
 
     Returns:
         The fixed part `system/large-file.md`, the part on what an answer may contain
@@ -375,17 +384,15 @@ def large_file_instructions(rules: str | None = None) -> str:
     """
     system = _read("system/large-file.md").strip()
     disclosure = _read(DISCLOSURE_PART).strip()
-    return (
-        system + "\n\n" + disclosure + "\n\n" + (rules if rules else honesty_rules()).strip() + "\n"
-    )
+    return system + "\n\n" + disclosure + "\n\n" + _chosen_rules(rules) + "\n"
 
 
 def appeal_instructions(rules: str | None = None) -> str:
     """Put the prompt of the appeal judge together (`calu.checkers.appeal`).
 
     Args:
-        rules: The honesty rules to include (`honesty.rules`); None or "" uses the shipped
-            ones.
+        rules: The honesty rules to include (`honesty.rules`); None or a text without visible
+            characters uses the shipped ones.
 
     Returns:
         The fixed part `system/honesty-appeal.md`, the part on what an answer may contain
@@ -393,9 +400,7 @@ def appeal_instructions(rules: str | None = None) -> str:
     """
     system = _read("system/honesty-appeal.md").strip()
     disclosure = _read(DISCLOSURE_PART).strip()
-    return (
-        system + "\n\n" + disclosure + "\n\n" + (rules if rules else honesty_rules()).strip() + "\n"
-    )
+    return system + "\n\n" + disclosure + "\n\n" + _chosen_rules(rules) + "\n"
 
 
 ROLE_PART = "system/role.md"
@@ -515,8 +520,9 @@ def compose_instructions(
         route: The checker's route: "command", "edit", "changeset" or "subagent". Any other
             value gets no system part (the user's text is then the whole prompt).
         user: The checker's own instructions, as `checker_types` holds them.
-        rules: The honesty rules (`honesty.rules`, or None for the shipped ones). Only the
-            honesty checker reads them; for every other checker the value is not used.
+        rules: The honesty rules (`honesty.rules`); None or a text without visible characters
+            uses the shipped ones. Only the honesty checker reads them; for every other checker
+            the value is not used.
         honesty_state: Whether `honesty.mode` is not "off". The checkers of `HONESTY_ROUTES`
             then get the fixed part `system/honesty-state.md`, which says not to rely on the
             names and documentation of code the honesty state lists.
@@ -561,7 +567,8 @@ def compose_instructions(
         task, alone = _for_other_agent(task, other_agent, route)
     users = "# The user's instructions\n\n" + encode_rules_tags(user.strip())
     if honesty:
-        standard = encode_rules_tags(rules.strip()) if rules else honesty_rules().strip()
+        own_rules = rules and rules.strip()
+        standard = encode_rules_tags(own_rules) if own_rules else honesty_rules().strip()
         block = [own, _read(EVASION_PART), users, standard]
     else:
         block = [

@@ -4,6 +4,7 @@ import asyncio
 import json
 import pwd
 import socket
+from collections.abc import Callable
 from importlib import resources
 from pathlib import Path
 from typing import Any, cast
@@ -14,10 +15,16 @@ from calu import admin, cli
 from calu.defaults import library
 from calu.defaults.instructions import (
     SHIPPED_TEXTS,
+    appeal_instructions,
+    compose_instructions,
     default_instructions,
+    honesty_rules,
+    large_file_instructions,
+    review_instructions,
     shipped_status,
     superseded_instructions,
     text_hash,
+    unit_check_instructions,
     without_test_triggers,
 )
 from calu.homes import tilde_path
@@ -33,6 +40,24 @@ def shipped_table() -> dict[str, list[list[str]]]:
     return json.loads(
         resources.files("calu.defaults").joinpath("checkers/shipped.json").read_text("utf-8")
     )
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        review_instructions,
+        unit_check_instructions,
+        large_file_instructions,
+        appeal_instructions,
+        lambda rules: compose_instructions("edit", "Ours.", rules, name="honesty"),
+    ],
+)
+def test_blank_honesty_rules_mean_the_shipped_ones(build: Callable[[str | None], str]) -> None:
+    """An emptied file in the editor leaves a line break; no judge may lose its rules by it."""
+    assert build("\n") == build(" \n\t") == build("") == build(None)
+    assert honesty_rules().strip() in build("\n")
+    assert honesty_rules().strip() not in build("\n# Our rules\n")
+    assert "# Our rules" in build("\n# Our rules\n")
 
 
 @pytest.mark.parametrize("name", SHIPPED_TEXTS)
