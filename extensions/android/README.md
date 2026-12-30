@@ -7,7 +7,7 @@ steps that wait there, write to Claude and stop a turn. A terminal gives you a s
 For everything else the app shows the server's web interface. It reaches calu through SSH with a key
 of its own.
 
-State: version 0.6.0, built and tested in an emulator with the screen of a Samsung Galaxy A36
+State: version 0.7.0, built and tested in an emulator with the screen of a Samsung Galaxy A36
 (1080x2340, Android 16). It has not run on a real phone yet; "What is not tested" at the end
 says what that leaves open. It runs on Android 12 and later.
 
@@ -510,13 +510,25 @@ open chat with its session. Everywhere else in the app, such as in the settings,
 the web interface from the settings, it is notified as well. Nothing is notified while the mute holds, and a
 step that came during a mute stays silent afterwards.
 
-To be connected while it is not on screen, the app runs a foreground service with a silent
-notification ("Connected. 2 steps wait for you."). It ends with **Disconnect**. A lost
-connection is restored after 5, 15 and then every 60 seconds, and at once when Android has a
-network again or you come back to the app. Every 30 seconds, and when you come back, the app asks the
-server for a sign of life. If nothing at all arrives for 15 seconds after that, the connection
-counts as lost. A long answer that is still arriving keeps it alive, such as the transcript of a long
-session over a slow network.
+To be connected while it is not on screen, the app runs a foreground service. Android demands a
+notification for that, so there is one, without a sound: "Connected.", "Connected. 2 steps wait for
+you." or "Connection lost. Trying again." On Android 13 and later you can swipe it away. It then stays
+away until the next **Connect**, or until Android starts the app again. The app goes on, and steps are still
+notified. **Disconnect** ends the service.
+
+A lost connection is restored without you, also with the screen off and after hours without a
+network. The steps that came meanwhile are notified then, and none is notified twice.
+
+| When | What the app does |
+|---|---|
+| The connection is lost | It tries again after 5 seconds, after 15 more, and then about every minute until it is connected. An attempt that hangs is given up after a minute |
+| Android has a network again, or another one, or you come back to the app | It tries at once. If it is connected, it asks the server for a sign of life |
+| It is connected | It asks the server for a sign of life every 30 seconds, and about every 5 minutes while the phone sleeps. If nothing at all arrives for 15 seconds after that, the connection counts as lost. A long answer that is still arriving keeps it alive, such as the transcript of a long session over a slow network |
+| You disconnect, or the connection needs you (see below) | It stops trying |
+
+A phone with its screen off sleeps most of the time, and the app wakes it for a few seconds for each attempt or sign
+of life. On a phone that lies still for a long time (Doze), Android wakes it for the app seven times an hour at most,
+so there the app tries, and asks for a sign of life, every 9 to 16 minutes while the phone sleeps.
 
 The chat pane has a connection of its own inside that one. It starts again by itself after a loss and
 attaches to the same session, so you need not press **Restart bridge**. It asks for the password only if
@@ -527,7 +539,9 @@ another host key or refuses the app's key), one notification with a sound says s
 no step until then. While the mute holds, it comes without the sound.
 
 There is no push service: the app learns of a step only through its own SSH connection. If
-Android ends the app's process, the notifications stop until you open the app again.
+Android ends the app's process, it starts the service again after a while, and the app connects again. If your calu has a
+user password that the phone does not remember, a notification asks for it then. After a restart of the phone, an
+update of the app or "Force stop", you hear of no step until you open the app and connect.
 
 ## Building and testing
 
@@ -554,7 +568,7 @@ Three layers of tests:
 | Layer | Where | What |
 |---|---|---|
 | JVM | `app/src/test` | the JSON-RPC client, the bridge requests, the SSH key and signature formats (against a key made by OpenSSH), the controller with its host key, password, retry and notification rules, the texts; the chat with a scripted session (`ChatSessionTest`) and with what a real bridge answered (`RecordedSessionTest`), the line diff, the Markdown blocks; the review with a scripted server; the web interface's proxy with a TLS client of the JVM, with and without the right certificate; the terminal's shell with a scripted server: its start and end, the held keys, a paste, a restricted key (`TerminalSessionTest`, `PasteTest`) |
-| Emulator | `app/src/androidTest` | the real screens and controller against a scripted server (`ScreensTest`, the chat included), the activity, the foreground service and Android's notifications (`NotificationsTest`), the lock with a scripted check in place of Android's (`LockTest`), the Keystore key and the encrypted password (`KeystoreTest`), a real web view with its WebSocket behind the proxy (`WebInterfaceTest`), the Terminal tab with the real terminal library and a scripted shell (`TerminalTest`) |
+| Emulator | `app/src/androidTest` | the real screens and controller against a scripted server (`ScreensTest`, the chat included), the activity, the foreground service and Android's notifications (`NotificationsTest`), the alarms and the wake lock (`PhoneSleepTest`), the lock with a scripted check in place of Android's (`LockTest`), the Keystore key and the encrypted password (`KeystoreTest`), a real web view with its WebSocket behind the proxy (`WebInterfaceTest`), the Terminal tab with the real terminal library and a scripted shell (`TerminalTest`) |
 | End to end | `scripts/e2e.sh` | the app in the emulator against the SSH test box of `uitest/sshbox`: real sshd, `calu ide`, PostgreSQL and three scripted sessions. One step is denied through the bridge and one allowed through the list of waiting steps. In the chat with the second session three steps are allowed, each on its own card, and a message is sent, which the session answers. The changes in that session's directory are opened, and a comment on a changed line goes into the chat. A new session is started from the session list in the directory of the third, which the server then ends; the test writes to the new one and reads the recorded turns of the ended one. The decisions and the two sessions are read back from the database. In the web interface of a real `calu web` it attaches a session in the live view and renames it, and opens the live view from that session's chat. On the settings page it changes the instructions of the command checker, which are read back with `calu checker show`. In the Terminal tab it runs programs in a real login shell, `less` among them, turns the phone and back, interrupts a program and ends the shell; two runs before that have the key restricted. `--password` runs it against the store that asks for the calu user password |
 
     CALU_SSHBOX_NAME=calu-sshbox-android CALU_SSHBOX_PORT=56531 uitest/sshbox/run.sh
@@ -597,6 +611,7 @@ in the file change with a new recording, and the test names two of them.
 | `web/ChatPane.kt` | the address of a session's chat pane, and whether `calu web` has one |
 | `data/Settings.kt` | what the app remembers; the encryption of the remembered password |
 | `app/Controller.kt`, `app/Connector.kt` | the app's state and everything that changes it |
+| `app/Sleep.kt`, `notify/PhoneSleep.kt` | the waits of the connection while the phone may sleep, and Android's alarms and wake lock for them |
 | `app/Drafts.kt` | what was typed and not sent, kept in memory |
 | `lock/` | when the app is locked, and Android's check |
 | `notify/` | the notifications and the foreground service |
@@ -619,11 +634,14 @@ kotlinx-coroutines, Jetpack Compose with Material 3.
   Galaxy A36, a software-backed Keystore. A Samsung phone has a hardware-backed Keystore and
   Samsung's own battery rules.
 - The web interface with the hardware-backed Keystore and the WebView version of a real phone.
-- How long Android keeps the foreground service alive on a phone that lies idle. Android's
-  Doze suspends network access of idle phones; if notifications come late, set the app's
-  battery use to "Unrestricted" in Android's settings.
+- A phone that really sleeps. The emulator cannot be woken from that sleep, so its processor was awake in
+  all runs. In forced Doze with the screen off the app reached the server and connected again, and
+  Android's alarms came. A phone maker's own battery rules can still end the app or hold it back; if
+  notifications come late, set the app's battery use to "Unrestricted" in Android's settings.
+- What the attempts and the signs of life cost of the battery.
 - A change of network (Wi-Fi to mobile data) on a device. The reconnect is tested with a
-  scripted connection that ends and with the emulator's airplane mode.
+  scripted connection that ends, with the emulator's airplane mode and with a server that refuses or goes
+  silent.
 - Android 12 to 15. The app is built for them (`minSdk 31`), and only Android 16 ran. On Android 12
   the app hides its picture among the recent apps in another way than later versions, which was never tried.
 - The lock with the fingerprint reader or the face recognition of a real phone. In the emulator it ran
