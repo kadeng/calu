@@ -72,8 +72,8 @@ tests both changes in real sessions next.
 restores a lost connection by itself, also with the screen off, and has no notification "Nothing waits". Gemini Neon reviewed it. Next: try it on a real phone, away from the charger, with the screen off for more than an hour. The emulator cannot show whether an
 alarm wakes a phone that really sleeps.
 
-**`calu instructions reset`** (branch `feature/instructions-reset`, requirement 172, D407, `test-plan.md` CL): one command puts all instruction
-texts back to the shipped ones, also the owner's own. The merge into `main` needs the owner's word.
+**`calu instructions reset`** (on `main` since 2026-12-30, requirement 172, D407, `test-plan.md` CL): one command puts all instruction
+texts back to the shipped ones, also the owner's own. Gemini Neon reviewed it. Nobody has run it in the owner's installation yet.
 
 **For the review of the honesty change** (`0437d080`, on `main`): the test `test_after_a_merge_a_caller_only_the_main_checkout_has_is_judged_again[worktree]`
 failed once in a full run with three lines "certified as trusted" instead of two. It then passed in more than 100 runs, 70 of them with 14 at a time. By the
