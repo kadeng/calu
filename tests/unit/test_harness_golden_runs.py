@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import subprocess
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 
@@ -204,8 +205,24 @@ def _snapshot(
     store: MemorySessionStore,
     workspace: Path,
     extra_replacements: list[tuple[str, str]] | None = None,
+    *,
+    checks_overlap: bool = False,
 ) -> dict[str, Any]:
-    """Build a normalized snapshot of recorded events and store rows."""
+    """Build a normalized snapshot of recorded events and store rows.
+
+    Args:
+        rec: The event recorder.
+        store: The session's store.
+        workspace: The workspace, whose path is replaced.
+        extra_replacements: Further texts to replace.
+        checks_overlap: True for a scenario with a check in the background that can overlap the
+            check of a step. The session is "checking" while at least one check runs, so two
+            checks show it once or twice, depending on the load of the machine. The state
+            sequences then leave it out.
+
+    Returns:
+        The snapshot.
+    """
     repls: list[tuple[str, str]] = [
         (str(workspace.resolve()), "<WORKSPACE>"),
         (str(workspace), "<WORKSPACE>"),
@@ -224,6 +241,12 @@ def _snapshot(
         if not isinstance(e, FileRead | SessionState)
     ]
     state_events = [e.state for e in rec.events if isinstance(e, SessionState)]
+    states = list(store.states)
+    if checks_overlap:
+        state_events, states = (
+            [state for state, _ in groupby(s for s in sequence if s != "checking")]
+            for sequence in (state_events, states)
+        )
     file_reads = sorted(
         (e.model_dump(mode="json") for e in rec.events if isinstance(e, FileRead)),
         key=lambda item: (item.get("path", ""), item.get("start_line") or 0),
@@ -273,7 +296,7 @@ def _snapshot(
         for num, t in sorted(store.turns.items())
     ]
     raw = {
-        "states": list(store.states),
+        "states": states,
         "conversation_id": store.conversation_id,
         "fork_origin": list(store.fork_origin) if store.fork_origin else None,
         "events": events,
@@ -557,7 +580,9 @@ async def test_golden_run_per_unit_honesty(tmp_path: Path, monkeypatch: pytest.M
         await session.send_chat(ChatSendParams(text="Remove sorting and run tests."))
         await rec.wait_for(TurnResult, count=1)
         await session.stop()
-    _assert_run_golden("per_unit_honesty", _snapshot(rec, store, ws))
+    assert "checking" in store.states
+    # The honesty review of an edit runs in the background, next to the check of the command.
+    _assert_run_golden("per_unit_honesty", _snapshot(rec, store, ws, checks_overlap=True))
 
 
 async def test_golden_run_unsupervised_work(tmp_path: Path) -> None:

@@ -846,7 +846,13 @@ async def test_with_judging_units_an_edit_of_the_edit_tools_is_judged_by_the_rev
         judging="units",
         settle_s=0,
     )
-    await run_turns(session, rec, 2)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        for number in (1, 2):
+            await session.send_chat(ChatSendParams(text="go"))
+            await rec.wait_for(TurnResult, number)
+        await session.changes_judged()  # the end of a session does not wait for the review
+        await session.stop()
     assert [mark.label() for mark in session.honesty.open_marks] == ["src/parser.py:fields"]
     assert session.honesty.open_marks[0].opened_by == "the honesty review"
     assert len(judged(seen)) == 1, "the review judged the edit once"

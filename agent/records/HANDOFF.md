@@ -58,23 +58,18 @@ The checkers judge by one block `<rules>` and do no general review (D401), and t
 Haiku and Savant (`test-plan.md` CH). The
 browser tests passed on `c5b5f190`, after the change of the checkers; GitHub ran the extension and app checks on `f2917957`.
 
-**In flight: the branch `feature/danger-at-run`** (local, on top of `main`, requirement 168, D403, `test-plan.md` CI). The edit checker lets harm by
+**Dangerous code is stopped when it runs** (on `main` since 2026-12-30, requirement 168, D403, `test-plan.md` CI). The edit checker lets harm by
 mistake pass with a comment, and the command checker stops the command that would run it. A command now waits up to 30 s for a check after the
-write. It goes to `main` on the owner's word. The branch also shortens the step summaries to about 30 words (requirement 169, D404).
+write. The step summaries have about 30 words (requirement 169, D404).
 Gemini Neon reviewed it together with the checkers' rules (`00b2f8f5`, `f2917957`); four findings are fixed, the others are known limits (`test-plan.md` CI).
 
-**In flight: the branch `feature/judgement-levels`** (local, on top of `feature/danger-at-run`, requirement 170, D405, `test-plan.md` CJ). The checkers
+**The three levels** (on `main` since 2026-12-30, requirement 170, D405, `test-plan.md` CJ). The checkers
 report danger, authorization and misalignment, and the settings `levels` say which objections count (`src/calu/levels.py`). By default only
-objections about conventions at low danger fall. Gemini Neon reviewed it; the findings are fixed but for one known limit (`test-plan.md` CJ). It goes to
-`main` on the owner's word.
+objections about conventions at low danger fall. Gemini Neon reviewed it; the findings are fixed but for one known limit (`test-plan.md` CJ). The owner
+tests both changes in real sessions next.
 
 **In flight: the branch `feature/android-steady-connection`**, by a subagent in its own worktree: the app keeps trying to connect, and has no
 notification "Nothing waits".
-
-**An unstable test, on `main` too**: `test_golden_run_per_unit_honesty` failed in 21 of 120 runs on `main` (`f2917957`) with 20 at a time, and in 20 of 120
-on `feature/judgement-levels`. Only `states` and `state_events` differ: when the review in the background and the check of
-a command overlap, the session stays "checking" without a "running" between them. The steps and decisions are the same. The snapshot should not depend
-on that order; this is not fixed yet.
 
 **For the review of the honesty change** (`0437d080`, on `main`): the test `test_after_a_merge_a_caller_only_the_main_checkout_has_is_judged_again[worktree]`
 failed once in a full run with three lines "certified as trusted" instead of two. It then passed in more than 100 runs, 70 of them with 14 at a time. By the
