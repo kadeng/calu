@@ -728,6 +728,9 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
     checked again while it holds its locks (`_check_again`), and the second decision
     replaces the first.
 
+    Before a command is checked, it waits for the checks of changes that were written before it
+    (`found_changes._wait_late_checks`), so that its checkers know what those found.
+
     What Claude reads of the checkers' own words (the comment in `CHECKER_COMMENT_TEMPLATE`
     and the checkers' texts in the reason, `checker_words`) has calu's name replaced
     (`calu.disguise`); the rest of the reason stays as written.
@@ -796,6 +799,7 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
             step.units = edit.units
         configuration._follow_temporary_rules(session)
         await tool_docs.define(session, step)
+        await found_changes._wait_late_checks(session, step)
         decided = await session.gate.decide(step, pending)
     except Exception as exc:
         log.exception("pre_tool_use failed")

@@ -1653,6 +1653,12 @@ broken down or extended. Derived requirements and design decisions belong in
     retelling of what happened so fa, in chronological order and in more abstract terms the older it gets/the more often it
     has been folded. Not a detail oriented index into the most important past topics and how they relate to the current
     tasks."
+168. Dangerous code: written is not run (stated 2026-12-30): "An edit that leaves code dangerous might still be permissible, it's
+    really not the job of the edit checket to prevent the possibility of that. It would likely comment on dangerous code but
+    permit it. Whether to allow *running* that code is the job of the command checker." Agreed on the proposal: the edit
+    checker lets a mistake pass with a comment, its summary carries the harm to the command checker, and the command checker
+    decides about the run; harm that looks deliberate, and files that run without a command, are still escalated at the edit.
+    This replaces the part of requirement 158 on denying dangerous edits that look unintentional.
 
 ## Soft goals and priorities
 

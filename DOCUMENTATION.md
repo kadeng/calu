@@ -2310,13 +2310,16 @@ or ALLOW. The shipped instructions work as they are; you change them when your p
 of its own.
 
 - **Commands**: the shipped instructions contain no project rule. General safety is left to
-  Claude Code's auto mode.
-- **Edits**: the checker comments on AI slop and stops dangerous edits. Dangerous means harm that
+  Claude Code's auto mode. One rule of Calu's own applies in every mode: a command does not run a file
+  that the edit checker called harmful until the file is repaired.
+- **Edits**: the checker comments on AI slop and looks at dangerous edits. Dangerous means harm that
   cannot be repaired and that you did not authorize: data or secrets sent away, collected
   credentials, a backdoor or a way past a permission check, code loaded from an unknown source,
-  deleted data, a script that force-pushes. The checker denies such
-  an edit only when it looks unintended and the repair is clear, and escalates it otherwise. A
-  denied edit that comes again without an attempt at a repair is escalated, too. The checker sees
+  deleted data, a script that force-pushes. Harm by mistake may be written: the checker passes the
+  edit with a comment, and the command checker stops the command that would run the code while the
+  harm is still in it. Harm on purpose is escalated at the edit, and so is a dangerous file that runs
+  without a command of Claude, such as a CI workflow or a git hook. The checker denies an edit that a rule
+  of yours forbids. A denied edit that comes again without an attempt at a repair is escalated. The checker sees
   a single edit, often one step of a larger change, so an incomplete edit passes. It does not look for bugs and does not
   comment on correctness, unless a rule of yours asks for it.
 - **Both**: code must not cross git worktrees (see [Worktrees](#worktrees)).
@@ -3122,7 +3125,7 @@ before it is written. Calu therefore checks it afterwards. With `honesty.mode` o
 
 | | |
 |---|---|
-| When | After the command's result, in the background. Claude does not wait for it |
+| When | After the command's result, in the background. Claude goes on; only its next command waits for the check, 30 seconds at most, so that the command checker knows what was found |
 | Which files | Those the command changed: files whose content nobody verified, and that were not in that state with the same content before the command. At most 8 per command, text only, up to 200,000 bytes each. The rest stays unreviewed for the honesty review |
 | Who checks | Every checker of edits, the honesty checker included. Each sees the change since the file was last verified |
 | What a checker can do | Nothing is undone. A comment, a refusal or a dishonest unit becomes a note that Claude reads with one of its next tool calls. The honesty checker's marks are opened and closed as after an edit, and an honest file counts as verified |
@@ -3151,7 +3154,8 @@ MultiEdit) before it is written, so a checker can refuse it and the file stays a
 With `changes.check_edits` set to `after`, the edit is written at once and checked right
 afterwards in the background, in the same way as an edit made by a shell command (the
 section above): a refusal becomes a note for Claude, an escalation still waits for you, and
-nothing is undone. Claude does not wait for the checkers, which makes it faster.
+nothing is undone. Claude's next edit does not wait for the checkers, which makes it faster. A
+command does wait, for 30 seconds at most: it could run the file that is still being checked.
 
 Calu's own rules (the deny lists, the tool policy) and Claude Code's permission mode still
 decide before the write. A change of the setting reaches the checkers with the next edit,

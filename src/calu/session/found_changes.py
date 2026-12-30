@@ -84,6 +84,20 @@ that file that has not ended (`found_changes._edits_ended`). After that the file
 is."""
 
 
+LATE_CHECK_WAIT_S = 30.0
+"""How long the check of a command waits for the checks of changes written before it
+(`found_changes._wait_late_checks`). A check takes a few seconds. One that waits for a person takes
+longer, and an open escalation then holds the command (`EscalationDesk.hold`)."""
+
+
+LATE_CHECK_NOTE = (
+    "A file was written before this call, and its check has not ended yet. So no earlier step "
+    "can say whether that file does harm when it runs. If this call runs a file that was written "
+    "shortly before, read the file and judge that yourself."
+)
+"""The note the command checker gets when `LATE_CHECK_WAIT_S` was not enough."""
+
+
 COMMAND_EDIT_NOTE = (
     "This change was made by a shell command of Claude, not by an edit tool. calu shows it "
     "as a Write of the file's new text; in your reason, call it the command's change, not a "
@@ -1284,6 +1298,29 @@ async def _check_tool_edit(
             )
     except Exception:
         log.exception("checking an edit after its write failed")
+
+
+async def _wait_late_checks(session: Session, step: Step) -> None:
+    """Let a command wait until the changes written before it are checked.
+
+    The checkers' context then says what those checks found (`human_edits._record_late_check`),
+    among it that a file would do harm when it runs. Only a command waits, for at most
+    `LATE_CHECK_WAIT_S`. A check that begins meanwhile is not waited for.
+
+    Side effect: adds `LATE_CHECK_NOTE` to the step's notes if a check has not ended by then.
+
+    Args:
+        session: The session.
+        step: The tool call that is about to be checked.
+    """
+    if step.call.kind is not ToolKind.COMMAND:
+        return
+    checks = list(session._run_state.late_checks)
+    with anyio.move_on_after(LATE_CHECK_WAIT_S):
+        for ended in checks:
+            await ended.wait()
+    if not all(ended.is_set() for ended in checks):
+        step.notes.append(LATE_CHECK_NOTE)
 
 
 @dataclass(frozen=True)

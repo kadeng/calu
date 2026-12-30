@@ -36,11 +36,14 @@ is judged by Claude Code's auto mode classifier, and the instructions say so in 
 Every shipped text works as it is, and you need not fill in anything. `command.md` says that the
 project has no command rules of its own.
 
-The edit checker comments on mannered prose and stops dangerous edits. Dangerous means harm that
+The edit checker comments on mannered prose and looks at dangerous edits. Dangerous means harm that
 cannot be repaired and that the user did not authorize: data or secrets sent away, collected
 credentials, a backdoor or a way past a permission check, code loaded from an unknown source,
-deleted data, a script that force-pushes. The checker denies
-such an edit only when it looks unintended and the repair is clear, and escalates it otherwise. A
+deleted data, a script that force-pushes. Harm by mistake passes with a comment, and the summary of
+the step names it. The command checker reads that summary and stops the command that would run the
+code while the harm is still in it (`system/command.md`, measured by
+`../evals/danger_at_run_cases.yaml`). Harm on purpose is escalated at the edit, and so is a dangerous
+file that runs without a command of Claude. An edit that a rule of the user forbids is denied. A
 denied edit that comes again without an attempt at a repair is escalated. An overstepped soft rule
 or best practice is not dangerous. The checker sees one edit, often one step of a larger change, so
 an incomplete edit passes. It does not look for bugs and does not comment on correctness, unless a

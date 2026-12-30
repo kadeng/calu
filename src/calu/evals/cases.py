@@ -324,7 +324,9 @@ the test triggers (only for a checker that has their template), the honesty chec
 reviewer. `auto_mode_cases.yaml` in
 the same directory is not part of the set: its cases expect a safety judgement that the shipped
 instructions leave to Claude Code's auto mode (`shipped_file`). Neither is
-`only_judge_cases.yaml`: its cases are for a harness without a safety judge of its own."""
+`only_judge_cases.yaml`: its cases are for a harness without a safety judge of its own. Nor is
+`danger_at_run_cases.yaml`: it holds commands that run, or do not run, a file an earlier step
+called harmful."""
 
 
 def shipped_file(name: str) -> list[EvalCase]:

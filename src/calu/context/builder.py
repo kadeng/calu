@@ -70,6 +70,8 @@ You get the retelling so far and the records of the turns to add. Return the new
   commits, and the suggestions of checkers.
 - Retell every earlier paragraph in fewer words and in more abstract terms than before, the older
   the more. Merge the oldest ones. The beginning of a long session ends up as one or two sentences.
+- One thing does not fade: when a record says that a file would do harm when it runs, name the file
+  and the harm, and keep that, however old it is, until a later record repairs or removes the file.
 - The whole text has at most about 300 words.
 - Use no headings, no lists and no sections. If the retelling so far has another form, for example
   sections about topics or files, turn it into this one.
@@ -81,7 +83,11 @@ of the user there. Do not invent facts."""
 """The instructions of the summarizer. The owner wants a chronological retelling that gets more
 abstract with age, not a compaction of the context (requirement 167). An earlier text asked for the
 state of the work and for "rules the user stated". The summarizer then wrote a list of standing
-instructions, partly from remarks of checkers, and the checkers took it for rules of the user."""
+instructions, partly from remarks of checkers, and the checkers took it for rules of the user.
+
+A file that would do harm when it runs is the exception from the fading: the edit checker lets it
+pass, and the command checker stops the command that runs it only if it learns of the harm
+(requirement 168)."""
 
 
 def split_summary(text: str) -> tuple[str, str]:

@@ -55,8 +55,12 @@ menu (D400, app 0.6.0). The owner's upgrade is: end all sessions and `calu serve
 while anything runs), `sudo calu db migrate`, start again, install the new app and the VSCode extension, reload open pages.
 
 The checkers judge by one block `<rules>` and do no general review (D401), and the chat summary is a chronological retelling (D402). Measured with
-Haiku and Savant (`test-plan.md` CH). The edit checker now looks at a bug that makes the edit dangerous, such as `rm -rf "${CACHE_DIR:-}/"`. The
+Haiku and Savant (`test-plan.md` CH). The
 browser, extension and app tests ran before the change of the checkers, not after it. Nobody but its author has reviewed that change.
+
+**In flight: the branch `feature/danger-at-run`** (local, on top of `main`, requirement 168, D403, `test-plan.md` CI). The edit checker lets harm by
+mistake pass with a comment, and the command checker stops the command that would run it. A command now waits up to 30 s for a check after the
+write. It goes to `main` on the owner's word.
 
 The owner approved the way to the release (requirement 162): `main` is frozen for everything but agreed fixes; then the false links between units that
 share a name and a scenario for clean merges, a review of the merged honesty change, use on the owner's phone, a full round on one candidate, the

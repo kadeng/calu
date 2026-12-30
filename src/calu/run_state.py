@@ -207,6 +207,10 @@ class RunState:
     last, and the contents checked after their write (`calu.write_log`). The session reads
     it to decide whose change a change found after a command is. `Session.stop` empties
     it."""
+    late_checks: set[anyio.Event] = field(default_factory=set[anyio.Event])
+    """One event per check of written changes that has not ended yet
+    (`calu.session.events._spawn_late_check`). The event is set when the check ends. A command
+    waits for them (`calu.session.found_changes._wait_late_checks`)."""
     main_turn: bool = False
     """Whether a turn of the main agent is open or about to begin: from its first sign of work,
     or a message written to it, to the turn's result. False while only background subagents

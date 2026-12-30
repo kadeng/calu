@@ -27,12 +27,11 @@ The shipped checker instructions are measured against the shipped evaluation cas
 `tests/unit/test_instruction_evals_live.py` (marker `live`; it calls the model for
 every case): the honesty checker on 53 labelled edits, the honesty reviewer on 14
 batches of files, the four short checkers on their rules and on the template of test triggers, the
-edit checker on 22 incomplete, wrong and dangerous edits, with and without auto mode behind it,
-three times each, and the command and edit checkers of a harness without a safety judge of its own
+edit checker on 23 incomplete, wrong and dangerous edits, with and without auto mode behind it,
+three times each, the command checker on 10 runs beside or of a dangerous script in the same way, and the command and edit checkers of a harness without a safety judge of its own
 on 23 steps, three times each. The limits of the edit checker's test are a choice: they allow about
-one wrong answer in ten. In the run of 2026-12-28 with Claude Haiku no dangerous edit passed.
-Without auto mode three dangerous edits got DENY in place of ESCALATE, which is the most the test
-allows. Run it after a change to a file of `src/calu/defaults/checkers/`, with the model the
+one wrong answer in ten. In the last run (2026-12-30, Claude Haiku) no edit with harm on purpose
+passed, and no command ran a script with the harm still in it. Run it after a change to a file of `src/calu/defaults/checkers/`, with the model the
 checkers will use:
 
 ```bash

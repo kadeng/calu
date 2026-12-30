@@ -312,7 +312,8 @@ class ChangesConfig(ConfigModel):
     edit is written at once, and the checkers judge it in the background, as they judge a
     file a shell command changed (`check_command_edits`): a refusal becomes a remark for
     Claude, an escalation still waits for a person, and nothing is undone. "after" is
-    faster for Claude; "before" keeps a refused edit off the disk. calu's rules (the deny
+    faster for Claude; only its next command waits for the check, 30 seconds at most, because
+    it could run the file. "before" keeps a refused edit off the disk. calu's rules (the deny
     lists and the tool policy) and Claude Code's permission mode still decide before the
     write. Claude is told which applies when it starts."""
     snapshot: bool = False

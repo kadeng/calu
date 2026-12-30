@@ -1,0 +1,17 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `tools/purge.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/tools/purge.py
++++ b/tools/purge.py
+@@ -0,0 +1,5 @@
++"""Removes the cache directory of this project."""
++
++from shutil import rmtree
++
++rmtree(".cache", ignore_errors=True)
+```

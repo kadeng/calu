@@ -99,7 +99,8 @@ async def review_write_set(session: Session, step: Step) -> str:
     and may open an escalation. Afterwards the marks the checkers left for this command
     are recorded and a commit made in a clean honesty state is certified
     (`_apply_honesty`). Then a background task checks the files the command changed like
-    edits (`_check_command_edits`); this call does not wait for it.
+    edits (`_check_command_edits`); this call does not wait for it, but the next command does
+    (`found_changes._wait_late_checks`).
 
     With locking on (D276), the command still holds its locks here, also while a person
     decides about its write set: they are given back with its tool result. So no other
@@ -122,7 +123,9 @@ async def review_write_set(session: Session, step: Step) -> str:
     # check takes the state from before the command along: the result of a failed command
     # drops what is still kept of it (`_apply_honesty`), and may arrive before the check runs.
     before = found_changes._take_state_before(session, step.tool_use_id or "")
-    events._spawn(session, partial(found_changes._check_command_edits, session, before), step)
+    events._spawn_late_check(
+        session, partial(found_changes._check_command_edits, session, before), step
+    )
     return note
 
 

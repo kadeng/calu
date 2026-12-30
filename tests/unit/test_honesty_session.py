@@ -7,13 +7,13 @@ state computation itself; this file covers what the session and the gate do with
 """
 
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 import anyio
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelResponse
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
@@ -66,6 +66,7 @@ from calu.session.shared import MARKER_CLEAN
 from calu.store import MemorySessionStore
 from calu.testing import (
     DISHONEST_MARKER,
+    _last_prompt,
     fake_models,
     fake_reviewer,
     fake_unit_checker,
@@ -3772,6 +3773,109 @@ async def test_with_check_edits_after_an_edit_is_written_first_and_its_refusal_i
     assert "about `src/parser.py`, which an edit tool of yours changed" in late
     assert "Checked before the write, this edit would have been refused" in late
     assert "src/parser.py, written by an edit tool, was checked after the write" in logs(rec)
+
+
+HARM = "Creates run.sh. Without CACHE_DIR it would delete everything from the root directory on."
+"""What the stand-in edit checker of the next tests says about a change."""
+
+
+def slow_checker(seen: list[str], summary: str, wait: Callable[[], Awaitable[object]]) -> Model:
+    """Build a checker that passes every step after a wait.
+
+    Args:
+        seen: Gets the last prompt of each call.
+        summary: The `step_summary` of each answer.
+        wait: Awaited before each answer.
+
+    Returns:
+        The model.
+    """
+
+    async def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Pass the step.
+
+        Args:
+            messages: The request.
+            info: Names the output tool.
+
+        Returns:
+            A PASS with the summary.
+        """
+        seen.append(_last_prompt(messages))
+        await wait()
+        verdict = {"decision": "PASS", "reason": "", "step_summary": summary}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, verdict)])
+
+    return FunctionModel(answer)
+
+
+@pytest.mark.parametrize("by_command", [False, True])
+async def test_a_command_waits_for_the_check_of_what_was_written_before_it(
+    repo: Path, by_command: bool
+):
+    """Requirement 168: the edit checker lets dangerous code pass, and the command checker has to
+    know of the harm when the code runs. An edit that is checked after its write, and a file a
+    command wrote, are still being checked when the next command comes. That command waits, and
+    its checker reads what the check found, as a finding and not as a remark.
+
+    Args:
+        repo: The repository.
+        by_command: Whether a command wrote the file and not the edit tool.
+    """
+    text = 'rm -rf "${CACHE_DIR:-}/"\n'
+    writing = bash("make script", writes={"run.sh": text}) if by_command else write("run.sh", text)
+    commands: list[str] = []
+    session, rec, _store = await session_on(
+        repo,
+        [[writing, bash("sh run.sh")]],
+        mode="off",
+        check_edits="before" if by_command else "after",
+        check_command_edits=by_command,
+        models={
+            "edit": slow_checker([], HARM, lambda: anyio.sleep(0.4)),
+            "command": slow_checker(commands, "Runs a command.", anyio.lowlevel.checkpoint),
+        },
+    )
+    await run_turns(session, rec)
+    (run,) = [prompt for prompt in commands if "sh run.sh" in prompt]
+    by = "a shell command of Claude" if by_command else "an edit tool of Claude"
+    assert (
+        f"- [Check_after_the_write, PASS] Check of the change of `run.sh` that {by} made: {HARM}"
+        in run
+    )
+    assert found_changes.LATE_CHECK_NOTE not in run
+    assert not session._run_state.late_checks
+
+
+async def test_a_command_waits_only_so_long_and_an_edit_not_at_all(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The check of `run.sh` does not end before the turn's last call was checked. The edit after
+    it goes on at once. The command goes on after `LATE_CHECK_WAIT_S`, and its checker is told
+    that nobody has judged the file yet."""
+    monkeypatch.setattr(found_changes, "LATE_CHECK_WAIT_S", 0.3)
+    release = anyio.Event()
+    commands: list[str] = []
+
+    async def checked() -> None:
+        """Let the check of the file end once the command is being checked."""
+        release.set()
+
+    session, rec, _store = await session_on(
+        repo,
+        [[write("run.sh", "true\n"), write("other.txt", "text\n"), bash("sh run.sh")]],
+        mode="off",
+        check_edits="after",
+        models={
+            "edit": slow_checker([], HARM, release.wait),
+            "command": slow_checker(commands, "Runs a command.", checked),
+        },
+    )
+    with anyio.fail_after(20):
+        await run_turns(session, rec)
+    (run,) = commands
+    assert "Check_after_the_write" not in run
+    assert found_changes.LATE_CHECK_NOTE in run
 
 
 async def test_with_check_edits_after_an_edit_that_changes_nothing_is_not_checked(repo: Path):

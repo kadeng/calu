@@ -399,7 +399,9 @@ async def _on_runner_event(session: Session, event: Event) -> None:
                     # `changes.check_edits` "after": the edit is written; its check
                     # runs next to Claude's next step.
                     # Its remarks go to the agent that made the edit.
-                    _spawn(session, partial(found_changes._check_tool_edit, session), *edited)
+                    _spawn_late_check(
+                        session, partial(found_changes._check_tool_edit, session), *edited
+                    )
                 call = session._run_state.peek(event.tool_use_id)
                 step_id, call.step_id = call.step_id, None
                 session._run_state.release(event.tool_use_id)
@@ -836,6 +838,41 @@ def _spawn(session: Session, func: Callable[..., Awaitable[None]], *args: Any) -
         session._quiet = anyio.Event()
     session._pending += 1
     session._run_state.tg.start_soon(partial(_tracked, session), func, *args)
+
+
+def _spawn_late_check(session: Session, func: Callable[..., Awaitable[None]], *args: Any) -> None:
+    """Start a check of written changes in the background, and let commands wait for it.
+
+    The checker may find that a written file would do harm when it runs. The check of the
+    command that runs the file has to know that (requirement 168). So the check is entered in
+    `RunState.late_checks` before this call returns, and leaves it when it ends, also with an
+    exception. Otherwise as `_spawn`.
+
+    Args:
+        session: The session.
+        func: The coroutine function that checks.
+        *args: Its arguments.
+    """
+    if session._run_state.tg is None:
+        return
+    # A run that ends meanwhile replaces the session's `RunState`: the check leaves this one.
+    checks = session._run_state.late_checks
+    ended = anyio.Event()
+
+    async def check(*given: Any) -> None:
+        """Run the check and report its end.
+
+        Args:
+            *given: The arguments of `func`.
+        """
+        try:
+            await func(*given)
+        finally:
+            checks.discard(ended)
+            ended.set()
+
+    checks.add(ended)
+    _spawn(session, check, *args)
 
 
 async def _tracked(session: Session, func: Callable[..., Awaitable[None]], *args: Any) -> None:

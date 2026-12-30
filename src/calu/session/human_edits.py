@@ -117,6 +117,14 @@ COMMAND_EDIT_UNDONE = "the change is refused, and Claude is to undo it."
 """The outcome in `COMMAND_EDIT_DECISION` when the person denied the change."""
 
 
+LATE_CHECK_LABEL = "Check_after_the_write"
+"""The tool name of the record `human_edits._record_late_check` adds."""
+
+
+LATE_CHECK_SUMMARY = "Check of the change of `{path}` that {by} made: {summary}"
+"""The summary of that record; `summary` is the checker's own."""
+
+
 COMMAND_EDIT_WEIGH = "Weigh this for your following steps; the decision is yours."
 """The end of `COMMAND_EDIT_REMARK` for a comment on a change the checker passed."""
 
@@ -586,9 +594,9 @@ async def _remark_on_command_edit(
 
     Side effects: adds to `_remarks`. Emits one `log` event that says what the check
     of the file found. An ESCALATE has the side effects of `EscalationDesk.ask`, which
-    also holds other checked steps while the escalation is open. Once a person decided,
-    a record of the decision is added to the checkers' context
-    (`_record_command_edit_decision`).
+    also holds other checked steps while the escalation is open. The checkers' context gets
+    a record of the check (`_record_late_check`) and, once a person decided, a record of the
+    decision (`_record_command_edit_decision`).
 
     Args:
         session: The session.
@@ -601,6 +609,8 @@ async def _remark_on_command_edit(
             gets the remarks of a subagent that has ended (`_add_remark`).
     """
     said: list[str] = []
+    # First of all: a command may wait for this record, and a person may take long below.
+    _record_late_check(session, path, runs, by)
     for checker, run in runs:
         decision = run.decision
         objects = decision.decision is not Decision.PASS or bool(decision.marks_dirty)
@@ -650,6 +660,39 @@ async def _remark_on_command_edit(
             message=(by.found if found else by.checked).format(path=path, found=found),
         ),
     )
+
+
+def _record_late_check(
+    session: Session, path: str, runs: Sequence[tuple[Checker, CheckOutcome]], by: WrittenBy
+) -> None:
+    """Tell later checks what the check of a written change found.
+
+    The edit checker lets code pass that would do harm when it runs, and says so in its
+    summary (requirement 168). The step that wrote the file has no such summary: no checker
+    had seen the change by then. With this record the command checker knows of the harm when a
+    command runs the file.
+
+    Side effects: adds one step record to the checkers' context for each checker that wrote a
+    summary, the honesty checker aside, and folds the context when it is due.
+
+    Args:
+        session: The session.
+        path: The file, relative to the workspace; absolute for a file outside it.
+        runs: The checkers of the edit route with their answers about the file.
+        by: What made the change.
+    """
+    for checker, run in runs:
+        summary = run.decision.step_summary.strip()
+        if checker.judges_honesty or not summary:
+            continue
+        session.context.step(
+            StepRecord(
+                tool_name=LATE_CHECK_LABEL,
+                decision=run.decision.decision.value,
+                summary=LATE_CHECK_SUMMARY.format(path=path, by=by.claudes, summary=summary),
+            )
+        )
+    events._fold_if_due(session)
 
 
 def _record_command_edit_decision(
