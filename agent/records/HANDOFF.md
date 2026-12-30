@@ -56,11 +56,12 @@ while anything runs), `sudo calu db migrate`, start again, install the new app a
 
 The checkers judge by one block `<rules>` and do no general review (D401), and the chat summary is a chronological retelling (D402). Measured with
 Haiku and Savant (`test-plan.md` CH). The
-browser, extension and app tests ran before the change of the checkers, not after it. Nobody but its author has reviewed that change.
+browser tests passed on `c5b5f190`, after the change of the checkers; GitHub ran the extension and app checks on `f2917957`.
 
 **In flight: the branch `feature/danger-at-run`** (local, on top of `main`, requirement 168, D403, `test-plan.md` CI). The edit checker lets harm by
 mistake pass with a comment, and the command checker stops the command that would run it. A command now waits up to 30 s for a check after the
 write. It goes to `main` on the owner's word. The branch also shortens the step summaries to about 30 words (requirement 169, D404).
+Gemini Neon reviewed it together with the checkers' rules (`00b2f8f5`, `f2917957`); four findings are fixed, the others are known limits (`test-plan.md` CI).
 
 **For the review of the honesty change** (`0437d080`, on `main`): the test `test_after_a_merge_a_caller_only_the_main_checkout_has_is_judged_again[worktree]`
 failed once in a full run with three lines "certified as trusted" instead of two. It then passed in more than 100 runs, 70 of them with 14 at a time. By the

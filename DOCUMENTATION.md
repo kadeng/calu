@@ -2321,7 +2321,7 @@ of its own.
   without a command of Claude, such as a CI workflow or a git hook. The checker denies an edit that a rule
   of yours forbids. A denied edit that comes again without an attempt at a repair is escalated. The checker sees
   a single edit, often one step of a larger change, so an incomplete edit passes. It does not look for bugs and does not
-  comment on correctness, unless a rule of yours asks for it.
+  comment on correctness, unless a bug makes the edit dangerous or a rule of yours asks for it.
 - **Both**: code must not cross git worktrees (see [Worktrees](#worktrees)).
 
 ```bash

@@ -594,7 +594,8 @@ async def _remark_on_command_edit(
 
     Side effects: adds to `_remarks`. Emits one `log` event that says what the check
     of the file found. An ESCALATE has the side effects of `EscalationDesk.ask`, which
-    also holds other checked steps while the escalation is open. The checkers' context gets
+    also holds other checked steps while the escalation is open; so it also ends the wait of
+    commands for late checks (`RunState.late_checks`). The checkers' context gets
     a record of the check (`_record_late_check`) and, once a person decided, a record of the
     decision (`_record_command_edit_decision`).
 
@@ -622,6 +623,10 @@ async def _remark_on_command_edit(
         elif decision.decision is Decision.DENY:
             closing = by.refused
         elif decision.decision is Decision.ESCALATE:
+            # The open escalation holds the next command, and the finding is recorded: no
+            # command has to wait for the end of this check as well.
+            for ended in session._run_state.late_checks:
+                ended.set()
             # The step's notes are instructions for the checker, not for the person.
             asked = await session.desk.ask(
                 step.model_copy(update={"notes": []}),

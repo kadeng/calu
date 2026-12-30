@@ -2389,6 +2389,21 @@ def test_verdicts_of_several_checkers_combine_most_restrictively():
     assert "style: the docstring is vague" in passed.comment
     assert passed.step_summary == "summary by command"
 
+    # One summary is kept. Later checks know of a harm only from it, so the checker that found
+    # something goes first, whether it stopped the step or only commented.
+    assert deny.step_summary == "summary by style"
+    assert escalate.step_summary == "summary by security"
+    noticed = combine_decisions(
+        [
+            verdict("honesty", Decision.PASS, comment="one unit is dishonest"),
+            verdict("edit", Decision.PASS),
+            verdict("security", Decision.PASS, comment="this deletes the home directory"),
+        ]
+    )
+    assert noticed.step_summary == "summary by security"
+    quiet = combine_decisions([verdict("edit", Decision.PASS), verdict("style", Decision.PASS)])
+    assert quiet.step_summary == "summary by edit"
+
     with pytest.raises(ValueError, match="no checker"):
         combine_decisions([])
     # The honesty checker judges files and never allows (D217): it does not veto an ALLOW.

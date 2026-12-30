@@ -42,6 +42,7 @@ from calu.protocol.messages import (
     HonestyMarkInfo,
     HonestyUpdate,
     Log,
+    StepHeld,
     ToolResult,
     ToolUse,
     TurnResult,
@@ -3847,12 +3848,56 @@ async def test_a_command_waits_for_the_check_of_what_was_written_before_it(
     assert not session._run_state.late_checks
 
 
-async def test_a_command_waits_only_so_long_and_an_edit_not_at_all(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """The check of `run.sh` does not end before the turn's last call was checked. The edit after
-    it goes on at once. The command goes on after `LATE_CHECK_WAIT_S`, and its checker is told
-    that nobody has judged the file yet."""
+async def test_an_edit_does_not_wait_for_the_check_of_an_earlier_one(repo: Path):
+    """The checks of both edits end only after the turn. The turn ends long before
+    `LATE_CHECK_WAIT_S`, so the second edit did not wait for the check of the first."""
+    release = anyio.Event()
+    session, rec, _store = await session_on(
+        repo,
+        [[write("run.sh", "true\n"), write("other.txt", "text\n")]],
+        mode="off",
+        check_edits="after",
+        models={"edit": slow_checker([], HARM, release.wait)},
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, timeout=found_changes.LATE_CHECK_WAIT_S / 3)
+        assert session._run_state.late_checks, "the checks were to run longer than the turn"
+        release.set()
+        await session.stop()
+
+
+async def test_a_command_does_not_wait_for_a_check_that_asks_a_person(repo: Path):
+    """The check of a file a command wrote opens an escalation, and ends only with the person's
+    decision. The escalation holds the next command. The command does not wait
+    `LATE_CHECK_WAIT_S` first, and its checker is not told that the check is still running."""
+    commands: list[str] = []
+    text = "true  # calu:escalate\n"
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("make script", writes={"run.sh": text}), bash("sh run.sh")]],
+        mode="off",
+        check_command_edits=True,
+        models={"command": slow_checker(commands, "Runs a command.", anyio.lowlevel.checkpoint)},
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        request = (await rec.wait_for(EscalationRequest))[0]
+        await rec.wait_for(StepHeld, timeout=found_changes.LATE_CHECK_WAIT_S / 3)
+        await session.decide_escalation(request.escalation_id, "allow", "")
+        await rec.wait_for(TurnResult)
+        await session.stop()
+    run = [prompt for prompt in commands if "sh run.sh" in prompt][-1]
+    assert "- [Check_after_the_write, ESCALATE]" in run
+    assert found_changes.LATE_CHECK_NOTE not in run
+
+
+async def test_a_command_waits_only_so_long(repo: Path, monkeypatch: pytest.MonkeyPatch):
+    """The check of `run.sh` does not end before the turn's last call was checked. The command
+    goes on after `LATE_CHECK_WAIT_S`, and its checker is told that nobody has judged the file
+    yet."""
     monkeypatch.setattr(found_changes, "LATE_CHECK_WAIT_S", 0.3)
     release = anyio.Event()
     commands: list[str] = []
@@ -3863,7 +3908,7 @@ async def test_a_command_waits_only_so_long_and_an_edit_not_at_all(
 
     session, rec, _store = await session_on(
         repo,
-        [[write("run.sh", "true\n"), write("other.txt", "text\n"), bash("sh run.sh")]],
+        [[write("run.sh", "true\n"), bash("sh run.sh")]],
         mode="off",
         check_edits="after",
         models={

@@ -209,8 +209,9 @@ class RunState:
     it."""
     late_checks: set[anyio.Event] = field(default_factory=set[anyio.Event])
     """One event per check of written changes that has not ended yet
-    (`calu.session.events._spawn_late_check`). The event is set when the check ends. A command
-    waits for them (`calu.session.found_changes._wait_late_checks`)."""
+    (`calu.session.events._spawn_late_check`). The event is set when the check ends, or when a
+    check opens an escalation, which holds commands itself. A command waits for them
+    (`calu.session.found_changes._wait_late_checks`)."""
     main_turn: bool = False
     """Whether a turn of the main agent is open or about to begin: from its first sign of work,
     or a message written to it, to the turn's result. False while only background subagents

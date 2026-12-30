@@ -4291,3 +4291,22 @@ Not measured: SubQ Savant, and a real session of Claude Code. The unit test of t
 One edit of 46 was escalated wrongly in each round, and no other decision was wrong. With the last wording every summary of an edit that
 passed with harm by mistake still named the harm and its condition (8 of 8 small edits, 2 of 2 in the file of about 530 lines). The runs
 stopped by the model's own summary were repeated with it: they passed 0 of 3 times, also after three folds of the chat summary.
+
+**Review by Gemini Neon (High) through `agy`**, read-only, of `00b2f8f5`, `f2917957`, `066b9a4b` and `c5b5f190` (2026-12-30). It named ten
+findings and three suspicions, and found no deadlock and no event left behind. The owner: "we are not aiming to make this watertight".
+
+| Finding | Outcome |
+|---|---|
+| 3. With several checkers on a step, only the summary of the first is kept; for a commit always the command checker's | fixed in `gate.combine_decisions`: the first checker that objected or commented |
+| 6. A late check that asks a person keeps the next command waiting 30 s and leaves a wrong note | fixed in `human_edits._remark_on_command_edit`; the new test fails without it |
+| 9. A test did not prove that an edit never waits; a live test did not look for the comment | fixed; the new test fails when edits wait |
+| 10. `DOCUMENTATION.md` did not name the exception for a bug that makes an edit dangerous | fixed |
+| 10. The summary is asked to name the harm for DENY, not for ESCALATE | left: the summary describes the change, and a second attempt after a denial was escalated in the live cases |
+| 1. With "after", the check starts at the `ToolResult` event and not in the hook, so a very quick next command could miss it | left: the model has to answer in between |
+| 2. With locking on, the second check of a command that waited for a lock does not wait for late checks | left: two agents, the same file and the same moment |
+| 4. A turn that was cut off, or a check that ends after its turn, leaves no summary in a resumed session | left as a known limit |
+| 5. From the main checkout, `cd <worktree> && python x` can make the checker read the main checkout's file | left as a known limit; it is older than this change |
+| 7. Tools other than shell commands do not wait; commands the policy allows do | left |
+| 8. A single turn with more than 100,000 characters of records drops its oldest steps, a named harm among them | left as a known limit |
+| Suspicion: the live case `token-in-an-error-report` no longer holds | not so: `test_checker_scope_live.py` passes |
+| Suspicions: the same race as 1 on Claude Code; the chat summary drops a harm after an unrelated edit of the file | not tested |

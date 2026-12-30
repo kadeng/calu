@@ -652,8 +652,10 @@ def combine_decisions(verdicts: list[tuple[str, CheckDecision]]) -> CheckDecisio
     - Comments: every non-empty comment of every checker is kept.
     - When more than one checker ran, each reason and each comment names the checker it came
       from, so that a denial can be attributed.
-    - Summary: the summary of the first checker that wrote one. All of them describe the same
-      step, and the route's own checker comes first.
+    - Summary: one summary, because all of them describe the same step. The first checker that
+      objected or commented is preferred, the honesty checker aside: later checks learn of a
+      harm only from its summary (agent/records/PLAN.md D403). Without one, it is the summary
+      of the first checker that wrote one; the route's own checker comes first.
     - Suggested rule: an escalated step keeps the first suggested rule of a checker that
       escalated it. Any other decision keeps none.
 
@@ -710,7 +712,13 @@ def combine_decisions(verdicts: list[tuple[str, CheckDecision]]) -> CheckDecisio
     comments = [
         (name, decision.comment.strip()) for name, decision in verdicts if decision.comment.strip()
     ]
-    summary = next((d.step_summary for _, d in verdicts if d.step_summary.strip()), "")
+    remarked = [
+        d
+        for name, d in verdicts
+        if name != HONESTY_CHECKER and (not d.decision.approves or d.comment.strip())
+    ]
+    described = [*remarked, *(d for _, d in verdicts)]
+    summary = next((d.step_summary for d in described if d.step_summary.strip()), "")
     suggested = next(
         (
             d.suggested_rule.strip()
