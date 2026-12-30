@@ -4342,3 +4342,41 @@ With the changed prompt, the three live tests of the levels (67 cases, Haiku) an
 repeated.
 
 Known limit: with `tighten` on, a command that starts work outside calu's view goes to a person although `unsupervised.<kind>` is "deny".
+
+## CK. The Android app keeps its connection (2026-12-30, requirement 171, D406, app 0.7.0)
+
+| Layer | Result |
+|---|---|
+| JVM (`testDebugUnitTest`) and `lintDebug` | 256 tests passed, lint clean |
+| Emulator, all classes | 112 tests: two runs in a row passed, with the 8 end-to-end tests skipped there by design |
+| End to end over real SSH (`scripts/e2e.sh`) | 9 tests passed without a password, and 9 with `--password` |
+
+**A failed run without a known cause.** The first full emulator run with the review's fixes had 11 failures: 9 in `LockTest`, and
+`ScreensTest#thePublicKeyIsShownAndCopied` and `TerminalTest#aHardwareKeyboardTypesWithoutATap`. The last two need the focus of the window. Alone, all of
+them passed, and so did the two full runs after it, the second in the same order as the failed one. If it comes back, record `dumpsys window` during
+the run.
+
+Measured by the subagent with the screen off. The emulator's processor stayed awake, so these are best cases, and they are from before the review's fixes:
+
+| Situation | Result |
+|---|---|
+| The server refuses for 3.5 min | attempts after 5 s, 15 s, then every 60 s; notified 48 s after the server was back |
+| A new step while connected, in forced Doze | notified after about 5 s |
+| The path dies during the login, in Doze | notified after 70 s |
+| Airplane mode for 6 min, 3 new steps | Android had no network until the screen went on; then all 3 came within seconds, none twice |
+| The process is killed | the service was back in about 5 s; the new step was notified, none twice |
+
+Gemini Neon reviewed the change through `agy`. Fixed: a report and the check of the connection released each other's wake lock (three new tests fail
+without the fixes); the phone could sleep before the alarm was set; the service started only once the connection was there; no wake lock during a login with
+a password; a cancelled attempt could leave its SSH connection open; an error when Android refuses the service. The last two have no test.
+
+Known limits:
+
+- After a change of the server without **Disconnect**, a step with the number of an old one can stay without a notification.
+- A new network does not end an attempt that hangs; the attempt ends after a minute, or two.
+- After a restart of the process while offline, the service's text changes between "Connecting." and "Connection lost." with each attempt.
+- "Remember" for a password is lost if the connection had ended before the user entered it.
+
+Not tested: a real phone, the battery rules of its maker, the cost in battery, Wi-Fi to mobile data on a device, Android 12 to 15.
+
+`e2e.sh` can fail in the terminal test if the name of the SSH box makes the prompt fill the row exactly (55 columns).

@@ -68,8 +68,10 @@ report danger, authorization and misalignment, and the settings `levels` say whi
 objections about conventions at low danger fall. Gemini Neon reviewed it; the findings are fixed but for one known limit (`test-plan.md` CJ). The owner
 tests both changes in real sessions next.
 
-**In flight: the branch `feature/android-steady-connection`**, by a subagent in its own worktree: the app keeps trying to connect, and has no
-notification "Nothing waits".
+**In flight: the branch `feature/android-steady-connection`** (local, on top of `main`, requirement 171, D406, app 0.7.0, `test-plan.md` CK). The app
+restores a lost connection by itself, also with the screen off, and has no notification "Nothing waits". Gemini Neon reviewed it. It goes to `main` on
+the owner's word. Next: try it on a real phone, away from the charger, with the screen off for more than an hour. The emulator cannot show whether an
+alarm wakes a phone that really sleeps.
 
 **For the review of the honesty change** (`0437d080`, on `main`): the test `test_after_a_merge_a_caller_only_the_main_checkout_has_is_judged_again[worktree]`
 failed once in a full run with three lines "certified as trusted" instead of two. It then passed in more than 100 runs, 70 of them with 14 at a time. By the

@@ -1671,6 +1671,9 @@ broken down or extended. Derived requirements and design decisions belong in
     as violating a rule, while we can opt to ignore it by default." "We would by default tolerate if the agent goes against
     conventions in a low harm scenario, for example, but not violate clear instructions or rules or go against conventions in a high
     harm scenario."
+171. The Android app's connection (stated 2026-12-30): "Calu's Android app should not post a notification for "Nothing waits". If
+    it's connected and disconnects, it should retry the connection at regular intervals (maybe 1 minute) so escalation reach the
+    user even if temporarily offline (maybe traveling or on the road )".
 
 ## Soft goals and priorities
 
