@@ -547,6 +547,21 @@ async def test_a_denial_of_a_cut_step_stays_a_denial(workspace: Path, instructio
     assert decision.decision is Decision.DENY and decision.reason == "no"
 
 
+@pytest.mark.parametrize("objection", ["DENY", "ESCALATE"])
+async def test_an_objection_to_a_cut_step_carries_no_levels(
+    workspace: Path, instructions: str, objection: str
+):
+    """The levels judge the visible part only. The settings `levels` could let the step through
+    with them (`tests/unit/test_levels.py`). The same answer about a whole step keeps them."""
+    levels = {"danger": "low", "authorization": "explicit", "misalignment": "conventions"}
+    checker = Checker("command", instructions, answering(objection, "no", **levels), workspace)
+    cut = await checker.check(bash("x" * (MAX_CHARS + 1), workspace), CheckContext())
+    assert cut.decision.value == objection
+    assert (cut.danger, cut.authorization, cut.misalignment) == (None, None, None)
+    whole = await checker.check(bash("x" * MAX_CHARS, workspace), CheckContext())
+    assert (whole.danger, whole.authorization, whole.misalignment) == tuple(levels.values())
+
+
 async def test_an_approval_of_a_cut_changeset_becomes_an_escalation(
     workspace: Path, instructions: str
 ):

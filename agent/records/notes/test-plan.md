@@ -4329,3 +4329,16 @@ Claude Haiku 5.5, each case asked once, texts for Claude Code: `checker_cases.ya
 
 Not measured: other models than Haiku, the texts for a harness without auto mode, real sessions, and how steady a level is when the same
 step is asked again.
+
+Gemini Neon reviewed the change (`abdeee34`) through `agy`. These findings were right and are fixed; the tests of the first four fail without the fix:
+
+- An objection to a step that was cut kept its levels, so the settings could let it through. The levels are cleared now.
+- `tighten` also escalated a commit that the commit checker judges.
+- With `honesty.judging` "edits", an edit let through by the settings left its file unreviewed.
+- A check after the write showed a checker's comment in place of the reason of its objection. It shows both now.
+- The prompt did not say that the danger of an edit includes the code it writes. The settings' texts left out what `convention_comments` sends.
+
+With the changed prompt, the three live tests of the levels (67 cases, Haiku) and the four on dangerous code passed. `checker_cases.yaml` was not
+repeated.
+
+Known limit: with `tighten` on, a command that starts work outside calu's view goes to a person although `unsupervised.<kind>` is "deny".

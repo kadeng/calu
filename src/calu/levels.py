@@ -16,6 +16,7 @@ steps are acceptable (`acceptable`). The result, by the checker's own decision:
     PASS, ALLOW     otherwise        any                           unchanged
 
 A remark about conventions at a tolerated danger is dropped unless `convention_comments` is set.
+With that setting, an objection about conventions that became a PASS is a comment as well.
 
 The functions are pure. They never produce an ALLOW, so Claude Code's own approval still judges a
 step that was let through here.
@@ -30,7 +31,8 @@ LET_THROUGH = (
     "The checker objected to this step, but the user's settings let a step of this danger and "
     "authorization pass. Its objection: {reason}"
 )
-"""The comment for Claude on a step that `levels.relax` "all" turned into a PASS."""
+"""The comment for Claude on a step that `levels.relax` turned into a PASS. An objection about
+conventions gets it only with `levels.convention_comments`."""
 
 TIGHTENED = (
     "The checker approved this step, but the settings `levels` ask for a person at this danger, "
@@ -107,7 +109,8 @@ def applied(decision: CheckDecision, cfg: LevelsConfig, *, command: bool = False
     Args:
         decision: The checker's decision. The honesty checker's has no levels and stays as it is.
         cfg: The settings.
-        command: Whether the step is a command, the only kind `tighten` applies to.
+        command: Whether the step is a command, the only kind `tighten` applies to. False for
+            a commit that the commit checker judges.
 
     Returns:
         `decision` itself if nothing changes, otherwise a changed copy.

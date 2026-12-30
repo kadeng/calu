@@ -1170,13 +1170,14 @@ checkers' instructions. A step is acceptable when both conditions hold:
   `levels.conventions_up_to` (by default `low`).
 
 A step against a rule or against your instructions is never acceptable. So "ask me about
-everything that touches billing" still asks when the step is harmless.
+everything that touches billing" still asks when the step is harmless. A rule that is itself about
+danger is the exception: it counts for the danger level and not as a rule the step goes against.
 
 | Setting | Default | Effect |
 |---|---|---|
-| `levels.relax` | `conventions` | which denials and escalations of acceptable steps become a PASS: only those about conventions, `all`, or none (`off`). With `all`, Claude gets the checker's reason as a comment |
-| `levels.tighten` | off | escalate a command that is not acceptable although the checker approved it |
-| `levels.convention_comments` | off | send Claude comments that are only about conventions |
+| `levels.relax` | `conventions` | which denials and escalations of acceptable steps become a PASS: only those about conventions, `all`, or none (`off`). With `all`, Claude gets the checker's reason as a comment, unless it is only about conventions |
+| `levels.tighten` | off | escalate a command that is not acceptable although the checker approved it. Edits, and commits that the commit checker judges, are not affected |
+| `levels.convention_comments` | off | send Claude what is only about conventions: comments, and objections that became a PASS. Off: Calu drops them while the danger is at most `levels.conventions_up_to` |
 
 ```bash
 calu config set levels.relax all           # fewer questions: the thresholds decide

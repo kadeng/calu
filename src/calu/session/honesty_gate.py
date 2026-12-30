@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 import anyio
 
+from calu import levels
 from calu.checkers import CodeMark, Decision, Route, Step
 from calu.checkouts import Checkout, checkout_name, worktree_name
 from calu.config import COMMIT_ENFORCING
@@ -1219,8 +1220,9 @@ def _keep_honesty(
     Marks are taken from the honesty checker's run alone (`Checker.judges_honesty`,
     agent/records/PLAN.md D224); marks in the answer of any other checker are ignored. An edit
     verifies its file only if the honesty checker judged it and every checker of the route
-    approved: without the honesty checker nothing judges honesty per step, and the file
-    stays unreviewed until an honesty review or a person's trust.
+    approved, after the settings `levels` (`calu.levels.applied`): without the honesty checker
+    nothing judges honesty per step, and the file stays unreviewed until an honesty review or
+    a person's trust.
 
     Args:
         session: The session.
@@ -1253,7 +1255,10 @@ def _keep_honesty(
     checked = (
         decided.route is Route.EDIT
         and any(checker.judges_honesty for checker, _run in decided.runs)
-        and all(run.decision.decision.approves for _checker, run in decided.runs)
+        and all(
+            levels.applied(run.decision, session.config.levels).decision.approves
+            for _checker, run in decided.runs
+        )
     )
     if not marks and edit_path is None and not decided.clean_commit:
         return

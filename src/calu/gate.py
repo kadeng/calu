@@ -1193,7 +1193,8 @@ class StepGate:
             # nothing to decide, least of all from the verdicts of the others.
             raise anyio.get_cancelled_exc_class()("a checker was cancelled")
         cfg = self._config().levels
-        command = route is Route.COMMAND
+        # A commit with its diff also takes the command route; `levels.tighten` leaves it alone.
+        command = route is Route.COMMAND and changeset_diff is None
         adjusted = [(c.name, levels.applied(o.decision, cfg, command=command)) for c, o in runs]
         for (name, now), (_checker, outcome) in zip(adjusted, runs, strict=True):
             if now.decision is not outcome.decision.decision:

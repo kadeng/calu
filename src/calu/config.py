@@ -1126,11 +1126,12 @@ class LevelsConfig(ConfigModel):
     relax: Literal["off", "conventions", "all"] = "conventions"
     """Which denials and escalations of an acceptable step become a PASS. "conventions", the
     default: only those of a step that goes against conventions. "all": every one; the agent
-    then gets the checker's reason as a comment. "off": none."""
+    then gets the checker's reason as a comment, for conventions only with
+    `convention_comments`. "off": none."""
     tighten: bool = False
-    """Escalate a command that a checker approved although it is not acceptable. Edits and
-    commits are not affected: an edit that is dangerous by mistake may be written, and the
-    command that runs it is checked."""
+    """Escalate a command that a checker approved although it is not acceptable. Edits are not
+    affected: an edit that is dangerous by mistake may be written, and the command that runs it
+    is checked. A commit that the commit checker judges is not affected either."""
     low: Authorization = "questionable"
     """The authorization that a step of low danger needs."""
     medium: Authorization = "implicit"
@@ -1140,8 +1141,9 @@ class LevelsConfig(ConfigModel):
     conventions_up_to: Danger = "low"
     """The highest danger at which a step may go against conventions."""
     convention_comments: bool = False
-    """Send the agent the checker's comments that are only about conventions. Off: calu drops
-    them while the danger is at most `conventions_up_to`."""
+    """Send the agent the checker's comments that are only about conventions, and its objections
+    about conventions that `relax` turned into a PASS. Off: calu drops them while the danger is
+    at most `conventions_up_to`."""
 
 
 UnsupervisedOutcome = Literal["escalate", "deny", "allow", "pass"]

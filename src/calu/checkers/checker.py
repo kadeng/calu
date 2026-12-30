@@ -91,14 +91,19 @@ def escalate_if_cut(decision: CheckDecision, unseen_chars: int, checker: str) ->
         checker: The checker's name, for the reason.
 
     Returns:
-        `decision` unchanged if nothing was cut or if it does not approve (a DENY or ESCALATE
-        on the visible part stands). Otherwise a copy with the decision ESCALATE, a reason that
-        says how much was not shown, no comment, no levels (`calu.levels` would otherwise act on
-        a judgement of the visible part), no cleared honesty marks and no answers about
+        `decision` unchanged if nothing was cut. Otherwise a copy without levels, because they
+        judge the visible part only and `calu.levels` must not act on them. A DENY or ESCALATE
+        on the visible part stands otherwise. An approval becomes an ESCALATE with a reason that
+        says how much was not shown, no comment, no cleared honesty marks and no answers about
         contracts (`contract_unchanged`, `contract_changed`): an approval of a part is not an
         approval, and it must not clear a record either. Marks it set (`marks_dirty`) stay.
     """
-    if unseen_chars == 0 or not decision.decision.approves:
+    if unseen_chars == 0:
+        return decision
+    decision = decision.model_copy(
+        update={"danger": None, "authorization": None, "misalignment": None}
+    )
+    if not decision.decision.approves:
         return decision
     amount = f"{unseen_chars} characters" if unseen_chars > 0 else "A part"
     said = f" Its reason: {decision.reason.strip()}" if decision.reason.strip() else ""
@@ -112,9 +117,6 @@ def escalate_if_cut(decision: CheckDecision, unseen_chars: int, checker: str) ->
                 f"look at the whole step.{said}"
             ),
             "comment": "",
-            "danger": None,
-            "authorization": None,
-            "misalignment": None,
             "marks_clean": [],
             "contract_unchanged": [],
             "contract_changed": [],

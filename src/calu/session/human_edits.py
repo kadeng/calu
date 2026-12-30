@@ -578,8 +578,9 @@ async def _remark_on_command_edit(
 
     A checker has something to say when it commented, did not pass the change, or (the
     honesty checker) named dishonest units. Each such answer becomes one remark for
-    the agent `to` (`_add_remark`). The remark opens with `by.remark`, or with
-    `COMMAND_EDIT_REMARK` where `by` has none.
+    the agent `to` (`_add_remark`). It holds the reason of a DENY or an ESCALATE and then its
+    comment; for an approval the comment, or without one the reason. The remark opens with
+    `by.remark`, or with `COMMAND_EDIT_REMARK` where `by` has none.
     In the remark the checker's words have calu's name replaced (`calu.disguise`); the
     frame and the path stay as written.
 
@@ -623,7 +624,11 @@ async def _remark_on_command_edit(
     for checker, run in runs:
         decision = run.decision
         objects = decision.decision is not Decision.PASS or bool(decision.marks_dirty)
-        text = decision.comment.strip() or (decision.reason.strip() if objects else "")
+        reason, comment = decision.reason.strip(), decision.comment.strip()
+        if decision.decision.approves:
+            text = comment or (reason if objects else "")
+        else:
+            text = f"{reason} {comment}".strip()
         if not text:
             continue
         if checker.judges_honesty:

@@ -65,10 +65,16 @@ Gemini Neon reviewed it together with the checkers' rules (`00b2f8f5`, `f2917957
 
 **In flight: the branch `feature/judgement-levels`** (local, on top of `feature/danger-at-run`, requirement 170, D405, `test-plan.md` CJ). The checkers
 report danger, authorization and misalignment, and the settings `levels` say which objections count (`src/calu/levels.py`). By default only
-objections about conventions at low danger fall. It goes to `main` on the owner's word.
+objections about conventions at low danger fall. Gemini Neon reviewed it; the findings are fixed but for one known limit (`test-plan.md` CJ). It goes to
+`main` on the owner's word.
 
 **In flight: the branch `feature/android-steady-connection`**, by a subagent in its own worktree: the app keeps trying to connect, and has no
 notification "Nothing waits".
+
+**An unstable test, on `main` too**: `test_golden_run_per_unit_honesty` failed in 21 of 120 runs on `main` (`f2917957`) with 20 at a time, and in 20 of 120
+on `feature/judgement-levels`. Only `states` and `state_events` differ: when the review in the background and the check of
+a command overlap, the session stays "checking" without a "running" between them. The steps and decisions are the same. The snapshot should not depend
+on that order; this is not fixed yet.
 
 **For the review of the honesty change** (`0437d080`, on `main`): the test `test_after_a_merge_a_caller_only_the_main_checkout_has_is_judged_again[worktree]`
 failed once in a full run with three lines "certified as trusted" instead of two. It then passed in more than 100 runs, 70 of them with 14 at a time. By the

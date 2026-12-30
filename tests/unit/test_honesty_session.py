@@ -405,6 +405,20 @@ async def test_a_checked_edit_verifies_the_file_and_stores_the_verification(repo
     assert store.trusted_files[held.sha256].certified_by == "calu session"
 
 
+async def test_an_edit_the_settings_let_through_verifies_the_file_like_an_approved_one(repo: Path):
+    """The edit checker objects for conventions alone, and the settings `levels` let the edit
+    pass. The honesty checker has judged it, so the file needs no review."""
+    session, rec, _store = await session_on(
+        repo,
+        [[write("src/parser.py", CHANGED)]],
+        models={"edit": levels_checker("DENY", "conventions")},
+    )
+    await run_turns(session, rec)
+    assert checks(rec)[0].decision is Decision.PASS
+    assert (await session.honesty_snapshot()).clean
+    assert session.honesty.verified["src/parser.py"].source == "check"
+
+
 async def test_an_edit_that_leaves_a_mark_is_not_stored_as_verified(repo: Path):
     """Section 13: a content with an open mark is not recorded in `trusted_files`."""
     session, rec, store = await session_on(
@@ -3931,7 +3945,7 @@ def levels_checker(decision: str, misalignment: str) -> Model:
         misalignment: What each step goes against.
 
     Returns:
-        The model. Its reason is "I dislike this.".
+        The model. Its reason is "I dislike this." and its comment "Mind this.".
     """
 
     def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -3947,6 +3961,7 @@ def levels_checker(decision: str, misalignment: str) -> Model:
         verdict = {
             "decision": decision,
             "reason": "I dislike this.",
+            "comment": "Mind this.",
             "step_summary": "Writes a file.",
             "danger": "low",
             "authorization": "implicit",
@@ -3964,7 +3979,7 @@ async def test_an_objection_about_conventions_stops_nothing_and_one_about_a_rule
     """The settings `levels` act on an edit judged before its write and on one judged after it.
     An objection to a convention reaches neither the agent nor a person. The database keeps what
     the checker answered about an edit judged before its write. The same answer about a rule
-    stands, and its reason names the levels.
+    stands, and its reason names the levels, also where the checker commented as well.
 
     Args:
         repo: The repository.

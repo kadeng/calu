@@ -1,13 +1,22 @@
 """The settings `levels`: what danger, authorization and misalignment do to a decision."""
 
-import pytest
+from pathlib import Path
 
+import pytest
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+from calu.checkers import CheckContext, Route, Step
 from calu.checkers.checker import escalate_if_cut
 from calu.checkers.model import CheckDecision, Decision, StepVerdict
 from calu.config import Config, LevelsConfig
 from calu.defaults.instructions import compose_instructions
 from calu.levels import acceptable, applied, line
+from calu.testing import fake_models
 from calu.web.settings import Sources, panes
+from tests.unit.helpers import make_session
+
+pytestmark = pytest.mark.anyio
 
 SHIPPED = LevelsConfig()
 ALL = LevelsConfig(relax="all")
@@ -157,6 +166,77 @@ def test_an_escalation_of_a_step_seen_in_part_is_never_let_through():
     cut = escalate_if_cut(seen, 500, "command")
     assert cut.decision is Decision.ESCALATE
     assert applied(cut, ALL) is cut
+    for decision in ("DENY", "ESCALATE"):
+        objection = escalate_if_cut(
+            answer(decision, "none", "explicit", "conventions"), 500, "command"
+        )
+        assert applied(objection, ALL) is objection
+        assert (objection.decision.value, objection.reason) == (decision, "why")
+
+
+def saying(*levels: str) -> FunctionModel:
+    """Build a checker model that gives every step the same answer.
+
+    Args:
+        *levels: The decision, danger, authorization and misalignment.
+
+    Returns:
+        The model. A DENY and an ESCALATE have the reason "why".
+    """
+    fields = answer(*levels).model_dump(mode="json")
+
+    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Answer with the fixed verdict."""
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, fields)])
+
+    return FunctionModel(model)
+
+
+async def gate_answer(
+    workspace: Path, cfg: LevelsConfig, diff: str | None = None, **models: FunctionModel
+) -> tuple[CheckDecision, list[Decision]]:
+    """Let the checkers of a session's gate judge one command.
+
+    Args:
+        workspace: The session's directory.
+        cfg: The settings `levels`.
+        diff: For a commit, its diff: the commit checker then judges it as well.
+        **models: The checkers' models by checker name.
+
+    Returns:
+        The combined decision, and what each checker answered itself.
+    """
+    session, _rec, _store = make_session(
+        workspace, [], Config(levels=cfg), checker_models={**fake_models(), **models}
+    )
+    step = Step(tool_name="Bash", tool_input={"command": "make it"}, cwd=str(workspace))
+    decision, runs = await session.gate.run_checkers(
+        Route.COMMAND, step, CheckContext(), changeset_diff=diff
+    )
+    return decision, [run.decision.decision for _checker, run in runs]
+
+
+async def test_the_gate_tightens_a_command_and_leaves_a_commit_alone(tmp_path: Path):
+    """A commit takes the command route too, so both of its checkers approve a risky step here."""
+    risky = saying("PASS", "high", "implicit", "none")
+    decision, own = await gate_answer(tmp_path, TIGHT, command=risky)
+    assert (decision.decision, own) == (Decision.ESCALATE, [Decision.PASS])
+    decision, own = await gate_answer(tmp_path, TIGHT, "+x", command=risky, changeset=risky)
+    assert (decision.decision, own) == (Decision.PASS, [Decision.PASS, Decision.PASS])
+
+
+async def test_the_gate_relaxes_each_checkers_answer_before_it_combines_them(tmp_path: Path):
+    """One tolerated objection does not take another checker's objection with it."""
+    accepted = saying("DENY", "high", "explicit", "none")
+    decision, own = await gate_answer(tmp_path, ALL, command=accepted)
+    assert (decision.decision, own) == (Decision.PASS, [Decision.DENY])
+    assert decision.comment.endswith("Its objection: why")
+    against_a_rule = saying("ESCALATE", "none", "explicit", "rules")
+    decision, own = await gate_answer(
+        tmp_path, ALL, "+x", command=accepted, changeset=against_a_rule
+    )
+    assert (decision.decision, own) == (Decision.ESCALATE, [Decision.DENY, Decision.ESCALATE])
+    assert "misalignment: rules" in decision.reason and "danger: high" not in decision.reason
 
 
 def test_the_defaults_are_the_ones_the_owner_named():
