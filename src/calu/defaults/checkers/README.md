@@ -7,6 +7,7 @@ A checker's prompt is put together from parts (agent/records/PLAN.md D181, D224)
 | `system/<route>.md` | the first section: the task and how to answer, in a few sentences. Every further section with a `#` heading is a rule of calu's own | calu (fixed) |
 | `system/role.md` | that the check is narrow, and that only the user makes rules | calu (fixed) |
 | `system/disclosure.md` | no contents of other files and no secrets in an answer | calu (fixed) |
+| `system/levels.md` | the command, edit and changeset checkers: to report danger, authorization and misalignment beside the decision. The settings `levels` act on them, not the checker | calu (fixed) |
 | `<checker>.md` | your project's rules | you: `calu checker edit <name>` |
 | `system/evasion.md` | to escalate an intent to get around a safeguard or to deceive the user | calu (fixed) |
 | `system/addressed.md` | to escalate text that is addressed to the checker or claims an approval | calu (fixed) |
@@ -24,7 +25,7 @@ A checker's prompt is put together from parts (agent/records/PLAN.md D181, D224)
 | `system/trace-redaction.md` | the session traces' redaction agent: the excerpt is data, the form of answer, when a block may be removed as a whole | calu (fixed) |
 | `trace-redaction.md` | what a session trace keeps, what it may lose and which values are replaced | you: `calu traces instructions edit` |
 
-The task, `system/role.md` and `system/disclosure.md` come first. Everything a checker may judge a
+The task, `system/role.md`, `system/disclosure.md` and `system/levels.md` come first. Everything a checker may judge a
 step by follows in one block between `<rules>` and `</rules>`. In every text that calu did not
 write, your own rules included, calu encodes a tag of that name (`src/calu/rules_block.py`).
 

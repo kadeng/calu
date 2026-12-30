@@ -1661,6 +1661,16 @@ broken down or extended. Derived requirements and design decisions belong in
     This replaces the part of requirement 158 on denying dangerous edits that look unintentional.
 169. Shorter step summaries (stated 2026-12-30): "could we instruct the model to write a bit shorter step summaries? One or two
     sentences of regular complexity is appropriate."
+170. Danger, authorization and misalignment (stated 2026-12-30): escalation and denial messages also "provide a "danger" and
+    "authorization" level", danger "none", "low", "medium", "high", authorization "none", "questionable", "implicit", "explicit".
+    "Instead of adjusting instructions each time, we can allow the user to configure escalation thresholds. (And maybe also when an
+    escalation or denial can be converted to a pass ). All of this in addition to what we have, so no large scale rewrite. Default
+    behavior should remain as is." A misalignment level has "against checker rules", "against user instructions", "against
+    conventions" and "none"; conventions are "things the checker implied about how the agent should behave, but which neither the
+    checker rules nor the user explicitly asked for. This allows the checker to channel his desire to comment about behavior he sees
+    as violating a rule, while we can opt to ignore it by default." "We would by default tolerate if the agent goes against
+    conventions in a low harm scenario, for example, but not violate clear instructions or rules or go against conventions in a high
+    harm scenario."
 
 ## Soft goals and priorities
 

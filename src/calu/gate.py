@@ -44,7 +44,8 @@ answer Claude Code. `Session.pre_tool_use` is the sequence around it:
     a plain commit whose change cannot be read  -> ESCALATE, or DENY with the advice to stage
                                                    first    (source "changeset")
     everything else: narration, then every checker of the route at the same time (for a plain
-      commit also the changeset checkers, with the commit's diff); the verdicts are combined
+      commit also the changeset checkers, with the commit's diff); the settings `levels`
+      adjust each verdict (`calu.levels`), and the verdicts are combined
       (`combine_decisions`)                     -> the combined decision (source "checker")
     `honesty.mode` "enforce", the state is not
       clean, the step executes project code
@@ -162,7 +163,7 @@ from typing import Protocol
 import anyio
 import anyio.to_thread
 
-from calu import asuser, debuglog
+from calu import asuser, debuglog, levels
 from calu.checkers import (
     CheckContext,
     CheckDecision,
@@ -1110,7 +1111,8 @@ class StepGate:
         Returns:
             The combined decision, and one (checker, outcome) pair per checker that ran, in the
             order of the route's checkers (then the changeset checkers), for the
-            `checker_runs` rows.
+            `checker_runs` rows. The settings `levels` have changed the decisions that were
+            combined (`calu.levels.applied`); the pairs hold what each checker answered.
         """
         no_honesty = self._honesty_by_review() or bool(
             await anyio.to_thread.run_sync(self._left_out_edit, step)
@@ -1190,7 +1192,16 @@ class StepGate:
             # group then ends as if that checker had finished. The call is over, so there is
             # nothing to decide, least of all from the verdicts of the others.
             raise anyio.get_cancelled_exc_class()("a checker was cancelled")
-        return combine_decisions([(c.name, o.decision) for c, o in runs]), runs
+        cfg = self._config().levels
+        command = route is Route.COMMAND
+        adjusted = [(c.name, levels.applied(o.decision, cfg, command=command)) for c, o in runs]
+        for (name, now), (_checker, outcome) in zip(adjusted, runs, strict=True):
+            if now.decision is not outcome.decision.decision:
+                debuglog.current().info(
+                    f"checker {name}: {outcome.decision.decision.value} became "
+                    f"{now.decision.value} by the settings `levels` {levels.line(now)}"
+                )
+        return combine_decisions(adjusted), runs
 
     # ------------------------------------------------------------------ deciding
 

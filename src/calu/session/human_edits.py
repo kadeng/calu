@@ -8,6 +8,7 @@ about such a change, and `_record_command_edit_decision` tells the checkers that
 decided about it.
 """
 
+import dataclasses
 import hashlib
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -16,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import anyio
 
-from calu import human_diffs
+from calu import human_diffs, levels
 from calu.checkers import Checker, CheckOutcome, Decision, Route, Step
 from calu.checkers.render import inline
 from calu.context import StepRecord
@@ -573,6 +574,8 @@ async def _remark_on_command_edit(
     The change was found after a shell command or, with `changes.check_edits` "after",
     made by an edit tool; `by` names its cause in every text.
 
+    The settings `levels` are applied to the answers first (`calu.levels.applied`).
+
     A checker has something to say when it commented, did not pass the change, or (the
     honesty checker) named dishonest units. Each such answer becomes one remark for
     the agent `to` (`_add_remark`). The remark opens with `by.remark`, or with
@@ -610,6 +613,11 @@ async def _remark_on_command_edit(
             gets the remarks of a subagent that has ended (`_add_remark`).
     """
     said: list[str] = []
+    cfg = session.config.levels
+    runs = [
+        (checker, dataclasses.replace(run, decision=levels.applied(run.decision, cfg)))
+        for checker, run in runs
+    ]
     # First of all: a command may wait for this record, and a person may take long below.
     _record_late_check(session, path, runs, by)
     for checker, run in runs:

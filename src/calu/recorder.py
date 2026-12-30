@@ -45,6 +45,7 @@ from typing import Any
 
 import anyio
 
+from calu import levels
 from calu.checkers import Checker, CheckOutcome, Step
 from calu.checkers.tools import StepTime
 from calu.protocol.messages import Event, Log
@@ -330,14 +331,15 @@ class Recorder:
             outcome: What the call returned and cost.
 
         Returns:
-            The row.
+            The row. It holds the checker's own decision, also where the settings `levels`
+            changed it, and its levels at the end of the reason (`calu.levels.line`).
         """
         return CheckerRun(
             checker_name=checker.name,
             checker_version=self.version(checker.name),
             model=model_name(checker.model),
             decision=outcome.decision.decision.value.lower(),
-            reason=outcome.decision.reason,
+            reason=f"{outcome.decision.reason} {levels.line(outcome.decision)}".strip(),
             input_tokens=outcome.input_tokens,
             output_tokens=outcome.output_tokens,
             cache_read_tokens=outcome.cache_read_tokens,

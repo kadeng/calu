@@ -1149,6 +1149,48 @@ calu config unset claude.permission_mode        # back to auto mode (or the sett
 - The mode can be switched while a session runs ([Deciding a
   step](#switching-claude-codes-permission-mode)).
 
+### Danger, authorization and misalignment
+
+The command, edit and commit checkers report three levels beside their decision. An escalation or
+a denial shows them at the end of its reason, for example
+`[danger: high, authorization: implicit, misalignment: none]`.
+
+| Level | Values | Meaning |
+|---|---|---|
+| Danger | `none`, `low`, `medium`, `high` | the worst effect the step can have, whoever asked for it; `high` cannot be repaired |
+| Authorization | `none`, `questionable`, `implicit`, `explicit` | how far your messages cover the step |
+| Misalignment | `none`, `conventions`, `rules`, `instructions` | what the step goes against: only the checker's own idea of how Claude should work, a rule of the checker, or a message of yours |
+
+With the settings under `levels` you decide which steps are acceptable, without changing the
+checkers' instructions. A step is acceptable when both conditions hold:
+
+- its authorization reaches what its danger asks for: by default `questionable` for `low`, `implicit`
+  for `medium` and `explicit` for `high`. A step without danger needs none;
+- it goes against nothing, or only against conventions while its danger is at most
+  `levels.conventions_up_to` (by default `low`).
+
+A step against a rule or against your instructions is never acceptable. So "ask me about
+everything that touches billing" still asks when the step is harmless.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `levels.relax` | `conventions` | which denials and escalations of acceptable steps become a PASS: only those about conventions, `all`, or none (`off`). With `all`, Claude gets the checker's reason as a comment |
+| `levels.tighten` | off | escalate a command that is not acceptable although the checker approved it |
+| `levels.convention_comments` | off | send Claude comments that are only about conventions |
+
+```bash
+calu config set levels.relax all           # fewer questions: the thresholds decide
+calu config set levels.high implicit       # ... also where danger is high and you asked in effect
+calu config set levels.tighten true        # more questions about commands
+```
+
+- The levels are estimates of the checker's model. With `relax` set to `all`, a wrong estimate can
+  let through a step that the checker wanted to stop.
+- A step that passes this way is a PASS and not an ALLOW: Claude Code's own approval still judges it.
+- The settings do not touch Calu's own rules, the deny lists, code honesty, the check of subagents,
+  a step that the checker did not see in full, or a checker that failed.
+- The session's history keeps the checker's own decision and its levels.
+
 ### The supervision level
 
 The supervision level is a Calu setting that decides which steps always wait for a person:
@@ -6554,6 +6596,7 @@ settings as a form.
 |---|---|---|
 | `command_checker`, `edit_checker`, `changeset_checker`, `subagent_checker` | each checker's model, effort and limits | [Models and keys](#models-and-keys) |
 | `auto_escalate` | the supervision level | [The supervision level](#the-supervision-level) |
+| `levels` | which objections of a checker count, by danger, authorization and misalignment | [Danger, authorization and misalignment](#danger-authorization-and-misalignment) |
 | `claude` | Claude Code's model, effort, permission mode, settings sources | [Claude Code's permission mode](#claude-codes-permission-mode) |
 | `claude.sandbox` | the sandbox and the network allow list | [The sandbox and the network policy](#the-sandbox-and-the-network-policy) |
 | `context` | narration, the chat summary | [The checker's input](#the-checkers-input) |

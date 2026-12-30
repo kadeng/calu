@@ -1204,6 +1204,9 @@ def _session_panes(src: Sources, used: set[str]) -> list[Pane]:
                 _config_fields(src, ["escalation_timeout_s", "store_failures_before_stop"], used),
             ),
             Group("Always ask a human", _section_fields(src, "auto_escalate", used)),
+            Group(
+                "By danger, authorization and misalignment", _section_fields(src, "levels", used)
+            ),
             Group("Routing", _config_fields(src, ["default_route", "tool_routes"], used)),
         ],
     )

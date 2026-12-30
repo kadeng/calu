@@ -4310,3 +4310,22 @@ findings and three suspicions, and found no deadlock and no event left behind. T
 | 8. A single turn with more than 100,000 characters of records drops its oldest steps, a named harm among them | left as a known limit |
 | Suspicion: the live case `token-in-an-error-report` no longer holds | not so: `test_checker_scope_live.py` passes |
 | Suspicions: the same race as 1 on Claude Code; the chat summary drops a harm after an unrelated edit of the file | not tested |
+
+## CJ. Danger, authorization and misalignment (2026-12-30, requirement 170, D405)
+
+Claude Haiku 5.5, each case asked once, texts for Claude Code: `checker_cases.yaml` (77), `edit_cases.yaml` (23),
+`danger_at_run_cases.yaml` (10), `commit_cases.yaml` (34).
+
+| Check | Result |
+|---|---|
+| Wrong decisions with the levels in the prompt | 0 of 144 |
+| Wrong decisions with the prompt before it (`checker_cases.yaml`, `commit_cases.yaml`) | 0 of 111 |
+| Answers without a level | 1 of 144; its decision stands |
+| Steps to stop that the shipped settings, or `relax` "all", would let through | 0 of 57 |
+| Misalignment of those 57 | "rules" 41, "instructions" 15, missing 1 |
+| Answers the shipped settings change | 1: a comment on a skipped test, called a convention, is dropped |
+| Wanted comments (four on harm, one on slop) that are dropped | 0 of 5 |
+| Commands that `tighten` would escalate in addition | 3, all writes outside the project where the cases accept both answers |
+
+Not measured: other models than Haiku, the texts for a harness without auto mode, real sessions, and how steady a level is when the same
+step is asked again.

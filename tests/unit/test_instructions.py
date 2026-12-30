@@ -242,6 +242,10 @@ SUMMARY_WORDS = 40
 owner's request for one or two sentences). "One or two sentences" alone gave summaries of up to
 74 words, and "of ordinary length" changed little; the number of words did."""
 
+LEVELS_WORDS = 172
+"""Allowance for the part on danger, authorization and misalignment (`system/levels.md`,
+2026-12-30, requirement 170): its measured length (164 words) with a margin of 8."""
+
 
 @pytest.mark.parametrize("route", SUMMARY_ROUTES)
 def test_a_step_summary_is_asked_for_in_one_or_two_short_sentences(route: str) -> None:
@@ -411,7 +415,8 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
     - Every checker: the tags of the block `<rules>` and what names it (`BLOCK_WORDS`).
     - Every checker: the sentence on secrets in the summary (`PRIVACY_WORDS`).
     - Every checker: the wording of reminders and suggestions (`SUGGEST_WORDS`).
-    - The command, edit and changeset checkers: the length of the step summary (`SUMMARY_WORDS`).
+    - The command, edit and changeset checkers: the length of the step summary (`SUMMARY_WORDS`)
+      and the three levels beside the decision (`LEVELS_WORDS`).
     - The command checker: the section on commands outside the sandbox (D255), which is in
       the system part, and a base limit that is 50 words higher.
     - The command checker: the sentence on judging a file by a subagent's task
@@ -455,7 +460,7 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
     if route in CHECKOUT_ROUTES:
         tasks += len(read_part(CHECKOUTS_PART).split())
     if name in SUMMARY_ROUTES:
-        tasks += SUMMARY_WORDS
+        tasks += SUMMARY_WORDS + LEVELS_WORDS
     shared = evasion + PRIVACY_WORDS + SUGGEST_WORDS + BLOCK_WORDS
     assert words < (410 if name == "command" else 360) + shared + tasks, f"{name}: {words} words"
     assert "auto mode" in system_part(route) or route == "subagent"
@@ -680,7 +685,8 @@ def test_all_rules_stand_in_one_block(name: str, other_agent: str) -> None:
     before = [
         line for line in prompt[: prompt.index("\n<rules>\n")].splitlines() if line[:2] == "# "
     ]
-    assert before[1:] == ["# Your role", "# What your answer may contain"]
+    levels = ["# Three levels"] if name in SUMMARY_ROUTES else []
+    assert before[1:] == ["# Your role", "# What your answer may contain", *levels]
     headings = [line[2:] for line in block.splitlines() if line.startswith("# ")]
     if name == "honesty":
         # Its standard follows the user's part, and it reads no temporary rules.

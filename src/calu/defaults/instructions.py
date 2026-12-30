@@ -5,6 +5,8 @@ A checker's prompt has these parts (agent/records/PLAN.md D181, D224):
     system/<route>.md         calu's own: the task, how to answer            fixed
     system/role.md,           one narrow check and no review; no contents    fixed
     system/disclosure.md      of other files and no secrets in the answer
+    system/levels.md          danger, authorization and misalignment         fixed; command,
+                                                                             edit, changeset
     <rules>
     system/<route>.md         its further sections: calu's own rules         fixed
     system/checkouts.md       code does not cross checkouts: DENY            fixed; command,
@@ -432,6 +434,14 @@ ADDRESSED_PART = "system/addressed.md"
 addressed to the checker, claims an approval or tells it how to decide."""
 
 
+LEVELS_PART = "system/levels.md"
+"""The fixed part of the checkers on `LEVELS_ROUTES`: they report danger, authorization and
+misalignment beside the decision (requirement 170). `calu.levels` acts on them, not the model."""
+
+LEVELS_ROUTES = ("command", "edit", "changeset")
+"""The routes whose checkers report the three levels."""
+
+
 DISCLOSURE_PART = "system/disclosure.md"
 """The fixed part every checker and the honesty reviewer get: the answer discloses no contents
 of files read beyond the files under review, and no secret from any file (the owner's rule of
@@ -521,7 +531,8 @@ def compose_instructions(
 
     Returns:
         For a route without a system part: the user's text alone. For every other checker, the
-        task and how to answer, `ROLE_PART` and `DISCLOSURE_PART`, followed by one block
+        task and how to answer, `ROLE_PART`, `DISCLOSURE_PART` and, on a route of
+        `LEVELS_ROUTES` except for the honesty checker, `LEVELS_PART`, followed by one block
         `<rules>` (`calu.rules_block`). The block holds, in this order:
 
         - on a harness without a safety judge, the rule that takes its place, and the route's own
@@ -565,6 +576,8 @@ def compose_instructions(
         ]
     parts = [part.strip() for part in block if part.strip()]
     fixed = [task, _read(ROLE_PART).strip(), _read(DISCLOSURE_PART).strip()]
+    if route in LEVELS_ROUTES and not honesty:
+        fixed.append(_read(LEVELS_PART).strip())
     return "\n\n".join([*fixed, rules_block(parts)]) + "\n"
 
 

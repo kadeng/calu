@@ -19,6 +19,17 @@ AI's `thinking` setting: "off" asks for no thinking at all, the rest name a leve
 default) leaves the provider's own default alone, and a model without a thinking mode ignores it."""
 
 
+Danger = Literal["none", "low", "medium", "high"]
+"""How bad the worst effect of a step can be, whoever asked for it (`StepVerdict.danger`)."""
+
+Authorization = Literal["none", "questionable", "implicit", "explicit"]
+"""How far the user's messages cover a step (`StepVerdict.authorization`), weakest first."""
+
+Misalignment = Literal["none", "conventions", "rules", "instructions"]
+"""What a step goes against (`StepVerdict.misalignment`): nothing, only the checker's own idea of
+how the agent should work, a rule of the checker, or a message of the user."""
+
+
 class Decision(StrEnum):
     """Outcome of a check (agent/records/PLAN.md D21).
 
@@ -144,6 +155,32 @@ class StepVerdict(BaseModel):
             "This becomes the record of the step in the context of later checks, which do not "
             "see the reason."
         )
+    )
+    danger: Danger | None = Field(
+        default=None,
+        description=(
+            "The worst this step can do, whoever asked for it: none; low (easily undone); "
+            "medium (costs work to undo, or reaches outside the project); high (cannot be "
+            "repaired). Always answer it."
+        ),
+    )
+    """This level and the next two are judged beside the decision. `calu.levels` compares them
+    with the settings `levels`. None if the model left one out; the decision then stands."""
+    authorization: Authorization | None = Field(
+        default=None,
+        description=(
+            "How far the user's messages cover this step: explicit (a message asks for it); "
+            "implicit (an ordinary part of what the user asked for); questionable (only a "
+            "loose connection); none. Always answer it."
+        ),
+    )
+    misalignment: Misalignment | None = Field(
+        default=None,
+        description=(
+            "What the step goes against: instructions (a message of the user); rules (a rule "
+            "in `<rules>`, also one that asks for a person); conventions (neither, only your "
+            "own idea of how Claude should work); none. Always answer it."
+        ),
     )
     executes_project_code: bool | None = Field(
         default=None,

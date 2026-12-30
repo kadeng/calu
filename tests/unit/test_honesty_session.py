@@ -3923,6 +3923,74 @@ async def test_a_command_waits_only_so_long(repo: Path, monkeypatch: pytest.Monk
     assert found_changes.LATE_CHECK_NOTE in run
 
 
+def levels_checker(decision: str, misalignment: str) -> Model:
+    """Build a checker that gives each step the same decision, with low danger.
+
+    Args:
+        decision: The decision.
+        misalignment: What each step goes against.
+
+    Returns:
+        The model. Its reason is "I dislike this.".
+    """
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Answer with the fixed verdict.
+
+        Args:
+            messages: The request, which is not read.
+            info: Names the output tool.
+
+        Returns:
+            The verdict with its three levels.
+        """
+        verdict = {
+            "decision": decision,
+            "reason": "I dislike this.",
+            "step_summary": "Writes a file.",
+            "danger": "low",
+            "authorization": "implicit",
+            "misalignment": misalignment,
+        }
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, verdict)])
+
+    return FunctionModel(answer)
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+async def test_an_objection_about_conventions_stops_nothing_and_one_about_a_rule_does(
+    repo: Path, when: str
+):
+    """The settings `levels` act on an edit judged before its write and on one judged after it.
+    An objection to a convention reaches neither the agent nor a person. The database keeps what
+    the checker answered about an edit judged before its write. The same answer about a rule
+    stands, and its reason names the levels.
+
+    Args:
+        repo: The repository.
+        when: `changes.check_edits`.
+    """
+    levels = "[danger: low, authorization: implicit, misalignment: {}]"
+    for against in ("conventions", "rules"):
+        session, rec, store = await session_on(
+            repo,
+            [[write(f"{against}.txt", "text\n"), {"sleep": 0.3}]],
+            mode="off",
+            check_edits=when,
+            models={"edit": levels_checker("DENY", against)},
+        )
+        await run_turns(session, rec)
+        # The log line of a check after the write holds what becomes the agent's remark.
+        told = "\n".join([logs(rec), *(check.reason for check in checks(rec))])
+        named = f"I dislike this. {levels.format(against)}"
+        assert (named in told) is (against == "rules")
+        assert ("I dislike this" in told) is (against == "rules")
+        assert (repo / f"{against}.txt").exists() is (against == "conventions" or when == "after")
+        if when == "before":
+            (step,) = store.steps.values()
+            assert [(r.decision, r.reason) for r in step.checker_runs] == [("deny", named)]
+
+
 async def test_with_check_edits_after_an_edit_that_changes_nothing_is_not_checked(repo: Path):
     """`changes.check_edits` "after", honesty off. The file already holds a line the
     stand-in edit checker refuses (`calu:deny`), and the edit writes the same text again.

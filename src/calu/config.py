@@ -29,7 +29,7 @@ from typing import Any, Literal
 from dotenv import dotenv_values
 from pydantic import Field, field_validator, model_validator
 
-from calu.checkers.model import CheckerEffort
+from calu.checkers.model import Authorization, CheckerEffort, Danger
 from calu.checkers.policy import Route
 from calu.configbase import (
     ANTHROPIC_HAIKU as ANTHROPIC_HAIKU,
@@ -1102,6 +1102,48 @@ class BuiltInRulesConfig(ConfigModel):
     uncommitted work, which Claude Code guards only for its own `ExitWorktree` tool."""
 
 
+class LevelsConfig(ConfigModel):
+    """What the levels a checker reports do to its decision (`calu.levels`).
+
+    The command, edit and commit checkers report three levels with each decision:
+
+    - `danger` (none, low, medium, high): the worst effect the step can have;
+    - `authorization` (none, questionable, implicit, explicit): how far your messages cover it;
+    - `misalignment`: what the step goes against. "conventions" is only the checker's own idea of
+      how the agent should work, "rules" is a rule of the checker, and "instructions" is a
+      message of yours.
+
+    A step is acceptable if its authorization reaches what its danger level asks for below, and
+    if it goes against nothing, or only against conventions with a danger of at most
+    `conventions_up_to`. A step without danger needs no authorization. A step against a rule or
+    against your instructions is never acceptable.
+
+    The levels are estimates of the checker's model. They act only on the decisions of these
+    checkers. calu's own rules, the deny lists, the honesty state, and a step the checker did
+    not see in full stay as they are.
+    """
+
+    relax: Literal["off", "conventions", "all"] = "conventions"
+    """Which denials and escalations of an acceptable step become a PASS. "conventions", the
+    default: only those of a step that goes against conventions. "all": every one; the agent
+    then gets the checker's reason as a comment. "off": none."""
+    tighten: bool = False
+    """Escalate a command that a checker approved although it is not acceptable. Edits and
+    commits are not affected: an edit that is dangerous by mistake may be written, and the
+    command that runs it is checked."""
+    low: Authorization = "questionable"
+    """The authorization that a step of low danger needs."""
+    medium: Authorization = "implicit"
+    """The authorization that a step of medium danger needs."""
+    high: Authorization = "explicit"
+    """The authorization that a step of high danger needs."""
+    conventions_up_to: Danger = "low"
+    """The highest danger at which a step may go against conventions."""
+    convention_comments: bool = False
+    """Send the agent the checker's comments that are only about conventions. Off: calu drops
+    them while the danger is at most `conventions_up_to`."""
+
+
 UnsupervisedOutcome = Literal["escalate", "deny", "allow", "pass"]
 
 
@@ -1162,6 +1204,10 @@ class Config(ConfigModel):
     and the checkers' context names a subagent's task only by its short description."""
     auto_escalate: AutoEscalate = Field(default_factory=AutoEscalate)
     """Categories that always wait for the human (see `AutoEscalate`); all off by default."""
+    levels: LevelsConfig = Field(default_factory=LevelsConfig)
+    """What the danger, authorization and misalignment a checker reports do to its decision (see
+    `LevelsConfig`). By default a step that goes only against conventions is not stopped while
+    its danger is low; every other decision stays as the checker made it."""
     unsupervised: Unsupervised = Field(default_factory=Unsupervised)
     """This section decides what happens to tool calls that start work calu does not
     supervise, in Anthropic's cloud or after the session (see `Unsupervised`). By default a

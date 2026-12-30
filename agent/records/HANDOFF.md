@@ -63,6 +63,13 @@ mistake pass with a comment, and the command checker stops the command that woul
 write. It goes to `main` on the owner's word. The branch also shortens the step summaries to about 30 words (requirement 169, D404).
 Gemini Neon reviewed it together with the checkers' rules (`00b2f8f5`, `f2917957`); four findings are fixed, the others are known limits (`test-plan.md` CI).
 
+**In flight: the branch `feature/judgement-levels`** (local, on top of `feature/danger-at-run`, requirement 170, D405, `test-plan.md` CJ). The checkers
+report danger, authorization and misalignment, and the settings `levels` say which objections count (`src/calu/levels.py`). By default only
+objections about conventions at low danger fall. It goes to `main` on the owner's word.
+
+**In flight: the branch `feature/android-steady-connection`**, by a subagent in its own worktree: the app keeps trying to connect, and has no
+notification "Nothing waits".
+
 **For the review of the honesty change** (`0437d080`, on `main`): the test `test_after_a_merge_a_caller_only_the_main_checkout_has_is_judged_again[worktree]`
 failed once in a full run with three lines "certified as trusted" instead of two. It then passed in more than 100 runs, 70 of them with 14 at a time. By the
 code the third line can only repeat a plain commit: `_settle_moves` sees the new HEAD before the commit step ends and certifies it
