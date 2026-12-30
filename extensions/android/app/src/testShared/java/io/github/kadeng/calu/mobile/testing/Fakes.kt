@@ -549,20 +549,31 @@ class FakeConnector(private val hostKey: String = "SHA256:serverkey", vararg her
  */
 class SleepingPhone : Sleep {
     /** Whether the app keeps the phone awake now. */
-    var awake = false
-        private set
+    val awake: Boolean get() = asked || works > 0
+
+    private var asked = false
+    private var works = 0
 
     override suspend fun pause(ms: Long, asleepMs: Long) {
-        awake = asleepMs <= 15_000
+        asked = asleepMs <= 15_000
         delay(asleepMs)
     }
 
     override fun stayAwake() {
-        awake = true
+        asked = true
     }
 
     override fun maySleep() {
-        awake = false
+        asked = false
+    }
+
+    override suspend fun whileAwake(work: suspend () -> Unit) {
+        works += 1
+        try {
+            work()
+        } finally {
+            works -= 1
+        }
     }
 }
 

@@ -55,18 +55,45 @@ class PhoneSleep(context: Context) : Sleep {
             stayAwake()
             return delay(minOf(ms, asleepMs))
         }
-        maySleep()
         val soonest = (asleepMs / (1 + ALARM_DELAY)).toLong()
         withTimeoutOrNull(ms) { alarm(if (power.isDeviceIdleMode) maxOf(soonest, DOZE_WAIT_MS) else soonest) }
     }
 
-    override fun stayAwake() = lock.acquire(AWAKE_AT_MOST_MS)
+    /** Whether a [stayAwake] holds. */
+    private var asked = false
 
-    override fun maySleep() {
-        if (lock.isHeld) lock.release()
+    /** How many [whileAwake] run. */
+    private var works = 0
+
+    override fun stayAwake() {
+        asked = true
+        lock.acquire(AWAKE_AT_MOST_MS)
     }
 
-    /** Wait for an alarm that is due in [ms] at the soonest and wakes the phone. The phone is kept awake when it returns. */
+    override fun maySleep() {
+        asked = false
+        releaseUnlessNeeded()
+    }
+
+    override suspend fun whileAwake(work: suspend () -> Unit) {
+        works += 1
+        lock.acquire(AWAKE_AT_MOST_MS)
+        try {
+            work()
+        } finally {
+            works -= 1
+            releaseUnlessNeeded()
+        }
+    }
+
+    private fun releaseUnlessNeeded() {
+        if (!asked && works == 0 && lock.isHeld) lock.release()
+    }
+
+    /**
+     * Wait for an alarm that is due in [ms] at the soonest and wakes the phone. The phone may sleep once the alarm is set,
+     * and is kept awake when this returns.
+     */
     private suspend fun alarm(ms: Long) {
         val rang = CompletableDeferred<Unit>()
         val receiver = object : BroadcastReceiver() {
@@ -85,6 +112,8 @@ class PhoneSleep(context: Context) : Sleep {
         ContextCompat.registerReceiver(context, receiver, IntentFilter(ACTION_WAKE), ContextCompat.RECEIVER_NOT_EXPORTED)
         try {
             alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + ms, wake)
+            // Not before: nothing would wake a phone that falls asleep without an alarm.
+            maySleep()
             rang.await()
         } finally {
             alarms.cancel(wake)

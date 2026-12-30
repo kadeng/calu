@@ -1,5 +1,6 @@
 package io.github.kadeng.calu.mobile.notify
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -65,11 +66,16 @@ class WatchService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        startForeground(
-            CONNECTION_NOTIFICATION,
-            notification(connectionText(controller.state.value)),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-        )
+        try {
+            startForeground(
+                CONNECTION_NOTIFICATION,
+                notification(connectionText(controller.state.value)),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        } catch (_: ForegroundServiceStartNotAllowedException) {
+            // Android can refuse it when it starts the service again itself, such as with a restricted battery use.
+            stopSelf()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

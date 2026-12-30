@@ -167,6 +167,16 @@ class NotificationsTest {
         }
     }
 
+    /** The user can leave the app before the connection is there, and Android starts no such service from outside the app. */
+    @Test
+    fun theServiceStartsWithTheAttemptToConnect() {
+        instrumentation.runOnMainSync { controller.disconnect() }
+        eventually("the service has ended") { manager.activeNotifications.none { it.id == CONNECTION_NOTIFICATION } }
+        connector.answers = false
+        instrumentation.runOnMainSync { controller.connect() }
+        assertEquals("Connecting.", shownConnection().text())
+    }
+
     /** The service goes on without its notification: a lost connection comes back, and with it a step that came meanwhile. */
     @Test
     fun aNotificationOfTheServiceThatWasSwipedAwayStaysAwayAndStepsAreStillNotified() {

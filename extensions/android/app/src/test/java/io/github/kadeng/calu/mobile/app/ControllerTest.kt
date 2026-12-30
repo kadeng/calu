@@ -567,6 +567,62 @@ class ControllerTest {
         assertTrue(dead.closed)
     }
 
+    /** A sleeping phone has no alarm while the app waits for the answer, so nothing would end that wait. */
+    @Test
+    fun aReportDuringTheCheckDoesNotLetThePhoneSleep() = runTest {
+        sleep = phone
+        val dead = FakeHerd().apply { answersPings = false }
+        online(dead, FakeHerd())
+        advanceTimeBy(300_000)
+        runCurrent()
+        assertEquals(1, dead.pings)
+        dead.add(escalation(1))
+        runCurrent()
+        assertEquals(listOf(1), notifier.posted)
+        assertTrue("the check still waits for its answer", phone.awake)
+    }
+
+    /** The other way round: the check ends while the lists are still read after a report. */
+    @Test
+    fun theEndOfTheCheckDoesNotLetThePhoneSleepDuringAReport() = runTest {
+        sleep = phone
+        val herd = FakeHerd()
+        val (controller, _) = online(herd)
+        herd.holdWaiting = CompletableDeferred()
+        herd.add(escalation(1))
+        runCurrent()
+        assertTrue(phone.awake)
+        controller.networkAvailable()
+        runCurrent()
+        assertEquals("the check has its answer", 1, herd.pings)
+        assertTrue(phone.awake)
+
+        herd.holdWaiting!!.complete(Unit)
+        runCurrent()
+        assertFalse(phone.awake)
+    }
+
+    @Test
+    fun thePhoneStaysAwakeDuringALoginWithThePassword() = runTest {
+        sleep = phone
+        settings.trustHostKey("box", 22, HOST_KEY)
+        val herd = FakeHerd(password = "secret")
+        val controller = controller(FakeConnector(HOST_KEY, herd))
+        controller.connect()
+        runCurrent()
+        assertEquals(Link.Password(wrong = false), controller.state.value.link)
+        assertFalse("nothing happens until the user answers", phone.awake)
+
+        herd.holdWaiting = CompletableDeferred()
+        controller.submitPassword("secret", remember = false)
+        runCurrent()
+        assertTrue(phone.awake)
+        herd.holdWaiting!!.complete(Unit)
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        assertFalse(phone.awake)
+    }
+
     /** The new step is known to the server only, and the phone would sleep before its notification. */
     @Test
     fun thePhoneStaysAwakeUntilTheStepsAfterAReconnectAreNotified() = runTest {

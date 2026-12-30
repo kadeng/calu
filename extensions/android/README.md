@@ -521,8 +521,8 @@ network. The steps that came meanwhile are notified then, and none is notified t
 
 | When | What the app does |
 |---|---|
-| The connection is lost | It tries again after 5 seconds, after 15 more, and then about every minute until it is connected. An attempt that hangs is given up after a minute |
-| Android has a network again, or another one, or you come back to the app | It tries at once. If it is connected, it asks the server for a sign of life |
+| The connection is lost | It tries again after 5 seconds, after 15 more, and then about every minute until it is connected. An attempt that hangs is given up after a minute, or two if the login worked and then nothing came |
+| Android has a network again, or another one, or you come back to the app | It tries at once, unless an attempt is under way, which ends first. If it is connected, it asks the server for a sign of life |
 | It is connected | It asks the server for a sign of life every 30 seconds, and about every 5 minutes while the phone sleeps. If nothing at all arrives for 15 seconds after that, the connection counts as lost. A long answer that is still arriving keeps it alive, such as the transcript of a long session over a slow network |
 | You disconnect, or the connection needs you (see below) | It stops trying |
 

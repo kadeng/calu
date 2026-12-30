@@ -130,13 +130,17 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { controller.state.map { it.tab }.distinctUntilChanged().collect { follow() } }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // On screen here, which is when Android lets an app start a foreground service. So it starts with the
+                // attempt: the user may leave the app before the connection is there.
+                launch {
+                    controller.state.map { controller.wantsConnection }.distinctUntilChanged().collect { wanted ->
+                        if (wanted) WatchService.start(this@MainActivity)
+                    }
+                }
                 val online = controller.state.map { it.link is Link.Online }
-                combine(online, lock.state) { isOnline, lock -> isOnline to lock.locked }.distinctUntilChanged().collect { (isOnline, locked) ->
-                    if (!isOnline) return@collect
-                    // On screen here, which is when Android lets an app start a foreground service.
-                    WatchService.start(this@MainActivity)
-                    // Android's question would take the place of its check.
-                    if (!locked && !mayNotify()) askForPermission()
+                combine(online, lock.state) { isOnline, lock -> isOnline && !lock.locked }.distinctUntilChanged().collect { mayAsk ->
+                    // Android's question would take the place of the lock's check.
+                    if (mayAsk && !mayNotify()) askForPermission()
                 }
             }
         }

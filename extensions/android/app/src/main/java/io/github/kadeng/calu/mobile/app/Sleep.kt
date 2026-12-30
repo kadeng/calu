@@ -23,6 +23,12 @@ interface Sleep {
 
     /** The connection needs the phone awake no longer; without a [stayAwake] before it does nothing. */
     fun maySleep()
+
+    /**
+     * Run [work] and keep the phone awake until it ends, but a few minutes at most. A [maySleep] or [pause]
+     * of another coroutine meanwhile changes nothing, and the end of [work] does not end a [stayAwake].
+     */
+    suspend fun whileAwake(work: suspend () -> Unit)
 }
 
 /** The [Sleep] of a machine that never sleeps, for tests. */
@@ -32,4 +38,6 @@ object NeverAsleep : Sleep {
     override fun stayAwake() = Unit
 
     override fun maySleep() = Unit
+
+    override suspend fun whileAwake(work: suspend () -> Unit) = work()
 }

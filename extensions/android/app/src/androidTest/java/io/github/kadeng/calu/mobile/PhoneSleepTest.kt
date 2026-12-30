@@ -59,6 +59,18 @@ class PhoneSleepTest {
     }
 
     @Test
+    fun aWaitDoesNotLetThePhoneSleepWhileOtherWorkNeedsIt() = runBlocking(Dispatchers.Main) {
+        val work = launch { sleep.whileAwake { kotlinx.coroutines.delay(3_000) } }
+        val wait = launch { sleep.pause(60_000) }
+        kotlinx.coroutines.delay(1_000)
+        assertEquals(1, alarms())
+        assertTrue(awake())
+        work.join()
+        assertEquals(false, awake())
+        wait.cancelAndJoin()
+    }
+
+    @Test
     fun aCancelledWaitLeavesNoAlarm() = runBlocking(Dispatchers.Main) {
         val wait = launch { sleep.pause(60_000) }
         kotlinx.coroutines.delay(1_000)

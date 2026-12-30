@@ -110,9 +110,10 @@ class SshConnector(private val vault: KeyVault) : Connector {
     // the login, and neither an interrupt nor its own close() ends that wait.
     override suspend fun open(target: SshTarget, trustedHostKey: String?): Connected {
         val bridge = onOwnThread(SshBridge::close) { SshBridge.open(target, vault.identity(), trustedHostKey) }
-        return withContext(Dispatchers.IO) {
-            val herd = BridgeHerd(bridge.rpc, bridge::received, bridge::close)
-            try {
+        // Around withContext: a caller that is cancelled gets no result from it, also when the block has made one.
+        try {
+            return withContext(Dispatchers.IO) {
+                val herd = BridgeHerd(bridge.rpc, bridge::received, bridge::close)
                 val version = herd.initialize()
                 Connected(
                     herd,
@@ -124,10 +125,10 @@ class SshConnector(private val vault: KeyVault) : Connector {
                     host = herd.hostname,
                     review = if (GIT in herd.capabilities) BridgeReview(bridge.rpc) else null,
                 )
-            } catch (failed: Exception) {
-                herd.close()
-                throw failed
             }
+        } catch (failed: Exception) {
+            bridge.close()
+            throw failed
         }
     }
 }

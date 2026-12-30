@@ -17,13 +17,13 @@ import io.github.kadeng.calu.mobile.herd.Escalation
 /** The notification channel of steps that wait; the user can silence it in Android's settings too. */
 const val CHANNEL_ESCALATIONS = "escalations"
 
-/** The notification channel of the ongoing "connected" notification. */
+/** The notification channel of the service's "connected" notification. */
 const val CHANNEL_CONNECTION = "connection"
 
 /** The notification channel for a connection that waits for the user; unlike [CHANNEL_CONNECTION] it makes a sound. */
 const val CHANNEL_NEEDS_USER = "needs-user"
 
-/** The notification id of the ongoing "connected" notification. Escalations use their own id plus [ESCALATION_BASE]. */
+/** The notification id of the service's "connected" notification. Escalations use their own id plus [ESCALATION_BASE]. */
 const val CONNECTION_NOTIFICATION = 1
 
 /** The id of the one notification that the connection waits for the user. */

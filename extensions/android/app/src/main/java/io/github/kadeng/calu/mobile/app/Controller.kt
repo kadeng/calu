@@ -441,6 +441,7 @@ class Controller(
         val open = opened ?: return start()
         connection?.cancel()
         connection = scope.launch {
+            sleep.stayAwake()
             current.update { it.copy(link = Link.Connecting) }
             this@Controller.password = password
             guarded(open) { serve(open, remember) }
@@ -797,7 +798,7 @@ class Controller(
      * unknown or changed host key, a refused key, a server that is too old, incomplete
      * settings) stops here with its [Link]; any other goes to [lost], also an attempt that has not
      * ended after [openTimeoutMs]. The phone is kept awake until the first report of the watch
-     * was handled or the attempt failed.
+     * was handled, for [pingEveryMs] at most, or until the attempt failed.
      *
      * When the server asks for the password, this returns early with [Link.Password] and
      * keeps the connection open for [submitPassword]. A remembered password the server
@@ -882,9 +883,8 @@ class Controller(
             val informed = CompletableDeferred<Unit>()
             launch {
                 for (report in reports) {
-                    sleep.stayAwake()
-                    changed(herd, report)
-                    sleep.maySleep()
+                    // The check of the connection in the other coroutine may end or wait meanwhile.
+                    sleep.whileAwake { changed(herd, report) }
                     informed.complete(Unit)
                 }
             }
