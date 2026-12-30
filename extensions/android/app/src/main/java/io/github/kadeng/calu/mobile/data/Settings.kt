@@ -67,6 +67,9 @@ interface SettingsStore {
     /** The size of the terminal's text in sp, one of [TERMINAL_TEXT_SIZES]. */
     var terminalTextSize: Int
 
+    /** The ids of the steps on the connected server that get no notification any more. */
+    var told: Set<Int>
+
     /** The fingerprint of the host key the user accepted for a server; null for none. */
     fun trustedHostKey(host: String, port: Int): String?
 
@@ -90,6 +93,11 @@ class MemorySettings(
     override var lockWhen: LockWhen = LockWhen.EVERY_TIME,
     override var terminalTextSize: Int = TERMINAL_TEXT_SIZE,
 ) : SettingsStore {
+    override var told: Set<Int> = emptySet()
+        set(value) {
+            field = value.toSet()
+        }
+
     private val hostKeys = mutableMapOf<String, String>()
 
     override fun trustedHostKey(host: String, port: Int): String? = hostKeys["$host:$port"]
@@ -216,6 +224,12 @@ class PrefsSettings(context: Context, private val box: SecretBox, name: String =
         get() = prefs.getInt("terminal_text_size", TERMINAL_TEXT_SIZE)
         set(value) {
             prefs.edit().putInt("terminal_text_size", value).apply()
+        }
+
+    override var told: Set<Int>
+        get() = prefs.getStringSet("told", null).orEmpty().mapNotNull(String::toIntOrNull).toSet()
+        set(value) {
+            prefs.edit().putStringSet("told", value.map(Int::toString).toSet()).apply()
         }
 
     override fun trustedHostKey(host: String, port: Int): String? = prefs.getString("hostkey:$host:$port", null)

@@ -3,6 +3,7 @@ package io.github.kadeng.calu.mobile.testing
 import io.github.kadeng.calu.mobile.app.Connected
 import io.github.kadeng.calu.mobile.app.Connector
 import io.github.kadeng.calu.mobile.app.Notifier
+import io.github.kadeng.calu.mobile.app.Sleep
 import io.github.kadeng.calu.mobile.chat.DiffLine
 import io.github.kadeng.calu.mobile.chat.SessionLink
 import io.github.kadeng.calu.mobile.chat.fileDiff
@@ -34,6 +35,7 @@ import io.github.kadeng.calu.mobile.web.Tunnel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.yield
@@ -193,7 +195,11 @@ class FakeHerd(private val password: String? = null) : Herd {
         return unlocked
     }
 
+    /** If set, every [waiting] waits for it before it answers. */
+    var holdWaiting: CompletableDeferred<Unit>? = null
+
     override suspend fun waiting(): List<Escalation> {
+        holdWaiting?.await()
         check()
         return open.toList()
     }
@@ -240,7 +246,11 @@ class FakeHerd(private val password: String? = null) : Herd {
         return History(recorded.takeLast(limit), recorded.size)
     }
 
+    /** If set, [watch] waits for it before it reports what is open. */
+    var holdWatch: CompletableDeferred<Unit>? = null
+
     override suspend fun watch() {
+        holdWatch?.await()
         check()
         watching = true
         report(open.map { it.id })
@@ -504,8 +514,16 @@ class FakeConnector(private val hostKey: String = "SHA256:serverkey", vararg her
     /** If set, the next [open] throws it once. */
     var failure: Exception? = null
 
+    /** True plays a phone without a network: every [open] fails. */
+    var offline = false
+
+    /** False plays a network that is gone without a word: an [open] never ends. */
+    var answers = true
+
     override suspend fun open(target: SshTarget, trustedHostKey: String?): Connected {
         opened.add(target)
+        if (offline) throw IOException("no route to host")
+        if (!answers) awaitCancellation()
         failure?.let {
             failure = null
             throw it
@@ -522,6 +540,29 @@ class FakeConnector(private val hostKey: String = "SHA256:serverkey", vararg her
             host = "buildbox",
             review = herd.review,
         )
+    }
+}
+
+/**
+ * A phone that sleeps through every long wait: only the time of [Sleep.pause] that counts asleep ends it. Waits
+ * of up to 15 s keep it awake, as in the app.
+ */
+class SleepingPhone : Sleep {
+    /** Whether the app keeps the phone awake now. */
+    var awake = false
+        private set
+
+    override suspend fun pause(ms: Long, asleepMs: Long) {
+        awake = asleepMs <= 15_000
+        delay(asleepMs)
+    }
+
+    override fun stayAwake() {
+        awake = true
+    }
+
+    override fun maySleep() {
+        awake = false
     }
 }
 

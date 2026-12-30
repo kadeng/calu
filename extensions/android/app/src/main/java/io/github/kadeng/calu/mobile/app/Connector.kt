@@ -16,7 +16,10 @@ import io.github.kadeng.calu.mobile.terminal.Shell
 import io.github.kadeng.calu.mobile.terminal.TerminalSize
 import io.github.kadeng.calu.mobile.web.Tunnel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.thread
+import kotlin.coroutines.resumeWithException
 
 /**
  * A connection that was opened and greeted.
@@ -84,13 +87,30 @@ interface Notifier {
 }
 
 /**
+ * Run [work], which blocks, on a thread of its own. If the caller is cancelled, this returns at once. The
+ * thread is left to its end then, and what it still makes goes to [discard].
+ */
+internal suspend fun <T> onOwnThread(discard: (T) -> Unit, work: () -> T): T = suspendCancellableCoroutine { waiting ->
+    thread(name = "calu-connect", isDaemon = true) {
+        try {
+            val made = work()
+            waiting.resume(made) { _, late, _ -> discard(late) }
+        } catch (failed: Exception) {
+            waiting.resumeWithException(failed)
+        }
+    }
+}
+
+/**
  * The app's [Connector]: `calu ide` on the server through SSH, logged in with the key of
  * [vault], on one SSH connection; see [SshBridge].
  */
 class SshConnector(private val vault: KeyVault) : Connector {
-    override suspend fun open(target: SshTarget, trustedHostKey: String?): Connected =
-        withContext(Dispatchers.IO) {
-            val bridge = SshBridge.open(target, vault.identity(), trustedHostKey)
+    // On a thread that can be left behind: the SSH library waits without a limit for the answer to
+    // the login, and neither an interrupt nor its own close() ends that wait.
+    override suspend fun open(target: SshTarget, trustedHostKey: String?): Connected {
+        val bridge = onOwnThread(SshBridge::close) { SshBridge.open(target, vault.identity(), trustedHostKey) }
+        return withContext(Dispatchers.IO) {
             val herd = BridgeHerd(bridge.rpc, bridge::received, bridge::close)
             try {
                 val version = herd.initialize()
@@ -109,4 +129,5 @@ class SshConnector(private val vault: KeyVault) : Connector {
                 throw failed
             }
         }
+    }
 }

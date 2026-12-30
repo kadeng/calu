@@ -15,6 +15,7 @@ import io.github.kadeng.calu.mobile.lock.LockWhen
 import io.github.kadeng.calu.mobile.lock.SystemUnlockPrompt
 import io.github.kadeng.calu.mobile.lock.UnlockPrompt
 import io.github.kadeng.calu.mobile.notify.EscalationNotifier
+import io.github.kadeng.calu.mobile.notify.PhoneSleep
 import io.github.kadeng.calu.mobile.notify.createChannels
 import io.github.kadeng.calu.mobile.ssh.AndroidKeyVault
 import kotlinx.coroutines.CoroutineScope
@@ -61,6 +62,7 @@ class CaluApp : Application() {
             connector = SshConnector(vault),
             notifier = EscalationNotifier(this) { lock.state.value.choice != LockWhen.NEVER },
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            sleep = PhoneSleep(this),
         )
     }
 

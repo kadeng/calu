@@ -39,21 +39,23 @@ import io.github.kadeng.calu.mobile.web.chatPanePath
 import io.github.kadeng.calu.mobile.web.keystoreWebIdentity
 import io.github.kadeng.calu.mobile.web.servesChatPane
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
@@ -69,6 +71,9 @@ private const val PANE_ANSWER_MS = 5_000L
 
 /** How long the server may take to list the coding agents for a new session, in milliseconds. */
 private const val AGENTS_ANSWER_MS = 10_000L
+
+/** Why a connection was given up on which nothing arrives. */
+private const val NO_ANSWER = "The server does not answer."
 
 /** The state of the connection to the server. */
 sealed interface Link {
@@ -208,9 +213,12 @@ data class AppState(
  * @param webIdentity Reads the app's certificate for its web view, or creates it.
  * @param compute Runs the replay of a session's events when a chat attaches.
  * @param now The clock, in milliseconds since the epoch.
+ * @param sleep Waits while the phone may sleep, and keeps it awake while a connection is opened or checked.
  * @param retryDelaysMs The waits before the first, second, ... attempt to restore a lost
  *   connection; the last one repeats.
- * @param pingEveryMs How often the server is asked for a sign of life.
+ * @param openTimeoutMs How long the connection may take to open, and then the login with the first lists.
+ * @param pingEveryMs How often the server is asked for a sign of life while the phone is awake.
+ * @param pingAsleepMs How often it is asked while the phone sleeps, which wakes the phone.
  * @param pingTimeoutMs How long nothing at all may arrive after that request before the connection
  *   counts as lost.
  * @param newDisplay Makes the picture of a terminal, see [TerminalSession].
@@ -225,8 +233,11 @@ class Controller(
     private val webIdentity: () -> WebIdentity = { keystoreWebIdentity() },
     private val compute: CoroutineDispatcher = Dispatchers.Default,
     private val now: () -> Long = System::currentTimeMillis,
+    private val sleep: Sleep = NeverAsleep,
     private val retryDelaysMs: List<Long> = listOf(5_000, 15_000, 60_000),
+    private val openTimeoutMs: Long = 60_000,
     private val pingEveryMs: Long = 30_000,
+    private val pingAsleepMs: Long = 300_000,
     private val pingTimeoutMs: Long = 15_000,
     newDisplay: ((ByteArray) -> Unit, (TerminalSize) -> Unit) -> TerminalDisplay = ::TermlibDisplay,
 ) {
@@ -262,8 +273,14 @@ class Controller(
     private var attempts = 0
     private var visible = false
 
-    /** Holds a value from the moment the screens became visible until [keepAlive] has seen it. */
-    private val appeared = Channel<Unit>(Channel.CONFLATED)
+    /** Whether the connection is one that an earlier process of the app had ([resume]). */
+    private var resumed = false
+
+    /** Whether the user had this connection before, so that a failed attempt is repeated and the user told what it needs. */
+    private val restoring: Boolean get() = resumed || current.value.loaded
+
+    /** Holds a value from the moment the connection should be checked until [keepAlive] has seen it. */
+    private val checkNow = Channel<Unit>(Channel.CONFLATED)
     private var chat: ChatSession? = null
 
     /** Waits to open the chat pane over [chat]; null or ended if nothing waits. */
@@ -281,9 +298,10 @@ class Controller(
 
     /**
      * The ids of the open steps that get no notification any more: the user was told about them,
-     * by a notification or on screen, or they arrived while notifications were muted.
+     * by a notification or on screen, or they arrived while notifications were muted. The settings
+     * keep them for the next process of the app.
      */
-    private val told = mutableSetOf<Int>()
+    private val told = settings.told.toMutableSet()
 
     /** The step a tap on a notification asked for, until the list with it was read; null for none. */
     private var asked: Int? = null
@@ -311,17 +329,21 @@ class Controller(
         val comes = shown && !visible
         visible = shown
         if (shown) notifier.connectionNeedsUser(null)
-        if (comes) {
-            appeared.trySend(Unit)
-            retryNow()
-        }
+        if (comes) checkOrRetry()
     }
 
     /**
-     * Android has a network again: if the app waits to restore a lost connection, it does so
-     * now. In every other state nothing happens.
+     * Android has a network again, or another one than before: if the app waits to restore a lost
+     * connection, it does so now. An open one is asked for a sign of life, because it may
+     * have ended with the old network.
      */
-    fun networkAvailable() = retryNow()
+    fun networkAvailable() = checkOrRetry()
+
+    /** Ask an open connection for a sign of life now, or restore a lost one now. */
+    private fun checkOrRetry() {
+        checkNow.trySend(Unit)
+        retryNow()
+    }
 
     /** Restore a lost connection now if the app waits to do so; otherwise do nothing. */
     private fun retryNow() {
@@ -360,6 +382,17 @@ class Controller(
     }
 
     /**
+     * Restore the connection that an earlier process of the app had when Android ended it. Other than after
+     * [connect], a first attempt that fails is repeated like that of a lost connection. If this
+     * process has a connection or opens one, nothing happens.
+     */
+    fun resume() {
+        if (wanted) return
+        resumed = true
+        connect()
+    }
+
+    /**
      * End the connection, and forget what belongs to it: the lists, the open step and history, the chat
      * with its pane and review, the web interface with its proxy, the shell with its last screen, the
      * unsent texts, and the calu user password in memory. A password stored on the phone stays. The
@@ -367,9 +400,12 @@ class Controller(
      */
     fun disconnect() {
         wanted = false
+        resumed = false
         connection?.cancel()
+        sleep.maySleep()
         forgetAll()
         told.clear()
+        settings.told = told
         asked = null
         notifier.keepOnly(emptySet())
         current.update {
@@ -759,7 +795,9 @@ class Controller(
     /**
      * Open a connection and serve it until it ends. A failure the user has to act on (an
      * unknown or changed host key, a refused key, a server that is too old, incomplete
-     * settings) stops here with its [Link]; any other goes to [lost].
+     * settings) stops here with its [Link]; any other goes to [lost], also an attempt that has not
+     * ended after [openTimeoutMs]. The phone is kept awake until the first report of the watch
+     * was handled or the attempt failed.
      *
      * When the server asks for the password, this returns early with [Link.Password] and
      * keeps the connection open for [submitPassword]. A remembered password the server
@@ -768,12 +806,15 @@ class Controller(
     private suspend fun open() {
         val target = settings.connection
         if (!target.complete) return stop("Enter the server and the user first.")
+        sleep.stayAwake()
         current.update { it.copy(link = Link.Connecting) }
         val open = try {
-            connector.open(
-                SshTarget(target.host.trim(), target.port, target.user.trim(), target.command),
-                settings.trustedHostKey(target.host, target.port),
-            )
+            withTimeoutOrNull(openTimeoutMs) {
+                connector.open(
+                    SshTarget(target.host.trim(), target.port, target.user.trim(), target.command),
+                    settings.trustedHostKey(target.host, target.port),
+                )
+            } ?: return lost(NO_ANSWER)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (unknown: UnknownHostKey) {
@@ -808,35 +849,19 @@ class Controller(
     }
 
     /**
-     * Use a connection until it ends: log in to the database if the server asks for the
-     * password, load the lists, attach the open chat's session again, follow the watch and
-     * ask for a sign of life. A report of the watch notifies the user about the new waiting
+     * Use a connection until it ends: log in ([logIn]), attach the open chat's session again, follow
+     * the watch and ask for a sign of life. A report of the watch notifies the user about the new waiting
      * steps, unless the screens show them or notifications are muted (see [changed]).
      *
-     * The password is the one the user entered or the one that is still known from the last
-     * connection ([password]), and otherwise the remembered one. It returns normally only
-     * when the user has to enter it ([Link.Password]). A password that the server refuses
-     * is forgotten.
+     * It returns normally only when the user has to enter the password ([Link.Password]).
      *
-     * @param remember True stores the password on the phone once the server has accepted it.
+     * @param remember As for [logIn].
      * @throws IOException when the connection ended or the server stopped answering.
      */
     private suspend fun serve(open: Connected, remember: Boolean = false) {
         val herd = open.herd
-        try {
-            reload(herd)
-            // This server asks for none, so the web interface does not offer it another one's.
-            password = null
-        } catch (_: NeedsPassword) {
-            val known = password ?: settings.password
-            if (known == null || !herd.unlock(known)) {
-                forgetPassword()
-                return askUser(Link.Password(wrong = known != null))
-            }
-            password = known
-            if (remember) remember(known)
-            reload(herd)
-        }
+        // A network that is gone without a word leaves a request without an answer for good.
+        if (!(withTimeoutOrNull(openTimeoutMs) { logIn(herd, remember) } ?: throw IOException(NO_ANSWER))) return
         attempts = 0
         current.update {
             it.copy(link = Link.Online(open.version), loaded = true, canStart = open.canStart, canReview = open.review != null, host = open.host)
@@ -854,15 +879,58 @@ class Controller(
             val reports = Channel<Changed>(Channel.CONFLATED)
             // Undispatched: the collector listens before the watch's first report can arrive.
             launch(start = CoroutineStart.UNDISPATCHED) { herd.changes.collect { reports.send(it) } }
-            launch { for (report in reports) changed(herd, report) }
-            launch { keepAlive(herd) }
+            val informed = CompletableDeferred<Unit>()
+            launch {
+                for (report in reports) {
+                    sleep.stayAwake()
+                    changed(herd, report)
+                    sleep.maySleep()
+                    informed.complete(Unit)
+                }
+            }
+            launch {
+                // A pause lets the phone sleep, and what came while it was offline is not notified yet.
+                withTimeoutOrNull(pingEveryMs) { informed.await() }
+                keepAlive(herd)
+            }
             herd.watch()
             throw IOException(herd.awaitEnd())
         }
     }
 
     /**
-     * Ask the server for a sign of life every [pingEveryMs], and at once when the screens become visible.
+     * Log in to the database if the server asks for the password, and load the lists.
+     *
+     * The password is the one the user entered or the one that is still known from the last
+     * connection ([password]), and otherwise the remembered one. A password that the server refuses
+     * is forgotten, and the user is asked for another one ([Link.Password]).
+     *
+     * @param remember True stores the password on the phone once the server has accepted it.
+     * @return False if the user has to enter the password.
+     */
+    private suspend fun logIn(herd: Herd, remember: Boolean): Boolean {
+        try {
+            reload(herd)
+            // This server asks for none, so the web interface does not offer it another one's.
+            password = null
+        } catch (_: NeedsPassword) {
+            val known = password ?: settings.password
+            if (known == null || !herd.unlock(known)) {
+                forgetPassword()
+                askUser(Link.Password(wrong = known != null))
+                return false
+            }
+            password = known
+            if (remember) remember(known)
+            reload(herd)
+        }
+        return true
+    }
+
+    /**
+     * Ask the server for a sign of life every [pingEveryMs], or every [pingAsleepMs] while the phone sleeps,
+     * and at once when the screens become visible or Android has another network. The phone is kept awake until
+     * the answer is there or the connection counts as lost.
      *
      * The answer waits behind what the server sent before it. The replay of a long session has tens of
      * megabytes, which take a slow network longer than [pingTimeoutMs]. Such a connection is not
@@ -872,17 +940,24 @@ class Controller(
      * @throws IOException when the connection counts as lost.
      */
     private suspend fun keepAlive(herd: Herd): Unit = coroutineScope {
-        // The screens became visible before this connection was there.
-        appeared.tryReceive()
+        // What asked for a check before this connection was there.
+        checkNow.tryReceive()
         while (true) {
-            withTimeoutOrNull(pingEveryMs) { appeared.receive() }
+            val pause = launch { sleep.pause(pingEveryMs, pingAsleepMs) }
+            select {
+                pause.onJoin {}
+                checkNow.onReceive {}
+            }
+            pause.cancelAndJoin()
+            sleep.stayAwake()
             val answer = async { herd.ping() }
             var before = herd.received
             while (withTimeoutOrNull(pingTimeoutMs) { answer.await() } == null) {
                 val now = herd.received
-                if (now == before) throw IOException("The server does not answer.")
+                if (now == before) throw IOException(NO_ANSWER)
                 before = now
             }
+            sleep.maySleep()
         }
     }
 
@@ -897,6 +972,7 @@ class Controller(
         val open = report.waiting.map { it.id }.toSet()
         val fresh = report.waiting.filter { told.add(it.id) }
         told.retainAll(open)
+        settings.told = told
         if (!isMuted(settings.muteUntil, now())) fresh.filterNot(::onScreen).forEach(notifier::escalation)
         notifier.keepOnly(open)
         reload(herd)
@@ -944,14 +1020,16 @@ class Controller(
     }
 
     /**
-     * Show a link that waits for the user. If the app is connected otherwise and not visible, a
-     * notification says so, because no step is announced until then. During a mute it is silent.
+     * Show a link that waits for the user, and let the phone sleep. If the user had this connection before
+     * and the app is not visible, a notification says so, because no step is announced until
+     * then. During a mute it is silent.
      */
     private fun askUser(link: Link) {
         current.update { it.copy(link = link) }
-        if (current.value.loaded && !visible) {
+        if (restoring && !visible) {
             notifier.connectionNeedsUser(current.value, silent = isMuted(settings.muteUntil, now()))
         }
+        sleep.maySleep()
     }
 
     /**
@@ -967,6 +1045,7 @@ class Controller(
         wanted = false
         forgetAll()
         askUser(Link.Failed(message, retrying = false))
+        resumed = false
         current.update { it.copy(loaded = false, tab = Tab.WAITING, step = null, chat = null) }
     }
 
@@ -997,17 +1076,17 @@ class Controller(
     }
 
     /**
-     * React to a failed or lost connection: try again after a wait if the connection was
-     * online before and is still wanted, otherwise show the failure and stop.
+     * React to a failed or lost connection: try again after a wait if the user had this connection
+     * before and still wants it, otherwise show the failure and stop.
      */
     private fun lost(reason: String) {
         drop()
-        if (!wanted || !current.value.loaded) return stop(reason)
+        if (!wanted || !restoring) return stop(reason)
         val wait = retryDelaysMs[minOf(attempts, retryDelaysMs.lastIndex)]
         attempts += 1
         current.update { it.copy(link = Link.Failed(reason, retrying = true)) }
         connection = scope.launch {
-            delay(wait)
+            sleep.pause(wait)
             open()
         }
     }

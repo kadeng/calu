@@ -20,6 +20,7 @@ import io.github.kadeng.calu.mobile.testing.FakeReview
 import io.github.kadeng.calu.mobile.testing.FakeVault
 import io.github.kadeng.calu.mobile.testing.FakeWeb
 import io.github.kadeng.calu.mobile.testing.RecordingNotifier
+import io.github.kadeng.calu.mobile.testing.SleepingPhone
 import io.github.kadeng.calu.mobile.testing.escalation
 import io.github.kadeng.calu.mobile.testing.reviewFile
 import io.github.kadeng.calu.mobile.testing.session
@@ -57,6 +58,8 @@ class ControllerTest {
     private val vault = FakeVault()
     private var clock = 1_000_000L
     private var webIdentity: () -> WebIdentity = { testWebIdentity() }
+    private val phone = SleepingPhone()
+    private var sleep: Sleep = NeverAsleep
 
     /** A controller on the test's virtual time; its coroutines end with the test. */
     private fun TestScope.controller(connector: Connector) = Controller(
@@ -69,6 +72,7 @@ class ControllerTest {
         webIdentity = { webIdentity() },
         compute = StandardTestDispatcher(testScheduler),
         now = { clock },
+        sleep = sleep,
     ).also { runCurrent() }
 
     /**
@@ -452,6 +456,185 @@ class ControllerTest {
             assertEquals("attempt ${index + 1} did not come", 2 + index, connector.opened.size)
             assertEquals(Link.Failed("no route to host", retrying = true), controller.state.value.link)
         }
+    }
+
+    /** Hours without a network, with the phone asleep; meanwhile one step was decided and another one came. */
+    @Test
+    fun aLongTimeOfflineEndsWithTheStepsThatCameMeanwhile() = runTest {
+        sleep = phone
+        val before = FakeHerd().apply { open += listOf(escalation(1), escalation(2)) }
+        val after = FakeHerd().apply { open += listOf(escalation(2), escalation(3), escalation(4)) }
+        val (controller, connector) = online(before, after)
+        assertEquals(listOf(1, 2), notifier.posted)
+        assertFalse("a connection without news lets the phone sleep", phone.awake)
+
+        connector.offline = true
+        before.fail("the network is gone")
+        runCurrent()
+        assertTrue("the first attempts come quickly", phone.awake)
+        advanceTimeBy(20_001)
+        runCurrent()
+        assertEquals(3, connector.opened.size)
+        repeat(3 * 60) { minute ->
+            assertFalse("the phone may sleep in minute $minute", phone.awake)
+            assertEquals(3 + minute, connector.opened.size)
+            advanceTimeBy(60_000)
+            runCurrent()
+        }
+        assertEquals(Link.Failed("no route to host", retrying = true), controller.state.value.link)
+        assertEquals("the notifications of the steps stay", listOf(1, 2), notifier.shown)
+
+        connector.offline = false
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        assertEquals("a step is notified once", listOf(1, 2, 3, 4), notifier.posted)
+        assertEquals(listOf(2, 3, 4), notifier.shown)
+        assertTrue(notifier.needed.isEmpty())
+        assertFalse(phone.awake)
+    }
+
+    @Test
+    fun aDisconnectBetweenTwoAttemptsEndsThem() = runTest {
+        sleep = phone
+        val herd = FakeHerd()
+        val (controller, connector) = online(herd, FakeHerd())
+        connector.offline = true
+        herd.fail("the network is gone")
+        advanceTimeBy(7_000)
+        runCurrent()
+        assertEquals(2, connector.opened.size)
+        assertTrue(phone.awake)
+
+        connector.offline = false
+        controller.disconnect()
+        controller.networkAvailable()
+        advanceTimeBy(3_600_000)
+        runCurrent()
+        assertEquals(2, connector.opened.size)
+        assertEquals(Link.Offline, controller.state.value.link)
+        assertFalse(phone.awake)
+    }
+
+    /** The network goes while the connection is opened: at first no answer to the login, then none to the first list. */
+    @Test
+    fun anAttemptThatHangsIsGivenUpAndRepeated() = runTest {
+        sleep = phone
+        val first = FakeHerd()
+        val mute = FakeHerd().apply { holdWaiting = CompletableDeferred() }
+        val (controller, connector) = online(first, mute, FakeHerd().apply { open.add(escalation(1)) })
+        connector.answers = false
+        first.fail("the network is gone")
+        advanceTimeBy(5_001)
+        runCurrent()
+        assertEquals(Link.Connecting, controller.state.value.link)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(Link.Failed("The server does not answer.", retrying = true), controller.state.value.link)
+
+        connector.answers = true
+        advanceTimeBy(15_000)
+        runCurrent()
+        assertEquals(Link.Connecting, controller.state.value.link)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(Link.Failed("The server does not answer.", retrying = true), controller.state.value.link)
+        assertTrue(mute.closed)
+
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        assertEquals(listOf(1), notifier.posted)
+    }
+
+    @Test
+    fun aSleepingPhoneIsWokenToCheckTheConnection() = runTest {
+        sleep = phone
+        val dead = FakeHerd().apply { answersPings = false }
+        val (controller, _) = online(dead, FakeHerd())
+        advanceTimeBy(299_999)
+        runCurrent()
+        assertEquals(0, dead.pings)
+        assertFalse(phone.awake)
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(1, dead.pings)
+        assertTrue(phone.awake)
+        advanceTimeBy(15_000 + 5_001)
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        assertTrue(dead.closed)
+    }
+
+    /** The new step is known to the server only, and the phone would sleep before its notification. */
+    @Test
+    fun thePhoneStaysAwakeUntilTheStepsAfterAReconnectAreNotified() = runTest {
+        sleep = phone
+        val before = FakeHerd()
+        val after = FakeHerd().apply {
+            open.add(escalation(1))
+            holdWatch = CompletableDeferred()
+        }
+        val (controller, _) = online(before, after)
+        before.fail("the network is gone")
+        advanceTimeBy(5_001)
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        assertTrue(notifier.posted.isEmpty())
+        assertTrue(phone.awake)
+
+        after.holdWatch!!.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(1), notifier.posted)
+        assertFalse(phone.awake)
+    }
+
+    @Test
+    fun anotherNetworkChecksTheOpenConnectionAtOnce() = runTest {
+        sleep = phone
+        val herd = FakeHerd()
+        val (controller, _) = online(herd)
+        controller.networkAvailable()
+        runCurrent()
+        assertEquals(1, herd.pings)
+        assertFalse("the answer is there", phone.awake)
+        advanceTimeBy(299_999)
+        runCurrent()
+        assertEquals(1, herd.pings)
+    }
+
+    /** Android ended the app's process while a step waited, and starts its service again on the road. */
+    @Test
+    fun aNewProcessRestoresTheConnectionAndRepeatsNoNotification() = runTest {
+        val herd = FakeHerd().apply { open.add(escalation(1)) }
+        online(herd)
+        assertEquals(listOf(1), notifier.posted)
+
+        val connector = FakeConnector(HOST_KEY, FakeHerd().apply { open += listOf(escalation(1), escalation(2)) })
+        connector.offline = true
+        val next = controller(connector)
+        next.resume()
+        runCurrent()
+        assertEquals(Link.Failed("no route to host", retrying = true), next.state.value.link)
+        connector.offline = false
+        advanceTimeBy(5_001)
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), next.state.value.link)
+        assertEquals(listOf(1, 2), notifier.posted)
+
+        next.resume()
+        runCurrent()
+        assertEquals("an open connection is kept", 2, connector.opened.size)
+    }
+
+    @Test
+    fun aNewProcessThatNeedsThePasswordSaysSo() = runTest {
+        settings.trustHostKey("box", 22, HOST_KEY)
+        val controller = controller(FakeConnector(HOST_KEY, FakeHerd(password = "secret")))
+        controller.resume()
+        runCurrent()
+        assertEquals(listOf<Link>(Link.Password(wrong = false)), notifier.needed)
     }
 
     @Test

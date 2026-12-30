@@ -13,6 +13,9 @@
                                    about a connection that waits for the user.
   FOREGROUND_SERVICE,              the service that keeps the SSH connection while the app is
   FOREGROUND_SERVICE_SPECIAL_USE   not in view, so that such a notification can arrive.
+  WAKE_LOCK                        keeps a sleeping phone awake for the seconds in which a lost
+                                   connection is restored or an open one is checked
+                                   (notify/PhoneSleep.kt). Android grants it without a question.
 
   allowBackup is off, and the data extraction rules exclude everything: the SSH key and a
   remembered password must not leave the phone in a backup.
@@ -25,6 +28,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:name=".CaluApp"
