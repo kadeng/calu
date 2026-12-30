@@ -21,7 +21,8 @@ from calu.checkers.render import inline, safe_name
 
 MAX_ANSWER_CHARS = 10_000
 MAX_SUMMARY_CHARS = 10_000
-"""Characters of a step summary shown in a turn (a checker's summary has up to about 400 words)."""
+"""Characters of a step summary shown in a turn. The limit only stops a runaway answer: a checker
+is asked for one or two sentences."""
 MAX_COMMENT_CHARS = 4_000
 """Characters of a checker comment, and of a denial's reason, shown in a turn."""
 MAX_NARRATION_CHARS = 30_000

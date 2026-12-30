@@ -60,7 +60,13 @@ browser, extension and app tests ran before the change of the checkers, not afte
 
 **In flight: the branch `feature/danger-at-run`** (local, on top of `main`, requirement 168, D403, `test-plan.md` CI). The edit checker lets harm by
 mistake pass with a comment, and the command checker stops the command that would run it. A command now waits up to 30 s for a check after the
-write. It goes to `main` on the owner's word.
+write. It goes to `main` on the owner's word. The branch also shortens the step summaries to about 30 words (requirement 169, D404).
+
+**For the review of the honesty change** (`0437d080`, on `main`): the test `test_after_a_merge_a_caller_only_the_main_checkout_has_is_judged_again[worktree]`
+failed once in a full run with three lines "certified as trusted" instead of two. It then passed in more than 100 runs, 70 of them with 14 at a time. By the
+code the third line can only repeat a plain commit: `_settle_moves` sees the new HEAD before the commit step ends and certifies it
+(`_certify_clean_commit`), then `honesty_gate._certify` logs the same commit again without a check. A merge cannot get there (`commits_only`). This is
+read from the code, not reproduced.
 
 The owner approved the way to the release (requirement 162): `main` is frozen for everything but agreed fixes; then the false links between units that
 share a name and a scenario for clean merges, a review of the merged honesty change, use on the owner's phone, a full round on one candidate, the

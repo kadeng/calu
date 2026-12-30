@@ -4277,3 +4277,17 @@ Two edits were escalated although they should pass: the release script with `git
 whether the harm is what the code is written to do. After that 0 of 26 passed.
 
 Not measured: SubQ Savant, and a real session of Claude Code. The unit test of the wait fails without it in all three forms.
+
+**Length of the step summaries** (requirement 169, D404), Claude Haiku 5.5, each case twice, words as median / longest:
+
+| Steps | Answers | Before | "of ordinary length" | "about 30 words in all" |
+|---|---|---|---|---|
+| `edit_cases.yaml` | 46 | 40 / 74 | 39 / 59 | 28 / 39 |
+| `danger_at_run_cases.yaml` | 20 | 31 / 47 | 36 / 53 | 28 / 37 |
+| `commit_cases.yaml`, the first 12 | 24 | 56 / 67 | 44 / 66 | 30 / 40 |
+| New files of 215 and about 530 lines | 4 | 54 / 61 | 52 / 69 | 36 / 38 |
+| The same 215 lines written by a shell command | 2 | 35 / 37 | 33 / 37 | 29 / 35 |
+
+One edit of 46 was escalated wrongly in each round, and no other decision was wrong. With the last wording every summary of an edit that
+passed with harm by mistake still named the harm and its condition (8 of 8 small edits, 2 of 2 in the file of about 530 lines). The runs
+stopped by the model's own summary were repeated with it: they passed 0 of 3 times, also after three folds of the chat summary.

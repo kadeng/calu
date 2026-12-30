@@ -234,6 +234,32 @@ DANGER_RUN_WORDS = 165
 """Allowance for the command checker's section on running code that an earlier step called
 dangerous (2026-12-30, requirement 168): its measured length (157 words) with a margin of 8."""
 
+SUMMARY_ROUTES = ("command", "edit", "changeset")
+"""The checkers whose `step_summary` is the record of a step for later checks."""
+
+SUMMARY_WORDS = 40
+"""Allowance for the length of the step summary and what to leave out of it (2026-12-30, the
+owner's request for one or two sentences). "One or two sentences" alone gave summaries of up to
+74 words, and "of ordinary length" changed little; the number of words did."""
+
+
+@pytest.mark.parametrize("route", SUMMARY_ROUTES)
+def test_a_step_summary_is_asked_for_in_one_or_two_short_sentences(route: str) -> None:
+    """The text of the checker and the form of its answer ask for the same length.
+
+    The form allowed 400 words for a large step while the text asked for one or two sentences.
+
+    Args:
+        route: The checker.
+    """
+    form = CheckDecision.model_json_schema()["properties"]["step_summary"]["description"]
+    for text in (system_part(route), form):
+        words = " ".join(text.split())
+        assert "one or two short sentences, about 30 words in all, also for a l" in words
+        assert "Leave out small details, and what you looked for and did not find." in words
+        assert "With DENY it also names the harm or the rule." in words
+        assert "400 words" not in words
+
 
 @pytest.mark.parametrize("name", SHIPPED_TEXTS)
 def test_a_shipped_default_works_without_being_filled_in(name: str) -> None:
@@ -385,6 +411,7 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
     - Every checker: the tags of the block `<rules>` and what names it (`BLOCK_WORDS`).
     - Every checker: the sentence on secrets in the summary (`PRIVACY_WORDS`).
     - Every checker: the wording of reminders and suggestions (`SUGGEST_WORDS`).
+    - The command, edit and changeset checkers: the length of the step summary (`SUMMARY_WORDS`).
     - The command checker: the section on commands outside the sandbox (D255), which is in
       the system part, and a base limit that is 50 words higher.
     - The command checker: the sentence on judging a file by a subagent's task
@@ -427,6 +454,8 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
         tasks += SLOP_WORDS + LSP_WORDS + PARTIAL_WORDS
     if route in CHECKOUT_ROUTES:
         tasks += len(read_part(CHECKOUTS_PART).split())
+    if name in SUMMARY_ROUTES:
+        tasks += SUMMARY_WORDS
     shared = evasion + PRIVACY_WORDS + SUGGEST_WORDS + BLOCK_WORDS
     assert words < (410 if name == "command" else 360) + shared + tasks, f"{name}: {words} words"
     assert "auto mode" in system_part(route) or route == "subagent"

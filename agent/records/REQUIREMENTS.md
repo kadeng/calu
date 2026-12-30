@@ -1659,6 +1659,8 @@ broken down or extended. Derived requirements and design decisions belong in
     checker lets a mistake pass with a comment, its summary carries the harm to the command checker, and the command checker
     decides about the run; harm that looks deliberate, and files that run without a command, are still escalated at the edit.
     This replaces the part of requirement 158 on denying dangerous edits that look unintentional.
+169. Shorter step summaries (stated 2026-12-30): "could we instruct the model to write a bit shorter step summaries? One or two
+    sentences of regular complexity is appropriate."
 
 ## Soft goals and priorities
 
