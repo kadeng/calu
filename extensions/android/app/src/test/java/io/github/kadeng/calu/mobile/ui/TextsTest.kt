@@ -175,7 +175,7 @@ class TextsTest {
     @Test
     fun connectionTextCoversEachState() {
         val online = AppState(link = Link.Online("1.2.3"))
-        assertEquals("Connected. Nothing waits.", connectionText(online))
+        assertEquals("Connected.", connectionText(online))
         assertEquals("Connected. 1 step waits for you.", connectionText(online.copy(waiting = listOf(escalation(1)))))
         assertEquals(
             "Connected. 2 steps wait for you.",
@@ -186,6 +186,7 @@ class TextsTest {
         assertEquals("Not connected.", connectionText(AppState(link = Link.Failed("x", retrying = false))))
         assertEquals("Not connected.", connectionText(AppState()))
         assertEquals("Connecting.", connectionText(AppState(link = Link.Connecting)))
+        assertEquals("Connection lost. Trying again.", connectionText(AppState(link = Link.Connecting, loaded = true)))
         assertEquals("The server needs the calu password.", connectionText(AppState(link = Link.Password(false))))
         assertEquals(
             "The server's host key has to be confirmed.",

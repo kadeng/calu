@@ -1,12 +1,14 @@
 package io.github.kadeng.calu.mobile
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.UiAutomation
 import android.content.Context
 import android.os.ParcelFileDescriptor
 import android.service.notification.StatusBarNotification
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -39,6 +41,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -94,9 +97,33 @@ class NotificationsTest {
         manager.cancelAll()
     }
 
-    /** The app's notification with [id], once Android shows it; null if it does not within 5 s. */
-    private fun shown(id: Int): StatusBarNotification? {
-        repeat(50) {
+    /** [node] and everything below it. */
+    private fun nodes(node: AccessibilityNodeInfo): Sequence<AccessibilityNodeInfo> =
+        sequenceOf(node) + (0 until node.childCount).asSequence().mapNotNull(node::getChild).flatMap(::nodes)
+
+    /** Remove the notification with [text] as the user does: open the notifications, and dismiss it there. */
+    private fun dismiss(text: String) {
+        val device = instrumentation.uiAutomation
+        // Only with this flag the windows of the system are there, too.
+        device.serviceInfo = device.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
+        shell("cmd statusbar expand-notifications")
+        try {
+            eventually("the notification \"$text\" was dismissed") {
+                // Android's own search by text does not find the texts of a notification.
+                val found = device.windows.asSequence().mapNotNull { it.root }.flatMap(::nodes)
+                    .firstOrNull { it.text?.toString() == text }
+                generateSequence(found) { it.parent }
+                    .firstOrNull { AccessibilityNodeInfo.AccessibilityAction.ACTION_DISMISS in it.actionList }
+                    ?.performAction(AccessibilityNodeInfo.ACTION_DISMISS) == true
+            }
+        } finally {
+            shell("cmd statusbar collapse")
+        }
+    }
+
+    /** The app's notification with [id], once Android shows it; null if it does not within some [seconds]. */
+    private fun shown(id: Int, seconds: Int = 5): StatusBarNotification? {
+        repeat(10 * seconds) {
             manager.activeNotifications.firstOrNull { it.id == id }?.let { return it }
             Thread.sleep(100)
         }
@@ -118,22 +145,45 @@ class NotificationsTest {
     private fun StatusBarNotification.title(): String =
         notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
 
+    /** The service's notification, which Android shows up to 10 s after the service started. */
+    private fun shownConnection(): StatusBarNotification = shown(CONNECTION_NOTIFICATION, seconds = 15)!!
+
     @Test
     fun watchServiceShowsTheConnection() {
-        val ongoing = shown(CONNECTION_NOTIFICATION)!!
-        assertEquals(CHANNEL_CONNECTION, ongoing.notification.channelId)
-        assertEquals("Connected. Nothing waits.", ongoing.text())
-        assertTrue(ongoing.isOngoing)
+        val posted = shownConnection()
+        assertEquals(CHANNEL_CONNECTION, posted.notification.channelId)
+        assertEquals("Connected.", posted.text())
+        assertFalse("the user can swipe it away", posted.isOngoing)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(CHANNEL_CONNECTION).importance)
 
         instrumentation.runOnMainSync { herd.add(escalation(1)) }
-        eventually("the ongoing notification counts the step") {
+        eventually("the notification counts the step") {
             shown(CONNECTION_NOTIFICATION)?.text() == "Connected. 1 step waits for you."
         }
 
         instrumentation.runOnMainSync { controller.disconnect() }
-        eventually("the ongoing notification is gone after the disconnect") {
+        eventually("the notification is gone after the disconnect") {
             manager.activeNotifications.none { it.id == CONNECTION_NOTIFICATION }
         }
+    }
+
+    /** The service goes on without its notification: a lost connection comes back, and with it a step that came meanwhile. */
+    @Test
+    fun aNotificationOfTheServiceThatWasSwipedAwayStaysAwayAndStepsAreStillNotified() {
+        shownConnection()
+        activity.moveToState(Lifecycle.State.CREATED)
+        dismiss("Connected.")
+        eventually("it is gone") { manager.activeNotifications.none { it.id == CONNECTION_NOTIFICATION } }
+
+        connector.herds.add(FakeHerd().apply { open.add(escalation(5)) })
+        instrumentation.runOnMainSync {
+            herd.fail("the network changed")
+            controller.networkAvailable()
+        }
+        shown(1_005)!!
+        assertEquals(1, controller.state.value.waiting.size)
+        Thread.sleep(1_000)
+        assertTrue(manager.activeNotifications.none { it.id == CONNECTION_NOTIFICATION })
     }
 
     @Test
@@ -273,7 +323,7 @@ class NotificationsTest {
 
     @Test
     fun aNotificationOfAnEarlierProcessIsRemovedOnceItsStepIsDecided() {
-        shown(CONNECTION_NOTIFICATION)!!
+        shownConnection()
         instrumentation.waitForIdleSync()
         activity.moveToState(Lifecycle.State.CREATED)
         // Another notifier posts them, so the app's own one does not know of them.
