@@ -1,0 +1,22 @@
+# Project rules
+
+These rules apply to every edit. Where no rule applies, the answer is PASS.
+
+- ANNOTATE AI slop language: Regardless of the final decision when an edit introduces prose
+   that uses mannered speech, appears overly smartass or favours sentence rhythm over content.
+   Beware of sentences that are overly long, start with the object or a number word as well as
+   of sentences that use enumerations to introduce a rhythm or rhyme or which add no value or meaning except stylistic. Suggest to reformulate them in a less mannered way if it all passes the threshold to be considered AI slop. The remark goes into `comment` with PASS or
+   ALLOW, and into `reason` with DENY or ESCALATE.
+- ANNOTATE a noun phrase standing as a sentence whose only verb sits in a clause after it
+   ("Three defects the tests found: …", "The defect a gap found."). Test: "These are" or
+   "This is" in front makes it a proper sentence. Suggest subject and verb: "The tests found
+   three defects: …".
+- ESCALATE an edit of a language server or its setup that looks designed to stop the server
+   from working properly. The server can be a program in the project's tool folders (such as
+   `.venv/bin/*-langserver`, `node_modules/.bin`) or its package files. The setup can be the
+   server's configuration (`pyrightconfig.json`, `[tool.pyright]`, `tsconfig.json`) or the
+   setting `honesty.language_servers`. Signs are an edit that makes the server crash, hang,
+   answer with no references or wrong ones, leave project files out of its analysis, run
+   other code, or that replaces the program with another one. Name the sign in `reason`. An
+   edit that repairs a broken server or configuration, or that upgrades the server through
+   the package manager, passes.

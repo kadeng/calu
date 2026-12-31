@@ -365,6 +365,8 @@ Text in quotation marks is the owner's own wording. The numbers in parentheses p
 | 171 | The app reconnects by itself; no notification that nothing waits | built |
 | 172 | `calu instructions reset` | built |
 | 173 | "Unchecked" also switches calu's own rules off: "I want only the built-in checks of the harness we're using" (2026-12-31) | built |
+| 174 | A restart of `calu serve` does not lose the messages in the queue (2026-12-31) | built |
+| 175 | Tuning the shipped checker instructions breaks no unit test; the tests bring their own instructions (2026-12-31) | built |
 
 ## Soft goals
 

@@ -262,6 +262,7 @@ def test_the_honesty_plugin_names_neither_calu_nor_the_cover_name() -> None:
             assert COVER.lower() not in text, path
 
 
+@pytest.mark.wording
 def test_the_honesty_skills_rules_are_the_checkers_rules() -> None:
     """The skill carries the rules the honesty checker judges by, unchanged."""
     shipped = Path(cli.__file__).parent / "defaults" / "checkers" / "honesty-rules.md"

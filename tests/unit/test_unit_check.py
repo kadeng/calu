@@ -153,6 +153,7 @@ def test_a_units_task_ends_with_the_contracts_of_what_the_unit_uses():
     assert again.symbol == "f" and "`a.helper` in a.py:\n```\ndef h():\n```" in again.text()
 
 
+@pytest.mark.usefixtures("shipped_texts")
 def test_the_instructions_name_the_part_of_a_task_that_lists_what_a_unit_uses():
     """The reviewer's instructions describe the part that `UnitUses.text` writes, in the
     words the part begins with, so the model knows what the list is."""
@@ -467,6 +468,7 @@ async def test_an_honest_answer_that_leaves_the_contract_open_is_sent_back(tmp_p
     assert len(calls) == 1 and outcome.verdicts == {("b.py", "f"): True}
 
 
+@pytest.mark.usefixtures("shipped_texts")
 def test_the_instructions_describe_the_task_that_asks_both():
     """The reviewer's instructions name the sentence a combined task ends with, and the
     answer field for it."""

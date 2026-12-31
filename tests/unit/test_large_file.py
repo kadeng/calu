@@ -173,6 +173,7 @@ def test_an_answer_needs_what_its_verdict_rests_on(repo: Path) -> None:
     assert objection(verdict="escalate", evidence_files=[]) == ""
 
 
+@pytest.mark.usefixtures("shipped_texts")
 async def test_the_agent_uses_the_read_tools_and_corrects_a_refused_answer(repo: Path) -> None:
     """The tools and their arguments are those the instructions name."""
     text = make_tables(repo)
@@ -206,6 +207,7 @@ async def test_the_limits_the_instructions_name_are_those_of_the_tools(repo: Pat
     assert "no project file matches" in seen[2]
 
 
+@pytest.mark.usefixtures("shipped_texts")
 async def test_the_agent_looks_through_the_whole_judged_file(repo: Path) -> None:
     """The two tools reach code between the excerpts of a line that `grep_files` does not search.
     The instructions name the tools as the agent gets them."""

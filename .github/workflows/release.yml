@@ -43,6 +43,9 @@ jobs:
             echo "tag $GITHUB_REF_NAME does not match version $version in pyproject.toml" >&2
             exit 1
           fi
+      # No unit test does this, so that the instructions can be tuned freely between releases.
+      - name: the files that follow the shipped instructions are up to date
+        run: uv run python scripts/shipped_instructions.py --check
       - run: uv build --out-dir dist
       # A shorter check than in checks.yml: the installed wheel starts and writes the protocol's
       # schema. Only checks.yml looks for the migrations and default instructions in the wheel.

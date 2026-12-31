@@ -467,6 +467,8 @@ cleanup). Every decision ID cited by code and tests is preserved below.
 | D406 | **Android steady background reconnect using inexact alarms and short wake locks (0.7.0)** (2026-12-30, requirement 171). |
 | D407 | **`calu instructions reset` restores all shipped instruction texts atomically** (2026-12-30, requirement 172). |
 | D408 | **At the level "unchecked" calu's own rules are off too: only the checks of the harness count** (2026-12-31, requirement 173, `notes/features-architecture.md` section 5). |
+| D409 | **Messages the agent has not read survive the end of a session** (2026-12-31, requirement 174). `sessions.queued_messages` (migration 0024) holds the whole list and is written on every change, so a crash keeps it too. A plain resume puts the messages back as held and starts no turn; a fork does not get them. A message to a subagent is not kept, because the subagent is gone. Without the migration calu runs as before and the warning at the end names the messages. |
+| D410 | **Tests do not depend on the wording of the shipped checker instructions** (2026-12-31, requirement 175). Every test that is not `live` reads the copy in `test-scenarios/instructions/`. Tests of the wording have the marker `wording` and run by hand only. A few tests of the shipped files stay in every run: they check the names of answer fields, tools and sections the code relies on. The release workflow checks `shipped.json` (`docs/TESTING.md`). |
 
 ## 3. Open and deferred questions
 

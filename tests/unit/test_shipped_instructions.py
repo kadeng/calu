@@ -60,6 +60,7 @@ def test_blank_honesty_rules_mean_the_shipped_ones(build: Callable[[str | None],
     assert "# Our rules" in build("\n# Our rules\n")
 
 
+@pytest.mark.wording
 @pytest.mark.parametrize("name", SHIPPED_TEXTS)
 def test_the_present_text_is_in_the_list_of_shipped_versions(name: str) -> None:
     """A changed default fails here until `scripts/shipped_instructions.py` ran again."""

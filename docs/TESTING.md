@@ -23,6 +23,19 @@ uv run pytest -m browser            # the browser tests (most also need the data
 uv run pytest -m live               # the live tests (needs keys)
 ```
 
+**Changing the shipped checker instructions** (`src/calu/defaults/checkers/`) breaks no test of the
+mechanism: every test that is not `live` reads the tests' own copy in `test-scenarios/instructions/`
+(its README says which tests read the shipped texts all the same). After a change, run by hand:
+
+```bash
+uv run python scripts/shipped_instructions.py   # updates the list of shipped versions and the skill's copy of the honesty rules
+uv run pytest -m wording                        # lengths and sentences that were asked for earlier; a failure is a reminder
+```
+
+The first one is needed before a release at the latest: without it `calu setup` takes an unedited
+older text for one the user wrote. The release workflow checks it. If a rule of the second one no
+longer applies, change or delete its test.
+
 The shipped checker instructions are measured against the shipped evaluation cases by
 `tests/unit/test_instruction_evals_live.py` (marker `live`; it calls the model for
 every case): the honesty checker on 53 labelled edits, the honesty reviewer on 14

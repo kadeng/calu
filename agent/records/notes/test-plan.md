@@ -594,7 +594,8 @@ Fixed in `c4adbe74`, and D1 after it:
 - `/new <text>` in the pane dropped the text (B2). Escape did not close a menu after a click on its text (A8). The level selector did not say what a level does (A5).
 - The app said nothing when a decision was lost with the connection (D1).
 
-The other findings are in `backlog.md`. The most important one: a restart of `calu serve` loses the messages in the queue (A2).
+The other findings are in `backlog.md`. One was repaired after the round: a restart of `calu serve` lost the messages in the queue (A2, D409). The
+repair has unit and database tests and was not tried in a front end.
 
 Not tested: real models (no live run in this round), the repairs by hand in the front ends (they have automated tests), D1 on the emulator, a real phone,
 appeals and trust in the clients, two VSCode windows, a light theme, a slow network, the decoy watch, the clock alarm and `unsupervised` at "Unchecked" in a front end.

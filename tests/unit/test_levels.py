@@ -258,6 +258,7 @@ def test_the_settings_page_shows_every_threshold_beside_the_other_escalation_set
     assert "levels" not in [pane.id for pane in found]
 
 
+@pytest.mark.usefixtures("shipped_texts")
 def test_the_checkers_of_steps_are_asked_for_the_levels_and_the_others_not():
     """The text names each value the answer's form knows, so neither can drift from the other."""
     schema = StepVerdict.model_json_schema()["properties"]

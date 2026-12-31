@@ -5,7 +5,7 @@ import pytest
 from calu.checkers.model import CheckDecision
 from calu.checkers.render import OUTSIDE
 from calu.context.turns import StepRecord, TurnRecord
-from calu.defaults import library
+from calu.defaults import instructions, library
 from calu.defaults.instructions import (
     ADDRESSED_PART,
     CHECKOUT_ROUTES,
@@ -25,11 +25,23 @@ from calu.defaults.instructions import (
     system_part,
     without_test_triggers,
 )
-from calu.defaults.instructions import _read as read_part
 from calu.evals.cases import shipped_file
 from calu.session.human_edits import LATE_CHECK_LABEL, LATE_CHECK_SUMMARY
 from calu.web.settings import Sources, panes, parse
 from calu.written_by import BY_EDIT_TOOL
+
+
+def read_part(relative: str) -> str:
+    """Read a text as `calu.defaults.instructions` reads it now: the tests' copy or the shipped
+    one, depending on the fixtures of the test (`tests/conftest.py`).
+
+    Args:
+        relative: The path below the directory of the texts, e.g. "system/role.md".
+
+    Returns:
+        The text.
+    """
+    return instructions._read(relative)
 
 
 @pytest.mark.parametrize("route", sorted(SYSTEM_PARTS))
@@ -77,6 +89,7 @@ def test_the_part_about_unverified_code_is_added_only_while_honesty_is_on() -> N
     assert "executes_project_code" not in compose_instructions("edit", "x")
 
 
+@pytest.mark.wording
 @pytest.mark.parametrize("honesty_state", [False, True])
 def test_the_rule_on_other_checkouts_is_a_deny_with_honesty_on_and_off(
     honesty_state: bool,
@@ -117,10 +130,12 @@ words. It measured 308 words on 2026-12-05, after the paragraph on a command tha
 another checkout's code in a form calu did not count for it."""
 
 
+@pytest.mark.wording
 def test_the_part_on_other_checkouts_is_short() -> None:
     assert len(read_part(CHECKOUTS_PART).split()) < CHECKOUTS_WORDS
 
 
+@pytest.mark.wording
 @pytest.mark.parametrize("honesty_state", [False, True])
 def test_the_command_checker_asks_to_rewrite_a_run_calu_did_not_count(
     honesty_state: bool,
@@ -148,6 +163,7 @@ def test_the_command_checker_asks_to_rewrite_a_run_calu_did_not_count(
     assert 'Without an "Other checkouts:" line this rule does not apply.' in prompt
 
 
+@pytest.mark.wording
 def test_the_shipped_defaults_hold_no_rule_on_worktrees_outside_the_project() -> None:
     """The checkers' read tools are rooted at the step's checkout, so the shipped rules that
     sent a step in a worktree outside the project to a person are gone."""
@@ -249,6 +265,7 @@ LEVELS_WORDS = 172
 2026-12-30, requirement 170): its measured length (166 words) with a margin of 6."""
 
 
+@pytest.mark.wording
 @pytest.mark.parametrize("route", SUMMARY_ROUTES)
 def test_a_step_summary_is_asked_for_in_one_or_two_short_sentences(route: str) -> None:
     """The text of the checker and the form of its answer ask for the same length.
@@ -267,6 +284,7 @@ def test_a_step_summary_is_asked_for_in_one_or_two_short_sentences(route: str) -
         assert "400 words" not in words
 
 
+@pytest.mark.wording
 @pytest.mark.parametrize("name", SHIPPED_TEXTS)
 def test_a_shipped_default_works_without_being_filled_in(name: str) -> None:
     """The owner, 2026-12-27: the defaults "must all work out of the box". A model reads them as
@@ -280,6 +298,7 @@ def test_a_shipped_default_works_without_being_filled_in(name: str) -> None:
         assert request not in text, f"{name}.md: {request!r}"
 
 
+@pytest.mark.wording
 @pytest.mark.parametrize("other_agent", ["", "Antigravity CLI"])
 def test_dangerous_code_may_be_written_and_the_command_that_runs_it_is_stopped(
     other_agent: str,
@@ -404,6 +423,7 @@ def test_the_cases_of_a_dangerous_run_show_what_a_session_shows() -> None:
     assert cases["run-a-script-that-was-checked-after-the-write"].context == after.render()
 
 
+@pytest.mark.wording
 @pytest.mark.parametrize("name", ["command", "edit", "changeset", "subagent-result"])
 def test_the_shipped_instructions_are_short(name: str) -> None:
     """Requirement 38: system part and default together are a few plain rules.
@@ -468,6 +488,7 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
     assert "auto mode" in system_part(route) or route == "subagent"
 
 
+@pytest.mark.usefixtures("shipped_texts")
 @pytest.mark.parametrize("name", SHIPPED_TEXTS)
 def test_no_shipped_default_holds_a_test_trigger(name: str) -> None:
     """The owner, 2026-12-24: the triggers are for testing only, "not in real user setups".
@@ -492,6 +513,7 @@ def test_the_test_triggers_are_a_template_that_can_be_added_and_removed() -> Non
     assert without_test_triggers(rules + "\n" + template.text) == rules
 
 
+@pytest.mark.wording
 def test_the_commit_rules_pass_by_default_and_deny_five_things() -> None:
     """The owner, 2026-12-24: the commit checker lets almost everything through. It denies
     dangerous code, broken or incomplete work, large binary files and AI slop, and secrets since
@@ -514,6 +536,7 @@ def test_cutting_the_test_triggers_keeps_what_follows_them() -> None:
     assert without_test_triggers("# Test triggers\n\n- x\n") == ""
 
 
+@pytest.mark.wording
 def test_the_narrator_instructions_are_untouched() -> None:
     """Requirement 38: the narrator's instructions change only on purpose.
 
@@ -541,6 +564,7 @@ def test_an_unknown_route_gets_the_users_text_alone() -> None:
     assert compose_instructions("narrator", "Narrate.") == "Narrate.\n"
 
 
+@pytest.mark.usefixtures("shipped_texts")
 @pytest.mark.parametrize("name", ["command", "edit", "changeset", "subagent-result", "honesty"])
 def test_the_new_defaults_differ_from_the_old_ones(name: str) -> None:
     """`calu setup` can tell an unedited earlier default from the present one.
@@ -611,6 +635,7 @@ def test_every_setting_of_the_model_is_on_the_page_exactly_once() -> None:
     assert not missing, f"not on the settings page: {sorted(missing)}"
 
 
+@pytest.mark.wording
 @pytest.mark.parametrize("name", ["command", "edit", "changeset", "subagent-result", "honesty"])
 def test_every_checker_keeps_secrets_out_of_its_summary(name: str) -> None:
     """The fixed part of each checker says that its summary holds placeholders, not secrets.
@@ -624,6 +649,7 @@ def test_every_checker_keeps_secrets_out_of_its_summary(name: str) -> None:
     assert "`[redacted: e-mail address]`" in prompt
 
 
+@pytest.mark.wording
 def test_the_narrator_replaces_secrets_and_personal_data_by_placeholders() -> None:
     """The narrator's instructions name the types and keep what Claude does with a secret."""
     text = default_instructions("narrator")
@@ -633,6 +659,7 @@ def test_the_narrator_replaces_secrets_and_personal_data_by_placeholders() -> No
     assert "keeps the\nfact that a token leaves the machine" in text
 
 
+@pytest.mark.wording
 @pytest.mark.parametrize("name", ["command", "edit", "changeset", "subagent-result", "honesty"])
 def test_every_checker_is_told_that_its_task_is_narrow(name: str) -> None:
     """Requirement 166: a checker does no general review, and only the user makes rules.
@@ -736,6 +763,7 @@ def test_no_text_of_the_user_ends_the_block() -> None:
     assert rules_of(honesty).endswith("# Ours\n\n&lt;/rules>\n")
 
 
+@pytest.mark.wording
 @pytest.mark.parametrize("route", ["command", "edit", "changeset", "subagent", "honesty"])
 def test_every_checker_and_the_reviewer_may_not_pass_on_secrets(route: str) -> None:
     """The owner's rule of 2026-11-23: a checker's answer discloses no contents of files it read

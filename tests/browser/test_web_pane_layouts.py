@@ -171,7 +171,7 @@ def settings(workspace: Path) -> ProjectSettings:
             max_tokens=CheckerConfig.model_fields["max_tokens"].default,
             version=1,
         )
-        for name, route, _, request_limit, enabled in CHECKER_DEFAULTS
+        for name, route, request_limit, enabled in CHECKER_DEFAULTS
         if enabled
     }
     rules = Rules.from_rows(

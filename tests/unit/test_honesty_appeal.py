@@ -364,6 +364,7 @@ def test_a_blank_appeal_model_means_opus_by_the_bedrock_toggle() -> None:
     assert "honesty appeal judge" not in configured_models(Config())
 
 
+@pytest.mark.usefixtures("shipped_texts")
 def test_the_request_about_an_ignored_file_says_so_and_the_instructions_say_what_follows() -> None:
     """For a file git ignores the request carries `IGNORED_FILE`, which names the section of
     the judge's instructions that lets it close the record without an edit unless the code

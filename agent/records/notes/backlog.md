@@ -86,8 +86,6 @@ From `test-plan.md` BX; none of them blocks anything:
 From `test-plan.md` CM. The ids are those of the testers' reports.
 
 - **For the owner to decide**:
-  - A restart of `calu serve` loses the messages that wait in the queue, and the pane shows the warning only briefly (A2, `session/lifecycle.py`).
-    A repair has to store the queue or give the texts back to the client.
   - Steps that waited behind another step's open card stay held after a switch to "Unchecked" and then go to the checkers (A6).
   - A card that comes up under the pointer just before a single click can still be decided unread. Only the second click of a double click is
     ignored since 2026-12-31 (A1).

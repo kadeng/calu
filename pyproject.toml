@@ -106,6 +106,7 @@ markers = [
     "browser: needs a headless browser (`scripts/get-browser.sh`, run with `-m browser`)",
     "root: needs real root and CALU_ROOT_TESTS=1; runs in the root box (`uitest/rootbox`, run with `-m root`)",
     "slow: starts a `calu` process or waits out a real timer (deselect with `-m 'not slow'` for a quick loop; part of every full run)",
+    "wording: checks the wording of the shipped checker instructions; run by hand after tuning them (`-m wording`), never in CI",
     "fuzz: randomized load on calu.locking, about a minute (run with `-m fuzz -s`); never in CI",
 ]
 

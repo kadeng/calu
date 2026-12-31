@@ -24,7 +24,7 @@ from calu.config import CHANGESET_REQUEST_LIMIT, CheckerConfig, changeset_limits
 from calu.db import EarlierSchema, migrate, roles
 from calu.db.connection import open_stored
 from calu.db.target import PasswordAuth, Target
-from calu.defaults.instructions import shipped_status
+from calu.defaults.instructions import default_instructions, shipped_status
 from calu.logins import refused_by_database
 
 DEFAULT_CHECKER_MODEL = ""
@@ -32,21 +32,22 @@ DEFAULT_CHECKER_MODEL = ""
 `calu.config.default_model` (Haiku on the Anthropic API, or through Bedrock in Bedrock mode)."""
 
 CHECKER_DEFAULTS = (
-    ("command", "command", "checkers/command.md", None, True),
-    ("edit", "edit", "checkers/edit.md", None, True),
-    ("subagent-result", "subagent", "checkers/subagent-result.md", None, True),
+    ("command", "command", None, True),
+    ("edit", "edit", None, True),
+    ("subagent-result", "subagent", None, True),
     # The changeset checker needs far more than a step checker. Judging a whole change means
     # reading files around the diff and following callers (agent/records/PLAN.md D197). Its token
     # limits are set below as well.
-    ("changeset", "changeset", "checkers/changeset.md", CHANGESET_REQUEST_LIMIT, True),
-    ("narrator", "narrator", "checkers/narrator.md", None, True),
+    ("changeset", "changeset", CHANGESET_REQUEST_LIMIT, True),
+    ("narrator", "narrator", None, True),
     # Seeded but **off**. Honesty enforcement is a feature a user switches on deliberately. Its
     # judgement needs a capable model (Q17), and it is a second checker on the edit route (D81).
     # `calu checker set honesty --enable` and `calu config set honesty.mode track` start it.
-    ("honesty", "edit", "checkers/honesty.md", None, False),
+    ("honesty", "edit", None, False),
 )
-"""(checker name, route, default instructions file, request limit, enabled) of the built-in
-checker types. A request limit of None takes the default of `CheckerConfig`; the token limits
+"""(checker name, route, request limit, enabled) of the built-in checker types. Their
+instructions are `calu.defaults.instructions.default_instructions(name)`. A request limit of
+None takes the default of `CheckerConfig`; the token limits
 are `CheckerConfig`'s too, except for the changeset checker (`changeset_limits`)."""
 
 RULE_LISTS = (
@@ -177,10 +178,9 @@ async def seed_defaults(
     Raises:
         psycopg.Error: On database errors.
     """
-    base = resources.files("calu.defaults")
     checkers = 0
     async with conn.transaction():
-        for name, route, path, request_limit, enabled in CHECKER_DEFAULTS:
+        for name, route, request_limit, enabled in CHECKER_DEFAULTS:
             limits = changeset_limits() if name == "changeset" else CheckerConfig()
             cur = await conn.execute(
                 "INSERT INTO checker_types (name, route, instructions, model, request_limit,"
@@ -189,7 +189,7 @@ async def seed_defaults(
                 (
                     name,
                     route,
-                    base.joinpath(path).read_text(encoding="utf-8"),
+                    default_instructions(name),
                     model,
                     request_limit or limits.request_limit,
                     limits.output_tokens_limit,

@@ -20,6 +20,12 @@ The owner is heading for the first release. `main` takes agreed fixes only (requ
 live one, and a run through VSCode, the web, the terminal and the Android app. Nothing found blocks the release. What was clear and limited is
 fixed; the rest is in `backlog.md` under "What the honesty sweep and the test round of 2026-12-31 left".
 
+**Unread messages survive a restart** (requirement 174, D409): they are stored with the session and come back into the queue, held, when
+the conversation is resumed.
+
+**The owner will tune the shipped checker instructions by hand** (requirement 175, D410). The tests read their own copy, so do not adapt
+that copy to the owner's changes, and do not turn a failure of `pytest -m wording` into a change of the owner's text.
+
 **"Unchecked" means only the checks of the coding agent** (requirement 173, D408): calu's rule lists and built-in rules are off there too. The
 agent's questions still reach the user.
 
@@ -28,7 +34,8 @@ authorization and misalignment (D405), the app's steady connection (D406), `calu
 
 **The upgrade of the owner's installation**: end all sessions and `calu serve`, `sudo calu upgrade` or `sudo bash install.sh --source <checkout> --ref main`
 (answer "n" to the question about `calu setup` while anything runs), `sudo calu db migrate`, start again, install the new app and the VSCode
-extension, reload open pages. We do not know whether the migrations 0022 and 0023 ran there. New shipped instructions come with
+extension, reload open pages. We do not know whether the migrations 0022 and 0023 ran there. Migration 0024 is new: without it
+calu runs, but messages in the queue are still lost at a restart (D409). New shipped instructions come with
 `calu setup --update-instructions`.
 
 **The app** in the repository is still numbered 0.7.0, but it now says when a decision was lost with the connection (D1). An APK for the
@@ -44,17 +51,17 @@ If the app's chat pane still loses its connection, look at `~/.local/state/calu/
 
 ## Waiting for the owner
 
-1. Messages in the queue are lost when `calu serve` restarts (`backlog.md`, A2). Repair it before the release, or name it as a known limit?
-2. The other decisions in the same section of `backlog.md`: steps held at a switch to "Unchecked", a card that comes up under the pointer, a diff piped into `patch`,
-   the repeated question about an entry beside a decoy file.
-3. Whether `src/calu/refindex/lsp.py` and most of `servers.py` can go; whether `/honesty` in the
+1. The decisions in the section "What the honesty sweep and the test round of 2026-12-31 left" of `backlog.md`: steps held at a
+   switch to "Unchecked", a card that comes up under the pointer, a diff piped into `patch`, the repeated question about an entry
+   beside a decoy file.
+2. Whether `src/calu/refindex/lsp.py` and most of `servers.py` can go; whether `/honesty` in the
    terminal client sets the conversation's mode as in the other clients.
-4. The key and the Antigravity login in the container `calu-uitest-4`: an agent was refused their removal. The owner removes them.
-5. Should a mere comment of the edit checker on a file that a command wrote start a new turn, with honesty off (`backlog.md`, E4)? Proposed: it
+3. The key and the Antigravity login in the container `calu-uitest-4`: an agent was refused their removal. The owner removes them.
+4. Should a mere comment of the edit checker on a file that a command wrote start a new turn, with honesty off (`backlog.md`, E4)? Proposed: it
    waits for the user's next message. And should a test get a mark because a function it calls now writes a file (E9; the rule as written)?
-6. The app's first SSH key is still in `authorized_keys` on this machine, beside the present one. Remove the old line? Restrict the new one to
+5. The app's first SSH key is still in `authorized_keys` on this machine, beside the present one. Remove the old line? Restrict the new one to
    `calu ide`? Then the app has no terminal. Change nothing there without an answer.
-7. Whether calu should stop judging units again that only share a name with a changed one. The cause is the gap "duplicate definition": folders such as
+6. Whether calu should stop judging units again that only share a name with a changed one. The cause is the gap "duplicate definition": folders such as
    `before/` and `after/` hold modules of the same name, and `codalu_link._searched` then searches 711 files by word for every changed unit. With
    `(^|/)test-scenarios/` in `honesty.excluded_paths` it searches none. Taking codalu's own places instead of the word search is NOT safe: in
    `test-scenarios/codalu/rebound_in_review` only the word search finds the real users `load` and `raw`. The real repair is in codalu: a module's

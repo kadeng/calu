@@ -18,6 +18,7 @@ from pydantic_ai import models
 
 from calu.config import PROVIDER_KEYS, PROVIDER_KEYS_BY_PREFIX, load_secrets
 from calu.credentials import CredentialStore, KdfParams
+from calu.defaults import instructions
 
 assert hasattr(_textual_wait, "SLEEP_GRANULARITY"), "Textual renamed its idle sleep step"
 _textual_wait.SLEEP_GRANULARITY = 0.004
@@ -50,6 +51,48 @@ def _selects_live(config: pytest.Config) -> bool:
     return "live" in markexpr and "not live" not in markexpr
 
 
+INSTRUCTION_TEXTS = Path(__file__).parents[1] / "test-scenarios" / "instructions"
+"""The tests' own copy of the checker instructions; its README says when to change it."""
+
+_shipped_text = instructions._read
+"""The reader of the texts calu ships."""
+
+
+def _frozen_text(relative: str) -> str:
+    """Read an instruction text from the tests' own copy (stands for `instructions._read`).
+
+    Args:
+        relative: The path below `src/calu/defaults/checkers/`, e.g. "system/edit.md".
+
+    Returns:
+        The text of the copy; the shipped file's if the copy has none of that name, such as
+        `shipped.json` and the texts of earlier versions.
+
+    Raises:
+        FileNotFoundError: If neither has it.
+    """
+    path = INSTRUCTION_TEXTS / relative
+    return path.read_text(encoding="utf-8") if path.is_file() else _shipped_text(relative)
+
+
+@pytest.fixture
+def shipped_texts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let a test read the instructions calu ships instead of the tests' own copy.
+
+    For a test of the shipped files themselves: that they are in the package, or that they name
+    the answer fields, tools and sections the code relies on. A test of their wording has the
+    marker `wording`, which includes this fixture.
+    """
+    monkeypatch.setattr(instructions, "_read", _shipped_text)
+
+
+@pytest.fixture(autouse=True)
+def _wording_reads_the_shipped_texts(request: pytest.FixtureRequest) -> None:
+    """Give a test with the marker `wording` the fixture `shipped_texts`."""
+    if request.node.get_closest_marker("wording") is not None:
+        request.getfixturevalue("shipped_texts")
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """Give the checker API keys to a run of the live tests only (the owner, 2026-11-28).
 
@@ -62,12 +105,16 @@ def pytest_configure(config: pytest.Config) -> None:
     otherwise get the keys back. A test that needs calu's configuration directory sets the
     variable itself.
 
+    Every other run also reads the checker instructions from the frozen copy (`_frozen_text`):
+    a live test measures the shipped ones, any other test must not depend on their wording.
+
     Args:
         config: The run's configuration.
     """
     if _selects_live(config):
         load_secrets()
     else:
+        instructions._read = _frozen_text
         for name in (*PROVIDER_KEYS, "ANTHROPIC_API_KEY"):
             os.environ.pop(name, None)
         os.environ["XDG_CONFIG_HOME"] = "/nonexistent/calu-tests/config"
@@ -76,8 +123,14 @@ def pytest_configure(config: pytest.Config) -> None:
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Block real model requests unless the run selects live tests (`-m live`), and skip the
     fuzz tests unless it selects them (`-m fuzz`), also when a `-m` given on the command line
-    replaces the default one (as in CI)."""
+    replaces the default one (as in CI). Leave out the tests of the shipped wording in the same
+    way unless it selects them (`-m wording`): the owner tunes those texts, and a changed
+    sentence is no defect."""
     markexpr = config.getoption("markexpr") or ""
+    if "wording" not in markexpr or "not wording" in markexpr:
+        left_out = [item for item in items if item.get_closest_marker("wording") is not None]
+        items[:] = [item for item in items if item.get_closest_marker("wording") is None]
+        config.hook.pytest_deselected(items=left_out)
     models.ALLOW_MODEL_REQUESTS = _selects_live(config)  # pyrefly: ignore[bad-assignment]
     if "fuzz" not in markexpr or "not fuzz" in markexpr:
         skip = pytest.mark.skip(reason="randomized load; run with `-m fuzz`")

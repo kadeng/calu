@@ -84,6 +84,7 @@ def test_the_migrations_are_readable_and_numbered_without_a_gap() -> None:
         assert migration.sql.strip(), f"{migration.name} is empty"
 
 
+@pytest.mark.usefixtures("shipped_texts")
 @pytest.mark.parametrize("name", CHECKERS)
 def test_each_default_checker_instruction_ships(name: str) -> None:
     """`calu setup` can install each checker because its instructions are in the package.
@@ -91,10 +92,7 @@ def test_each_default_checker_instruction_ships(name: str) -> None:
     Args:
         name: The checker whose default instructions must exist.
     """
-    text = default_instructions(name)
-    assert len(text) > 100 and text.startswith("# "), (
-        f"the default instructions of {name} look truncated"
-    )
+    assert default_instructions(name).strip(), f"the default instructions of {name} are empty"
 
 
 def test_the_default_rules_and_eval_cases_ship() -> None:

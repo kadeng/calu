@@ -75,6 +75,7 @@ def test_the_step_header_holds_the_sandbox_line(tmp_path: Path):
     assert "Sandbox:" not in render_step(plain, tmp_path)
 
 
+@pytest.mark.wording
 def test_the_fixed_part_of_the_command_checker_holds_the_rule():
     """The rule is calu's fixed text: it reaches the checker whatever the user's part says."""
     assert "# Commands outside the sandbox" in system_part("command")

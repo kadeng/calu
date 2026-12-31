@@ -1091,6 +1091,7 @@ def test_the_redaction_prompt_is_the_fixed_part_and_the_configured_or_shipped_te
     assert redaction_instructions("  \n") == prompt, "a blank text uses the shipped one"
 
 
+@pytest.mark.wording
 def test_the_shipped_instructions_keep_requirements_and_may_drop_questions_and_times():
     text = default_redaction_instructions()
     assert "Every requirement and decision that entered the session" in text

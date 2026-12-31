@@ -688,6 +688,7 @@ def test_the_header_counts_the_checkouts_it_does_not_name_by_their_directory(
         assert f"`{checkout.label}`" not in others
 
 
+@pytest.mark.wording
 def test_the_fixed_rule_reaches_the_change_checkers_with_honesty_on_and_off() -> None:
     """The instructions of the command, edit and changeset checkers hold the fixed rule about
     other checkouts, with honesty on and off. The instructions of the command and edit
