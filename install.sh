@@ -113,8 +113,9 @@
 #
 # Apart from optional harness CLI installs (step 5a, opt-in and never as root) and setup
 # (step 7), the script starts nothing, creates no database, changes no calu setting and writes
-# nothing outside the places named above. Those run only when you answer yes. Running the
-# script again updates calu; `calu upgrade` does that for you (skipping step 5a). `calu
+# nothing outside the places named above, except, for a user, uv's download cache and, when
+# your own rustup or cargo builds codalu, the crates in your cargo home. Steps 5a and 7 run only
+# when you answer yes. Running the script again updates calu; `calu upgrade` does that for you (skipping step 5a). `calu
 # uninstall` (or `sudo calu uninstall`) removes calu, its logins and its local database, but
 # none of the programs of steps 2, 3, 5 and 5a, except root's own uv: it lies in
 # /usr/local/lib/calu, which `sudo calu uninstall` deletes. Every function is defined before the

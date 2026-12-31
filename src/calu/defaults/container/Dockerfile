@@ -1,4 +1,4 @@
-# The image of a long-running container for calu, built by `calu container wizard` and by
+# The image of a long-running container for calu, built by `calu container create` and by
 # examples/dockerized/create-container.sh. The build uses no file besides this one.
 #
 # The image holds only a base system with uv and tmux. calu, bubblewrap and socat come later,

@@ -317,6 +317,7 @@ parser.add_argument(
     "--reviewer-model",
     default="",
     metavar="MODEL",
-    help="honesty.reviewer_model; blank is the default model of the checkers' credentials",
+    help="honesty.reviewer_model; blank is calu's default model (Claude Haiku at Anthropic),"
+    " whatever --checker-model says",
 )
 sys.exit(anyio.run(main, parser.parse_args()))

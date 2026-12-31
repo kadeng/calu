@@ -39,8 +39,9 @@ usage: codalu serve
        codalu duck_types ROOT
        codalu parse-check [options] PATH...
 
-parse-check parses every .py, .pyi, .ts, .tsx, .mts, .cts, .js, .jsx, .mjs, .cjs, .rs, .kt and .kts file
-below the paths and prints a summary per language.
+parse-check parses every .py, .pyi, .ts, .tsx, .mts, .cts, .js, .jsx, .mjs, .cjs, .rs, .kt, .kts,
+.java and .cs file and every C, C++ and CUDA source or header below the paths,
+and prints a summary per language.
 
 options:
   --no-ignore      also read hidden files and files that .gitignore excludes

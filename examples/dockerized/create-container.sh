@@ -13,7 +13,7 @@
 #   1. clones the repository into the path on the host, with your own git and credentials;
 #      an existing checkout of the same repository there is used as it is
 #   2. builds calu's image from src/calu/defaults/container/Dockerfile of this checkout. It is
-#      the image that `calu container wizard` builds: Ubuntu 24.04 with uv and tmux, nothing
+#      the image that `calu container create` builds: Ubuntu 24.04 with uv and tmux, nothing
 #      of calu or Claude Code. The script sends the Dockerfile to `docker build -` on
 #      standard input.
 #   3. creates the container, started with --restart unless-stopped, so it runs until you
@@ -35,7 +35,8 @@
 # so that Claude Code can run as USER and calu as root. Without it everything runs as root.
 #
 # It changes nothing on the host beyond the checkout, the parent directories it creates for
-# the checkout, the image, the container and its volume. Remove them with:
+# the checkout, the image, the container and its volume. Remove the container and its volume
+# with the following; the checkout and the image stay:
 # docker rm -f NAME; docker volume rm NAME-home
 
 set -euo pipefail
@@ -111,7 +112,7 @@ else
     git clone -- "$repo" "$path"
 fi
 
-# 2. The image. Its tags match the ones `calu container wizard` gives the same builds.
+# 2. The image. Its tags match the ones `calu container create` gives the same builds.
 [ -f "$dockerfile" ] || die "$dockerfile is missing; run this script from a calu checkout"
 if [ -n "$user" ]; then
     image="calu-container:$user-$(id -u)-$(id -g)"

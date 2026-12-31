@@ -11,8 +11,8 @@
 #                             calu uses the system's `clangd` instead. For x86_64 only
 #
 # `install.sh` runs this for an installation, with calu's package as the place. For the tests in
-# a checkout use ~/.cache/calu-type-checkers, where they look unless CALU_TYPE_CHECKERS names
-# another directory. `ty`, for Python, comes with calu's Python packages.
+# a checkout use ~/.cache/calu-type-checkers, where they look. Only codalu's own tests
+# (lib/codalu/tests) look in another directory when CALU_TYPE_CHECKERS names it. `ty`, for Python, comes with calu's Python packages.
 #
 # Side effects: downloads the versions below from registry.npmjs.org and github.com, compares
 # them with the SHA-256 written here, and replaces these entries in DIR. Runs none of the

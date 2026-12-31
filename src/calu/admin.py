@@ -904,7 +904,8 @@ RULE_FILE_HEADER = """\
 # A comment block directly above a pattern (no blank line between them) becomes that pattern's
 # comment; this header is dropped, because a blank line follows it. Patterns are matched with
 # `re.search`, so anchor them with ^ and $. The order of the lines is the order of the rules.
-# Saving an empty file removes every rule of this list in this scope.
+# Saving an empty file removes every enabled rule of this list in this scope. Disabled rules
+# are not shown here and stay.
 """
 """Header of the file that `calu rules edit` opens; `parse_rule_file` drops it."""
 

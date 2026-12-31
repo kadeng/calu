@@ -14,7 +14,9 @@ requester, as `calu start` does:
     3. `shutdown` to each session; the server is stopped
 
 It prints each answer and what the database holds. The database is dropped at the end; an
-interrupted run leaves it behind (see `scripts/manual/smoke_session.py`).
+interrupted run leaves it behind (see `scripts/manual/smoke_session.py`). One change stays:
+`setup` gives the role `calu_admin`, which belongs to the whole test server, a new generated
+password, so an earlier password of that role stops working.
 
 Needs: `docker compose up -d caludb --wait`, a logged-in `claude` (or `ANTHROPIC_API_KEY`),
 and two throwaway directories: the commands Claude runs are not isolated.

@@ -45,8 +45,9 @@ interface has the same settings as a form (`calu web`, "Settings"). A running se
 change at its next step; what Claude Code reads when it starts -- its model, effort and
 permission mode -- applies to the next session.
 
-This file is generated from the docstrings in `src/calu/config.py`; change them there, not
-here.
+This file is generated from the docstrings of the configuration models in
+`src/calu/config.py`, `src/calu/configbase.py` and `src/calu/harness/adapters/*/config.py`;
+change them there, not here.
 """
 """What the generated file starts with, before the tables."""
 

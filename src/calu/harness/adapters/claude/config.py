@@ -347,14 +347,16 @@ class ClaudeConfig(AgentConfig):
     decisions with links and line numbers, for a pair programmer.
 
     The instruction is appended to the system prompt at the start of a session. A change
-    during a run reaches Claude at once, as a message of calu's own. A change back to
-    "default" sends a message that revokes the earlier instruction."""
+    during a run reaches Claude with its next checked tool call, as a note of calu's own; an
+    idle session gets it when it works again. After a change back to "default" the note
+    revokes the earlier instruction."""
     # The decision: agent/records/PLAN.md D178.
     setting_sources: list[str] = Field(default_factory=lambda: ["user", "project", "local"])
     """Which of Claude Code's own settings files it reads ("user", "project", "local"). All of
     them by default, as a plain `claude` does: calu wraps Claude Code and leaves how it loads
     its configuration, skills, MCP servers, plugins and auth alone. A narrower list is
-    possible; the start-up warning then names what it leaves out. calu's `--settings`
+    possible; the start-up warning then names what it leaves out of "user" and "local".
+    Leaving out "project" gives no warning. calu's `--settings`
     document has precedence over them for the sandbox either way; a sandbox entry of these
     files that goes beyond calu's own configuration keeps a session from starting
     (`claude.sandbox.fail_if_unavailable`). When that setting is off, a start-up warning
