@@ -12,9 +12,9 @@ The setting `unsupervised` says what happens to them. The two kinds are:
 The command checker judges such a call, also an Agent call, which otherwise needs no check. A
 write by an edit tool goes to the checkers of edits instead. The checker's explicit ALLOW,
 DENY or ESCALATE decides. No checker judges the call before it runs when the rules decide it,
-with `auto_escalate.unchecked`, or, for an edit tool, with `changes.check_edits` "after". The
-gate turns a PASS, from a checker, from the rules or because no checker ran, into what the
-setting of the kind says (`calu.gate.StepGate._auto_escalate`):
+or, for an edit tool, with `changes.check_edits` "after". The gate turns a PASS, from a checker,
+from the rules or because no checker ran, into what the setting of the kind says
+(`calu.gate.StepGate._auto_escalate`). With `auto_escalate.unchecked` the setting does not apply:
 
     escalate (default)  ESCALATE: a person decides
     deny                DENY

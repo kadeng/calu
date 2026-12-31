@@ -30,6 +30,8 @@ the file they write. Any other tool has the path-like arguments it names (`named
 parts: a match of the read deny list makes the call ask, and so does a match of the write deny
 list when the tool's name says it writes (D166). A tool without such an argument is not affected.
 
+The gate applies none of this with `auto_escalate.unchecked` (`calu.gate`).
+
 Built-in rules ask the human before the lists are consulted, and the lists cannot remove them.
 All apply by default. The switches are fields of `built_in_rules`:
 

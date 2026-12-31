@@ -149,14 +149,15 @@ export interface AssistantThinking {
  * well, the training review (labelling the checker's decision) comes first, then the
  * escalation (running the step).
  *
- * `unchecked` is the other end (requirement 53, PLAN D299): no checker runs at all.
+ * `unchecked` is the other end (requirements 53 and 173, PLAN D408): calu adds no check of
+ * its own, and only the checks of the coding agent count.
  *
  * - A step that a checker would judge passes to Claude Code's own decision (its permission
  *   mode and its sandbox).
- * - calu's rules still apply: the rule lists, the built-in rules, the tool policy, the rule
- *   for generated files, and questions to the user.
- * - A tool call that starts work calu does not supervise gets the outcome of the
- *   `unsupervised` settings: by default a person decides.
+ * - calu's rules do not apply either: the rule lists, the built-in rules, `tool_routes`, the
+ *   settings `unsupervised`, the rule for generated files, the alarm about a clock that went
+ *   back, and the watch of the decoy files.
+ * - The agent's questions still reach the user, and `worktrees` off still refuses worktrees.
  * - Nothing is judged after a step either: no review of what a command wrote, no review of
  *   a subagent's task or result, no honesty check, and `honesty.mode` "enforce" stops
  *   nothing.
@@ -177,9 +178,8 @@ export interface AutoEscalate {
    */
   subagents?: boolean;
   /**
-   * No checker runs: a step the rules do not stop passes to Claude Code's own decision; an
-   * agent without an approval of its own runs it. calu's rule lists and built-in rules still
-   * apply.
+   * Only the coding agent's own checks count: no checker runs, and calu's rule lists and
+   * built-in rules do not apply. An agent without an approval of its own runs every step.
    */
   unchecked?: boolean;
 }
@@ -213,9 +213,8 @@ export interface AutoEscalateSetParams {
    */
   subagents?: boolean;
   /**
-   * No checker runs: a step the rules do not stop passes to Claude Code's own decision; an
-   * agent without an approval of its own runs it. calu's rule lists and built-in rules still
-   * apply.
+   * Only the coding agent's own checks count: no checker runs, and calu's rule lists and
+   * built-in rules do not apply. An agent without an approval of its own runs every step.
    */
   unchecked?: boolean;
 }

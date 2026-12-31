@@ -134,7 +134,7 @@ async def _decoys_not_placed(session: Session, problems: list[str]) -> None:
 
     Something at a decoy's place that calu cannot replace may be an agent's work. While
     the escalation is open, Claude's further checked steps wait (`EscalationDesk.ask`);
-    "deny" interrupts Claude's turn.
+    "deny" interrupts Claude's turn. With `auto_escalate.unchecked` nobody is asked.
 
     Side effects: opens an escalation; may interrupt the turn. The interrupt also forgets
     the steps counted for open escalations, wakes the held calls and cancels the pending
@@ -145,7 +145,7 @@ async def _decoys_not_placed(session: Session, problems: list[str]) -> None:
         problems: What `Decoys.plant` could not write, one sentence per file.
     """
     decoys = session.decoys
-    if decoys is None:
+    if decoys is None or session.config.auto_escalate.unchecked:
         return
     try:
         write_tool, write_input = session._harness.tools.whole_file(str(decoys.paths[0]), "")
@@ -190,7 +190,8 @@ async def _check_decoys(session: Session) -> None:
     with that content. A file in calu's form is kept, any other is written. An entry
     added beside a decoy is not removed, so later checks escalate it again until it is
     gone. The same holds for a decoy folder that cannot be listed: calu does not change its
-    permissions. "deny" interrupts Claude's turn.
+    permissions. "deny" interrupts Claude's turn. With `auto_escalate.unchecked` nothing is
+    compared; the first check after the level changed finds what happened meanwhile.
 
     Reading and writing the decoys never waits longer than `DECOY_READ_S`. A read that
     takes longer is an alarm of its own. From the alarm until calu has written the
@@ -208,7 +209,8 @@ async def _check_decoys(session: Session) -> None:
         session: The session.
     """
     decoys = session.decoys
-    if decoys is None or session._decoy_alarm:
+    unchecked = session.config.auto_escalate.unchecked
+    if decoys is None or session._decoy_alarm or unchecked:
         return
     session._decoy_alarm = True
     try:

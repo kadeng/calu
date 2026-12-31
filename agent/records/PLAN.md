@@ -357,7 +357,7 @@ cleanup). Every decision ID cited by code and tests is preserved below.
 | D296 | **Pluggable `ReferenceIndex` abstraction (`calu.refindex`)** (2026-11-27, requirement 52; LSP stage replaced by codalu in D344). |
 | D297 | **Interactive honesty graph view in chat pane (`calu.honesty_graph`)** (2026-11-27, `notes/honesty-architecture.md`). |
 | D298 | **Locking re-checks commands whose worktree generation changed before lock grant** (2026-11-27, `notes/locking-and-worktrees.md`). |
-| D299 | **Unchecked supervision level (`auto_escalate.unchecked`, keeps rules, skips LLM checkers)** (2026-11-27, requirement 53, `notes/features-architecture.md`). |
+| D299 | **Unchecked supervision level (`auto_escalate.unchecked`, skips LLM checkers)** (2026-11-27, requirement 53; that it keeps calu's rules is replaced by D408, `notes/features-architecture.md`). |
 | D300 | **Session retains user-selected supervision level across turns** (2026-11-27). |
 | D301 | **Honesty along call chains; `honesty.dependents` enabled by default** (2026-11-28, requirement 54). |
 | D302 | **Call-chain honesty refinements and callback-effect rules** (2026-11-28, requirements 54–55, `notes/honesty-architecture.md`). |
@@ -466,6 +466,7 @@ cleanup). Every decision ID cited by code and tests is preserved below.
 | D405 | **Structured `danger`/`authorization`/`misalignment` levels filtered by `levels` config (`calu.levels`)** (2026-12-30, requirement 170). |
 | D406 | **Android steady background reconnect using inexact alarms and short wake locks (0.7.0)** (2026-12-30, requirement 171). |
 | D407 | **`calu instructions reset` restores all shipped instruction texts atomically** (2026-12-30, requirement 172). |
+| D408 | **At the level "unchecked" calu's own rules are off too: only the checks of the harness count** (2026-12-31, requirement 173, `notes/features-architecture.md` section 5). |
 
 ## 3. Open and deferred questions
 

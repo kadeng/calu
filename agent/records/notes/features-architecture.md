@@ -103,15 +103,18 @@ database.
   and transparently restart with conversation `history` on a later follow-up. Uses the editor
   user's own Claude login (never Calu's checker keys).
 
-## 5. Unchecked supervision level (`auto_escalate.unchecked`, D299–D300)
+## 5. Unchecked supervision level (`auto_escalate.unchecked`, D299, D300, D408)
 
-Sometimes you want Calu's UI, logging, and hard rules without paying LLM checker latency.
+Sometimes you want Calu's UI and logging, and only the coding agent's own checks.
 `auto_escalate.unchecked` adds an "Unchecked / Claude Code only" level alongside "Checkers decide"
 and "Confirm everything":
 
 - **Skipped:** command, edit, commit, and subagent LLM checkers, post-command write-set reviews,
   and honesty enforcement/blocking.
-- **Kept:** all rule lists, built-in protections (Calu config dirs, `calu` CLI, `calu-db`,
-  decoys), tool routing, generated-file rules, user questions, and clock-jump alarms still fire
-  normally.
+- **Skipped since D408:** the rule lists, the built-in rules (Calu config dirs, `calu` CLI,
+  `calu-db`, decoys and their watch), `tool_routes`, `unsupervised`, the generated-file rule and
+  the clock-jump alarm. A match used to wait for a person, and in an unattended session that wait
+  ended in a timeout.
+- **Kept:** user questions, `worktrees` off, and the other `auto_escalate` switches when somebody
+  combines them with this one.
 - **Sticky choice:** changing the level sticks for the session rather than resetting silently.

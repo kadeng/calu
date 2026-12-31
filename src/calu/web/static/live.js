@@ -755,9 +755,8 @@
     unchecked = Boolean((settings || {}).unchecked);
     const note = el("level-note");
     note.hidden = !unchecked;
-    note.textContent = "Supervision level: Unchecked. No checker runs, and " +
-      (ownApproval ? "the agent decides by itself." : "the agent has no approval of its own: nobody judges its steps.") +
-      " calu's rules still ask you.";
+    note.textContent = "Supervision level: Unchecked. No checker runs and calu's rules are off. " +
+      (ownApproval ? "The agent decides by itself." : "The agent has no approval of its own: nobody judges its steps.");
     renderHonesty(honesty);
   }
   for (const box of document.querySelectorAll("#supervision input")) {

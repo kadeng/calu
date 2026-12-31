@@ -2,7 +2,7 @@
 
 This file has two parts. Part 1 holds the rulings of the project owner that still bind the work: what
 calu must stay, what it must not become, and why. Part 2 lists every requirement the owner stated
-between 2026-11-09 and 2026-12-30 under its number, because the code, the tests and the records refer
+between 2026-11-09 and 2026-12-31 under its number, because the code, the tests and the records refer
 to "requirement N".
 
 What calu does is described in the [README](../../README.md),
@@ -364,6 +364,7 @@ Text in quotation marks is the owner's own wording. The numbers in parentheses p
 | 170 | Danger, authorization and misalignment | built |
 | 171 | The app reconnects by itself; no notification that nothing waits | built |
 | 172 | `calu instructions reset` | built |
+| 173 | "Unchecked" also switches calu's own rules off: "I want only the built-in checks of the harness we're using" (2026-12-31) | built |
 
 ## Soft goals
 

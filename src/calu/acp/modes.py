@@ -51,8 +51,8 @@ CUSTOM = "custom"
 
 
 UNCHECKED_ABOUT = (
-    "No checker runs: Claude Code decides by itself, and an agent without an approval of its "
-    "own runs every step. calu's rules still ask a human."
+    "No checker runs and calu's rules are off: Claude Code decides by itself, and an agent "
+    "without an approval of its own runs every step."
 )
 """What the level without checkers means, on every harness (`Capabilities.own_approval`)."""
 

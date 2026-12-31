@@ -297,7 +297,7 @@ See [Coding harnesses](DOCUMENTATION.md#coding-harnesses) for the full feature m
 
 Every checker is optional and can be toggled live while a session runs (for example
 `calu checker set edit --disable`). The supervision level **Unchecked** turns off all
-checkers so only Calu's built-in rules and the harness's own approval mode decide.
+checkers and Calu's own rules, so only the harness's own approval mode decides.
 
 | Decision | Effect |
 |---|---|

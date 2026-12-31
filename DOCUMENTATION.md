@@ -691,7 +691,7 @@ This section defines the terms the rest of the document uses, in alphabetical or
 | **Side question** | A question that Claude answers while its running work continues. The question and its answer do not become part of the conversation. |
 | **Step** | One tool call of Claude: a command, an edit, a read, a subagent start, a question. |
 | **Subagent** | An agent that Claude Code's main agent starts for a sub-task. Its steps are checked like the main agent's, and its final result is checked too. |
-| **Supervision level** | A Calu setting that makes commands, edits or subagent results wait for a person even when the checkers approved them: `checkers` (none), `edits`, `writes` (edits and commands), `everything` (also subagent results). One more level, `unchecked`, runs no checker at all. Stored as the four `auto_escalate` switches. |
+| **Supervision level** | A Calu setting that makes commands, edits or subagent results wait for a person even when the checkers approved them: `checkers` (none), `edits`, `writes` (edits and commands), `everything` (also subagent results). One more level, `unchecked`, runs no checker and applies none of Calu's rules. Stored as the four `auto_escalate` switches. |
 | **Trace** | A Markdown file inside the project to which Calu appends a session's steps, redacted, for review with the code ([session traces](#session-traces)). |
 | **Trusted commit** | Code honesty: a commit that a person or Calu certified as honest. |
 | **Turn** | One message of the user and everything Claude does until it stops. |
@@ -1209,10 +1209,10 @@ is independent of Claude Code's permission mode.
 calu config set auto_escalate.edits true      # every edit waits, even an approved one
 calu config set auto_escalate.commands true   # ... and every command, commits included
 calu config set auto_escalate.subagents true  # ... and every subagent's result
-calu config set auto_escalate.unchecked true  # no checker runs at all
+calu config set auto_escalate.unchecked true  # no checker runs, and no rule of Calu's applies
 ```
 
-**The level `unchecked`.** Calu runs no checker. A step that a checker would judge goes to
+**The level `unchecked`.** Only the coding agent's own checks count. Calu runs no checker. A step that a checker would judge goes to
 Claude Code's own decision: its permission mode and its sandbox. Antigravity CLI and Calu's
 own agent have no approval of their own under Calu, so there the step simply runs. Code
 honesty is not enforced at this level either, whatever `honesty.mode` says: no honesty check
@@ -1221,9 +1221,12 @@ and no honesty review runs. The VSCode chat and the full-screen client then show
 "UNJUDGED" instead of "PASS" in every client and in the session's history, because nobody
 judged it.
 
-- Calu's rules still apply: the deny, ask and allow lists, the built-in rules, the tool
-  policy, the rule for generated files, and questions to you. A step they stop still waits
-  for a person.
+- Calu's rules do not apply either: the deny and allow lists, the built-in rules,
+  `tool_routes`, the settings `unsupervised`, the rule for generated files, the alarm about a
+  clock that went back, and the watch of the decoy files. So the agent can also run `calu`
+  itself and read Calu's own files, unless its own permission mode or sandbox stops it.
+- The agent's questions still reach you, and `worktrees` `false` still refuses worktrees.
+- A step that was already waiting for you when you chose the level keeps waiting.
 - Nothing is judged after a step either: not what a command wrote, not a subagent's task or
   result, not code honesty. `honesty.mode` `enforce` stops nothing, and edits leave their
   files unreviewed. `#do-honesty-review` starts no review; "Review now" still does.
@@ -2537,7 +2540,7 @@ rule**; Allow alone never adds one. `calu attach` shows the suggestion as a `/ru
 
 **What a rule cannot do.** It speaks to the checkers, so it does not change a step that is decided
 before they are asked: by your allow and deny lists, or by Calu's built-in rules. The built-in rules
-make these steps ask a person:
+make these steps ask a person, except at the supervision level `unchecked`:
 
 | Setting | The step |
 |---|---|

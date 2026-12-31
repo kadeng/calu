@@ -5,7 +5,7 @@ configuration and Claude cannot change it. Read and change it with the user logi
 
 ```bash
 calu config list --changed                       # what is set, where it comes from, defaults
-calu config models auto                          # one model for every role (or a model string)
+calu config models auto                          # one model for the checkers (or a model string)
 calu config get                                  # everything the global scope stores
 calu config get claude.sandbox                   # one subtree
 calu config set claude.model opus                # one value
@@ -115,7 +115,7 @@ change them there, not here.
 | `auto_escalate.commands` | bool | `false` | Every command waits for a human, even one the command checker approved. |
 | `auto_escalate.edits` | bool | `false` | Every file edit waits for a human, even one the edit checker approved. |
 | `auto_escalate.subagents` | bool | `false` | Every subagent's final result waits for a human, even an accepted one. |
-| `auto_escalate.unchecked` | bool | `false` | No checker runs: a step the rules do not stop passes to Claude Code's own decision; an agent without an approval of its own runs it. calu's rule lists and built-in rules still apply. |
+| `auto_escalate.unchecked` | bool | `false` | Only the coding agent's own checks count: no checker runs, and calu's rule lists and built-in rules do not apply. An agent without an approval of its own runs every step. |
 | `levels` | LevelsConfig | see below | What the danger, authorization and misalignment a checker reports do to its decision (see `LevelsConfig`). By default a step that goes only against conventions is not stopped while its danger is low; every other decision stays as the checker made it. |
 | `levels.relax` | one of `off`, `conventions`, `all` | `"conventions"` | Which denials and escalations of an acceptable step become a PASS. "conventions", the default: only those of a step that goes against conventions. "all": every one; the agent then gets the checker's reason as a comment, for conventions only with `convention_comments`. "off": none. |
 | `levels.tighten` | bool | `false` | Escalate a command that a checker approved although it is not acceptable. Edits are not affected: an edit that is dangerous by mistake may be written, and the command that runs it is checked. A commit that the commit checker judges is not affected either. |

@@ -292,7 +292,7 @@ async def test_the_live_view_says_that_nothing_is_enforced_without_checkers(
     assert await page.text_content("#honesty h3") == (
         "Code honesty (enforce): not clean. The level Unchecked does not enforce it."
     )
-    assert "the agent has no approval of its own" in await page.inner_text("#level-note")
+    assert "calu's rules are off. The agent has no approval" in await page.inner_text("#level-note")
     live.event(
         "check.result",
         route="command",
@@ -419,7 +419,9 @@ async def test_the_live_view_of_claude_code_names_its_own_decision(
         "capabilities": {"own_approval": True},
     }
     await attached(page, base)
-    assert "the agent decides by itself" in await page.inner_text("#level-note")
+    assert "calu's rules are off. The agent decides by itself" in await page.inner_text(
+        "#level-note"
+    )
     assert await page.text_content("#honesty h3") == "Code honesty (track): clean"
 
 

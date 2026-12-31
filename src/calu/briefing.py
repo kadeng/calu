@@ -139,7 +139,7 @@ SETTINGS_HEAD = "[calu's settings now]"
 CHECKERS_ON = "The checkers of tool calls run."
 """The sentence while the checkers run (`auto_escalate.unchecked` false)."""
 
-CHECKERS_OFF = "No checker of tool calls runs{approval}, and calu's rules still apply."
+CHECKERS_OFF = "No checker of tool calls runs{approval}."
 """The sentence while they don't; `approval` names who decides instead, if anybody does."""
 
 EDITS = {

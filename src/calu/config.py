@@ -240,14 +240,15 @@ class AutoEscalate(ConfigModel):
     well, the training review (labelling the checker's decision) comes first, then the
     escalation (running the step).
 
-    `unchecked` is the other end (requirement 53, PLAN D299): no checker runs at all.
+    `unchecked` is the other end (requirements 53 and 173, PLAN D408): calu adds no check of
+    its own, and only the checks of the coding agent count.
 
     - A step that a checker would judge passes to Claude Code's own decision (its permission
       mode and its sandbox).
-    - calu's rules still apply: the rule lists, the built-in rules, the tool policy, the rule
-      for generated files, and questions to the user.
-    - A tool call that starts work calu does not supervise gets the outcome of the
-      `unsupervised` settings: by default a person decides.
+    - calu's rules do not apply either: the rule lists, the built-in rules, `tool_routes`, the
+      settings `unsupervised`, the rule for generated files, the alarm about a clock that went
+      back, and the watch of the decoy files.
+    - The agent's questions still reach the user, and `worktrees` off still refuses worktrees.
     - Nothing is judged after a step either: no review of what a command wrote, no review of
       a subagent's task or result, no honesty check, and `honesty.mode` "enforce" stops
       nothing.
@@ -262,9 +263,8 @@ class AutoEscalate(ConfigModel):
     subagents: bool = False
     """Every subagent's final result waits for a human, even an accepted one."""
     unchecked: bool = False
-    """No checker runs: a step the rules do not stop passes to Claude Code's own decision; an
-    agent without an approval of its own runs it. calu's rule lists and built-in rules still
-    apply."""
+    """Only the coding agent's own checks count: no checker runs, and calu's rule lists and
+    built-in rules do not apply. An agent without an approval of its own runs every step."""
 
 
 class WebConfig(ConfigModel):
@@ -1066,7 +1066,8 @@ class ServeConfig(ConfigModel):
 class BuiltInRulesConfig(ConfigModel):
     """calu's own rules, applied before the allow and deny lists (`calu.checkers.rules`).
 
-    Each one makes a kind of step ask a person, whatever a checker would say. Switched off,
+    Each one makes a kind of step ask a person, whatever a checker would say. None applies
+    with `auto_escalate.unchecked`. Switched off,
     such a step is judged like any other: by the lists, the checkers and Claude Code's auto
     mode. A temporary rule can then tell the checkers to allow it
     (agent/records/notes/features-architecture.md).
@@ -1154,9 +1155,9 @@ class Unsupervised(ConfigModel):
     The command checker judges such a call, an Agent call too; the checkers of edits judge a
     write by an edit tool. A checker's ALLOW, DENY or ESCALATE decides, so a rule of the
     checker's instructions can name such a call. No checker judges it before it runs when the
-    rules decide it, with `auto_escalate.unchecked`, or, for an edit tool, with
-    `changes.check_edits` "after". A PASS, from a checker, from the rules or because no checker
-    ran, gets the outcome that the field of the call's kind sets:
+    rules decide it, or, for an edit tool, with `changes.check_edits` "after". A PASS, from a
+    checker, from the rules or because no checker ran, gets the outcome that the field of the
+    call's kind sets (with `auto_escalate.unchecked` it stays a PASS):
     "escalate" (a person decides), "deny", "allow", or "pass" (Claude Code's own permission
     mode decides).
     """

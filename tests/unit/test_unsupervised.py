@@ -198,27 +198,27 @@ async def test_a_remote_subagent_the_setting_allows_waits_for_an_escalation_that
         tg.cancel_scope.cancel()
 
 
-async def test_a_remote_subagent_the_setting_allows_at_the_unchecked_level_does_not_wait(
+async def test_a_remote_subagent_at_the_unchecked_level_passes_and_does_not_wait(
     tmp_path: Path,
 ) -> None:
-    """No checker runs at this level, so the ALLOW of the setting waits as little as a pass does:
+    """The setting does not apply at this level, so its "deny" stops nothing. The pass waits
     neither for an escalation that opens while it is recorded, nor for one that is open before."""
     config = Config(
-        auto_escalate=AutoEscalate(unchecked=True), unsupervised=Unsupervised(remote="allow")
+        auto_escalate=AutoEscalate(unchecked=True), unsupervised=Unsupervised(remote="deny")
     )
     session, rec, store = make_session(tmp_path, [], config)
     remote = step("Agent", {"prompt": "list the files", "isolation": "remote"}, tmp_path)
     decided = await session.gate.judge(remote, None)
-    assert (decided.decision.decision, decided.source) == (Decision.ALLOW, "unchecked")
+    assert (decided.decision.decision, decided.source) == (Decision.PASS, "unchecked")
 
-    racing_store(session, store, bash("git push", "t9", tmp_path, agent_id="agent-a"), "allow")
+    racing_store(session, store, bash("git push", "t9", tmp_path, agent_id="agent-a"))
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         with anyio.fail_after(5):
-            assert (await session.pre_tool_use(remote)).verdict is Verdict.ALLOW
+            assert (await session.pre_tool_use(remote)).verdict is Verdict.PASS
             assert session.desk.holding(), "the escalation of the other step is being opened"
             again = remote.model_copy(update={"tool_use_id": "t2"})
-            assert (await session.pre_tool_use(again)).verdict is Verdict.ALLOW
+            assert (await session.pre_tool_use(again)).verdict is Verdict.PASS
         assert not rec.of(StepHeld)
         await session.stop()
         tg.cancel_scope.cancel()

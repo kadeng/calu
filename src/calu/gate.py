@@ -13,7 +13,7 @@ answer Claude Code. `Session.pre_tool_use` is the sequence around it:
                          ▼
     StepGate.judge, inside one budget of `GATE_BUDGET_S`:
 
-    rules (allow/deny lists) in a worker thread
+    rules (allow/deny lists) in a worker thread, not with `auto_escalate.unchecked`
     a rule of the agent's own forbids the call
       (`Step.forbidden`)                        -> DENY (source "policy")
     a backward clock jump nobody has seen       -> ESCALATE (source "clock")
@@ -27,6 +27,8 @@ answer Claude Code. `Session.pre_tool_use` is the sequence around it:
     `auto_escalate.unchecked`, or an edit with
       `changes.check_edits` "after"             -> PASS     (source "unchecked"), unless
                                                    `_auto_escalate` changes it
+      (with `auto_escalate.unchecked` the lines above for the clock, the deny lists and a
+      tool policy of DENY or ESCALATE do not apply: only the agent's own checks count)
     ── from here on the step needs a check: it waits while an escalation is open (`Hold.hold`) ──
     Bash, every part allow-listed, and not
       (`honesty.mode` "enforce" with a state
@@ -1266,13 +1268,14 @@ class StepGate:
         the command checker instead of running unchecked. A PASS for it gets the outcome of
         the setting `unsupervised` (`_auto_escalate`).
 
-        With `auto_escalate.unchecked`, no checker runs and no honesty state is computed. A
-        step that the rules and the tool policy do not stop passes with the source
-        "unchecked", without waiting behind an open escalation. The categories of
-        `auto_escalate` and the rule for generated files still turn that pass into an
-        escalation. With `changes.check_edits` "after" an edit of the edit tools is treated
-        the same way, with the reason `CHECKED_AFTER_REASON`: the session's checkers judge
-        it after the write.
+        With `auto_escalate.unchecked`, calu adds no check of its own: no checker runs, no
+        honesty state is computed, the rules are not evaluated, and the clock alarm, the
+        setting `tool_routes`, the setting `unsupervised` and the rule for generated files do
+        not apply. A step that would need a check passes with the source "unchecked", without
+        waiting behind an open escalation. Only the categories of `auto_escalate` still turn
+        that pass into an escalation. With `changes.check_edits` "after" an edit of the edit
+        tools passes with the same source and the reason `CHECKED_AFTER_REASON`: the session's
+        checkers judge it after the write. For such an edit everything else still applies.
 
         With the setting `worktrees` off, a call that would make a git worktree
         (`ToolCall.makes_worktree`) is denied with `WORKTREES_OFF` before the rules' deny
@@ -1292,12 +1295,22 @@ class StepGate:
             call. Checker failures already yield ESCALATE decisions.
         """
         call = step.call
-        route = self._policy().route_call(call)
-        # In a worker thread: the rules list files (git, a directory walk for `grep -r`, glob
-        # expansion; D146-D149). On a large tree that takes up to about a second, and it would
-        # otherwise stop the stream and the heartbeat of every client meanwhile (D151).
-        outcome = await anyio.to_thread.run_sync(self._rules().evaluate, step)
-        rules = _rules_outcome(step, outcome)
+        # Read once: the level can change while the step is judged.
+        agent_only = self._config().auto_escalate.unchecked
+        if agent_only:
+            # Only the agent's own checks count (requirement 173).
+            route = ToolPolicy().route_call(call)
+            if route is Route.ESCALATE:
+                route = Route.COMMAND
+            outcome = RuleOutcome()
+            rules = None
+        else:
+            route = self._policy().route_call(call)
+            # In a worker thread: the rules list files (git, a directory walk for `grep -r`, glob
+            # expansion; D146-D149). On a large tree that takes up to about a second, and it would
+            # otherwise stop the stream and the heartbeat of every client meanwhile (D151).
+            outcome = await anyio.to_thread.run_sync(self._rules().evaluate, step)
+            rules = _rules_outcome(step, outcome)
         label = label_for_unchecked(step.tool_name, step.tool_input)
         if step.forbidden:
             return Decided(
@@ -1308,7 +1321,7 @@ class StepGate:
                 source="policy",
                 rules=rules,
             )
-        alarm = self._clock_alarm()
+        alarm = None if agent_only else self._clock_alarm()
         if alarm is not None:
             # A backward clock jump makes the attribution of file changes unreliable (D32), so a
             # human decides before anything else runs. The alarm stays until a human has
@@ -1361,6 +1374,7 @@ class StepGate:
             route is Route.ALLOW
             and call.kind in (ToolKind.READ, ToolKind.SEARCH)
             and not outcome.allowed
+            and not agent_only
         ):
             route = Route.COMMAND  # a read outside the read allowlist: the command checker decides
         if (
@@ -1392,23 +1406,20 @@ class StepGate:
             # checkers and with `changes.check_edits` "after", which return just below.
             await self._emit_edit_diff(step)
         after = route is Route.EDIT and self._config().changes.check_edits == "after"
-        if (self._config().auto_escalate.unchecked or after) and route not in (
+        if (agent_only or after) and route not in (
             Route.ALLOW,
             Route.DENY,
             Route.ESCALATE,
         ):
-            # No checker runs (requirement 53): the rules and the tool policy above had their
-            # say, and the step passes to Claude Code's own decision. It does not wait behind
-            # an open escalation. `_auto_escalate` still applies the categories that always
-            # wait for a human, and the rule for generated files.
+            # No checker runs (requirement 53): the step passes to Claude Code's own decision.
+            # It does not wait behind an open escalation. `_auto_escalate` still applies the
+            # categories that always wait for a human.
             # With `changes.check_edits` "after" the same holds for an edit before its write:
             # the session checks it after the tool result
             # (`calu.session.found_changes._check_tool_edit`).
             unchecked = CheckDecision(
                 decision=Decision.PASS,
-                reason=self._unchecked_reason()
-                if self._config().auto_escalate.unchecked
-                else CHECKED_AFTER_REASON,
+                reason=self._unchecked_reason() if agent_only else CHECKED_AFTER_REASON,
                 step_summary=label,
             )
             return self._auto_escalate(
@@ -1417,7 +1428,7 @@ class StepGate:
                     decision=unchecked,
                     source="unchecked",
                     rules=rules,
-                    judged=not self._config().auto_escalate.unchecked,
+                    judged=not agent_only,
                 ),
                 "",
                 step,
@@ -1985,6 +1996,9 @@ class StepGate:
         or because of the auto-escalation; the case of the cut narration no longer applies to
         it.
 
+        With `auto_escalate.unchecked`, the setting `unsupervised` and the rule for generated
+        files do not apply: they are checks of calu's own.
+
         Args:
             decided: The decision of the checker or of the rules.
             held: What still held this step when its hold ran out, as `EscalationDesk.holding`
@@ -2002,7 +2016,8 @@ class StepGate:
             decided.decision = _held_out(decided.decision, decided.source, held)
             decided.source = "held"
             return decided
-        kind = self._unsupervised_kind(step) if step is not None else None
+        auto = self._config().auto_escalate
+        kind = self._unsupervised_kind(step) if step is not None and not auto.unchecked else None
         if kind is not None and decided.decision.decision is Decision.PASS:
             # Nobody decided about work calu will not see: the setting does (`calu.unsupervised`).
             outcome = getattr(self._config().unsupervised, kind)
@@ -2020,7 +2035,6 @@ class StepGate:
                     return decided
                 if decided.source != "unchecked":
                     decided.source = "unsupervised"
-        auto = self._config().auto_escalate
         route, source = decided.route, decided.source
         if (
             step is not None
@@ -2045,7 +2059,7 @@ class StepGate:
             )
             decided.source = "auto"
             return decided
-        generated = self._generated_edit(step) if step is not None else ""
+        generated = self._generated_edit(step) if step is not None and not auto.unchecked else ""
         if generated and decided.decision.decision.approves:
             decided.decision = CheckDecision(
                 decision=Decision.ESCALATE,
@@ -2311,8 +2325,8 @@ class StepGate:
         A path pattern is matched against the path relative to the file's checkout
         (`_own_path`). A content pattern is matched against the file as it is. For a Write it
         is also matched against the content it writes. The check applies in every
-        `honesty.mode`: generated files are left out of the honesty checks, and hand edits of
-        them must not go unseen.
+        `honesty.mode`, but not with `auto_escalate.unchecked` (`_auto_escalate`): generated
+        files are left out of the honesty checks, and hand edits of them must not go unseen.
 
         Args:
             step: The tool call.

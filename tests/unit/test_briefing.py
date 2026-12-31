@@ -105,6 +105,7 @@ def test_the_settings_note_says_what_holds_now() -> None:
     assert "appeal" not in settings_note(Config(honesty=without), CLAUDE)
     unchecked = settings_note(Config(auto_escalate=AutoEscalate(unchecked=True)), CLAUDE)
     assert "No checker of tool calls runs" in unchecked and "Edit and Write" not in unchecked
+    assert "rules" not in unchecked
     assert "Git worktrees are allowed" in default
     off = settings_note(Config(worktrees=False), CLAUDE)
     assert "Git worktrees are switched off" in off and "allowed" not in off
