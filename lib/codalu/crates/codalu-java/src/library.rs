@@ -9,22 +9,27 @@
 //! A name is only looked up here if it leads to nothing in the indexed files, and for a call
 //! with a receiver only if the receiver has a library type. A name should be listed only if every
 //! method of that name in the common packages agrees, as far as the table can say it. Not every
-//! entry keeps to that: `peek`, `max` and `min` are listed as the methods of a stream, although
-//! the `peek` of a queue returns an item and `Math.max` a number.
+//! entry keeps to that: `max` and `min` are listed as the methods of a stream, although
+//! `Math.max` returns a number. The type that a method is called on tells the `peek` of a
+//! stream from that of a queue.
+//!
+//! The operators `&`, `|`, `^`, `~` and the signs are listed like methods of their left or only
+//! operand, because their result depends on its type.
 
 use codalu_core::LibraryCall;
 
 /// Type that is not known.
 const OPEN: &str = "?";
 
-/// Look up a method.
+/// Look up a method or operator.
 ///
 /// Args:
-/// - `name`: Bare method name.
+/// - `on`: Resolved type it is called on, or `?`.
+/// - `name`: Bare method name, or the operator.
 ///
 /// Returns:
 /// Its [`LibraryCall`], or `None` for a method that is not listed.
-pub fn call(name: &str) -> Option<LibraryCall> {
+pub fn call(on: &str, name: &str) -> Option<LibraryCall> {
     let item = Some("$item");
     let open = Some(OPEN);
     let (parameter, returns) = match name {
@@ -37,6 +42,7 @@ pub fn call(name: &str) -> Option<LibraryCall> {
         "mapToInt" => (item, "library.List[int]"),
         "mapToLong" => (item, "library.List[long]"),
         "mapToDouble" => (item, "library.List[double]"),
+        "peek" if !is_stream(on) => (item, "$item"),
         "filter" | "peek" | "takeWhile" | "dropWhile" | "sorted" => (item, "$subject"),
         "max" | "min" => (item, "library.List[$item]"),
         "stream" | "parallelStream" | "iterator" | "listIterator" | "distinct" | "limit"
@@ -56,6 +62,8 @@ pub fn call(name: &str) -> Option<LibraryCall> {
         "asList" | "singletonList" | "singleton" => (None, "library.List[$elements]"),
         "requireNonNull" => (None, "$argument"),
         "requireNonNullElse" => (None, "$elements"),
+        "&" | "|" | "^" => (None, promoted(on, true)),
+        "+" | "-" | "~" => (None, promoted(on, false)),
         // Text and numbers.
         "trim" | "strip" | "substring" | "toLowerCase" | "toUpperCase" | "toString"
         | "getSimpleName" | "repeat" | "getMessage" => (None, "String"),
@@ -78,6 +86,45 @@ pub fn call(name: &str) -> Option<LibraryCall> {
         parameter,
         returns,
     })
+}
+
+/// Check whether a type can be a stream.
+///
+/// Args:
+/// - `on`: Resolved type, or `?`.
+///
+/// Returns:
+/// True for `Stream`, `IntStream` and the like, and for the container of unknown class that the
+/// table's own methods return, such as `stream`.
+fn is_stream(on: &str) -> bool {
+    let name = on.split('[').next().unwrap_or(on);
+    name == "library.List" || name.ends_with("Stream")
+}
+
+/// Find the type of an operator's result by Java's numeric promotion.
+///
+/// Args:
+/// - `on`: Resolved type of the left or only operand, or `?`.
+/// - `has_right`: True for an operator with a right operand.
+///
+/// Returns:
+/// The type with the words of [`LibraryCall`]. Types shorter than `int` become `int`. With a
+/// right operand its type is a second possibility then. `?` for a type that is not listed.
+fn promoted(on: &str, has_right: bool) -> &'static str {
+    match on.strip_prefix("java.lang.").unwrap_or(on) {
+        "byte" | "short" | "char" | "int" | "Byte" | "Short" | "Character" | "Integer" => {
+            if has_right {
+                "int|$argument"
+            } else {
+                "int"
+            }
+        }
+        "long" | "Long" => "long",
+        "float" | "Float" => "float",
+        "double" | "Double" => "double",
+        "boolean" | "Boolean" => "boolean",
+        _ => OPEN,
+    }
 }
 
 /// Look up a field.

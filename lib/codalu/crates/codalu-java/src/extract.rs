@@ -38,7 +38,7 @@ pub fn extract(text: &str) -> Facts {
                 generated: BTreeMap::new(),
                 literals: BTreeMap::new(),
                 library: library::call,
-                library_property: library::property,
+                library_property: |_, name| library::property(name),
                 function_type: |name, _| library::function_type(name).map(str::to_owned),
                 implicit_package: library::implicit_package,
                 supertypes: library::supertypes,

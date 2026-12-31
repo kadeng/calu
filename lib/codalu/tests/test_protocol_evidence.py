@@ -126,6 +126,16 @@ class ProtocolEvidence(Scenario):
         self.assertEqual(conflict_unit(r.diff, missing), "shapes.Circle")
         self.assertIn((CIRCLE, DRAWABLE), r.obligations(old=True))
 
+    def test_a_nested_class_that_overrides_one_is_not_missing(self):
+        """``Order.Meta`` and the ``Meta`` of a mixin are members; no row names one as missing."""
+        r = self.compare_scenario("python/overridden_nested_class", ["base.Base.Meta"])
+        before = {("models.Order.Meta", "base.Base.Meta"), ("base.Mixin.Meta", "base.Base.Meta")}
+        added = {("models.Row.Meta", "base.Base.Meta"), ("models.Row.Meta", "models.Order.Meta")}
+        for old, pairs in ((True, before), (False, before | added)):
+            rows = r.bindings[old]["obligations"]
+            self.assertEqual({(o["implementation"], o["declaration"]) for o in rows}, pairs)
+            self.assertEqual([o for o in rows if "unresolved_member" in o], [])
+
     def test_prose_and_oracle_verdicts(self):
         """Structural matches surface for an LLM oracle and respect bound/excluded verdicts."""
         r = self.compare_scenario("python/prose_and_oracle_verdicts", [CIRCLE])

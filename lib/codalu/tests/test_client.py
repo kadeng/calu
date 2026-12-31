@@ -26,6 +26,36 @@ sys.path.insert(0, str(ROOT / "python"))
 import codalu  # ruff: ignore[module-import-not-at-top-of-file]
 
 
+class Comparisons(unittest.TestCase):
+    """What ``compare_observations`` asks, with a worker that is played."""
+
+    def test_every_request_has_the_callers_parameters(self):
+        """The type checkers are named for a setter ``#2`` as for the getter before it."""
+        checkers = {"python": {"kind": "ty", "program": "ty"}}
+        site = {"owner": "m.f", "line": 3, "end_line": 3, "kind": "write", "view": "v"}
+        site |= {"target": "m.A.x#2", "answer": "reaches", "review": True}
+
+        def call(method, targets=(), type_oracles=None, **_):
+            """Settle the setter's use only for a request that names the type checkers.
+
+            Args:
+                method: The worker's method; not looked at.
+                targets: The queried units.
+                type_oracles: The type checkers of the request.
+                **_: Further parameters; not looked at.
+
+            Returns:
+                A reply of ``impact`` with one site or none.
+            """
+            settled = targets == ["m.A.x#2"] and type_oracles == checkers
+            return {"obligations": [], "sites": [site] if settled else []}
+
+        worker = types.SimpleNamespace(call=call)
+        row = {"view": "v", "owner": "m.f", "target": "m.A.x", "line": 3}
+        found = codalu.compare_observations(worker, "v", [row], type_oracles=checkers)
+        self.assertEqual(list(found), [(row, "reaches")])
+
+
 class ClientTests(unittest.TestCase):
     """Each test owns its worker and temporary checkout."""
 

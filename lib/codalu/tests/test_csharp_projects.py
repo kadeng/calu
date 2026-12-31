@@ -232,6 +232,22 @@ class Calls(JvmScenario):
                 others.append(unclear)
             self.assert_uses(review, target, reaches=own, ruled_out=" ".join(others))
 
+    def test_inherited_overloads(self):
+        """An inherited overload with other parameter types stays until ``new`` hides it."""
+        first, second, third = [f"Shop.MakersCs.{n}.Run" for n in ("First", "Second", "Third")]
+        review = self.compare_scenario("csharp/inherited_overloads", [first, second, third])
+        both = ["Uses.Inherited", "Uses.Own"]
+        for old, reached in ((True, (first, second)), (False, (second, third))):
+            for target in (first, second, third):
+                is_reached = target in reached
+                with self.subTest(target=target, old=old):
+                    for answer, is_expected in (
+                        ("reaches", is_reached),
+                        ("ruled_out", not is_reached),
+                    ):
+                        found = self.uses(review, target, answer, old=old)
+                        self.assertEqual(found, both if is_expected else [])
+
     def test_type_arguments(self):
         """Methods can differ in the number of their type parameters alone."""
         find = "App.PrinterCs.Printer.Find"
@@ -316,6 +332,172 @@ class Statements(JvmScenario):
         self.assert_uses(review, shelf, reaches="Uses.Looped")
         # Nothing at a conversion says that it runs. The method owes the language's contract.
         self.assertIn((f"{store}.op_Implicit", "convention.conversion"), review.obligations())
+
+
+class Places(JvmScenario):
+    """Find the type and the uses of a value by the place it stands at.
+
+    ``Crate`` has the members of ``Store``, so a type that is mixed up shows as ``ruled_out``.
+    """
+
+    def test_switch_expressions(self):
+        """``new(1)`` in an arm builds what the switch is given to, and not the method's result."""
+        targets = ["Shop.StoreCs.Store.constructor#2", "Shop.StoreCs.Crate.constructor#2"]
+        review = self.compare_scenario("csharp/value_places", targets)
+        of_store = "Switches.Local Switches.Local Switches.Other Switches.Other Switches.Returned"
+        # A class that is named as a value can be built there.
+        arguments = "Mentions.Arguments Mentions.Arguments Mentions.Arguments"
+        as_value = f"Mentions.Array Mentions.Checked {arguments}"
+        self.assert_uses(
+            review,
+            targets[0],
+            reaches=f"{of_store} {as_value}",
+            unknown="Switches.Unclear",
+            ruled_out="Shop.SwitchesCs",
+        )
+        self.assert_uses(
+            review,
+            targets[1],
+            reaches="Mentions.Arguments Switches.Crates",
+            unknown="Switches.Unclear",
+        )
+
+    def test_comments(self):
+        """A comment before a value or between parts neither hides nor moves anything."""
+        names = ["Comments.Count", "Box.Open", "Box#2.Open"]
+        targets = [f"Shop.CommentsCs.{name}" for name in names]
+        saves = ["Shop.StoreCs.Store.Save", "Shop.StoreCs.Crate.Save"]
+        review = self.compare_scenario("csharp/value_places", [*targets, *saves])
+        self.assert_uses(
+            review,
+            targets[0],
+            reaches="Comments.Arrow Comments.Labeled Comments.Line Comments.Returned",
+        )
+        lines = {}
+        for target in targets[1:]:
+            self.assert_uses(
+                review, target, reaches="Comments.Generic", ruled_out="Comments.Generic"
+            )
+            (site,) = review.sites(target, answer="reaches")
+            lines[target] = site["line"]
+        self.assertLess(lines[targets[1]], lines[targets[2]])
+        crate, store = [review.sites(t, answer="reaches", path="Comments.cs") for t in saves[::-1]]
+        self.assertEqual([s["line"] + 1 for s in crate], [s["line"] for s in store])
+
+    def test_list_patterns(self):
+        """A variable in ``[var first, ..]`` is an item, and one for the whole list or slice isn't.
+
+        The items of an own class are what its indexer gives.
+        """
+        store, crate = "Shop.StoreCs.Store.Save", "Shop.StoreCs.Crate.Save"
+        review = self.compare_scenario("csharp/value_places", [store, crate])
+        of_store = ["OnList", "OnArray", "OnArray", "OnArray", "OnNested"]
+        of_crate = ["OnList", "OnShelf"]
+        for target, own, others in ((store, of_store, of_crate), (crate, of_crate, of_store)):
+            for answer, owners in (("reaches", own), ("ruled_out", others), ("unknown", [])):
+                with self.subTest(target=target, answer=answer):
+                    self.assertEqual(
+                        self.uses(review, target, answer, old=False, path="Patterns.cs"),
+                        sorted(f"Patterns.{owner}" for owner in owners),
+                    )
+
+    def test_extension_properties(self):
+        """A setter in an ``extension`` block extends the type and knows the receiver's name."""
+        level = "Shop.ExtensionsCs.Extensions.Level"
+        store, crate = "Shop.StoreCs.Store.Save", "Shop.StoreCs.Crate.Save"
+        targets = [level, f"{level}#2", f"{level}#3", f"{level}#4", store, crate]
+        review = self.compare_scenario("csharp/value_places", targets)
+        self.assert_uses(review, targets[0], reaches="Levels.Read")
+        self.assert_uses(review, targets[1], reaches="Levels.Write", ruled_out="Levels.WriteCrate")
+        self.assert_uses(review, targets[2], ruled_out="Levels.Read")
+        self.assert_uses(review, targets[3], reaches="Levels.WriteCrate", ruled_out="Levels.Write")
+        of_store = ["Extensions.Level", "Extensions.Level#2"]
+        of_crate = ["Extensions.Level#3", "Extensions.Level#4"]
+        for target, own, others in ((store, of_store, of_crate), (crate, of_crate, of_store)):
+            for answer, owners in (("reaches", own), ("ruled_out", others), ("unknown", [])):
+                found = self.uses(review, target, answer, old=False, path="Extensions.cs")
+                with self.subTest(target=target, answer=answer):
+                    self.assertEqual(found, owners)
+
+    def test_library_types(self):
+        """Exceptions have all their base classes, and ``Take`` and ``Message`` depend on the type.
+
+        ``Take`` of a ``BlockingCollection`` gives one item and that of a list several. On an
+        unknown type it can be either. The ``Message`` of an exception is a text, and that of an
+        unread library can be anything.
+        """
+        read, count = [f"Shop.LibraryCs.{n}Failure.Message" for n in ("Read", "Count")]
+        tell = "Shop.LibraryCs.Library.Tell"
+        store, crate = "Shop.StoreCs.Store.Save", "Shop.StoreCs.Crate.Save"
+        targets = [read, count, tell, f"{tell}#2", f"{tell}#3", store, crate]
+        review = self.compare_scenario("csharp/value_places", targets)
+        on_argument = "Library.OnArgument Library.OnText"
+        self.assert_uses(
+            review,
+            read,
+            unknown="Library.Consumed Library.OnSystem",
+            ruled_out=f"Library.OnArithmetic {on_argument}",
+        )
+        self.assert_uses(
+            review,
+            count,
+            unknown="Library.Consumed Library.OnArithmetic Library.OnSystem",
+            ruled_out=on_argument,
+        )
+        once, twice = "Library.OnOverloads", "Library.OnOverloads Library.OnOverloads"
+        self.assert_uses(review, tell, reaches=twice, ruled_out=f"{once} Library.OnText")
+        self.assert_uses(review, f"{tell}#2", reaches=once, ruled_out=f"{twice} Library.OnText")
+        self.assert_uses(review, f"{tell}#3", reaches="Library.OnText", ruled_out=f"{once} {twice}")
+        of_store, of_crate = ["FirstOnes", "Taken", "Taken"], ["TakenCrate"]
+        for target, own, others in ((store, of_store, of_crate), (crate, of_crate, of_store)):
+            for answer, owners in (
+                ("reaches", own),
+                ("ruled_out", others),
+                ("unknown", ["Consumed", "TakenUnclear"]),
+            ):
+                found = self.uses(review, target, answer, old=False, path="Library.cs")
+                with self.subTest(target=target, answer=answer):
+                    self.assertEqual(found, [f"Library.{owner}" for owner in owners])
+
+    def test_base_constructor(self):
+        """A static constructor doesn't replace the default one, which calls the base class's."""
+        review = self.compare_scenario("csharp/value_places", ["Shop.KindsCs.Base.constructor"])
+        self.assert_uses(
+            review,
+            "Shop.KindsCs.Base.constructor",
+            reaches="Derived WithBoth.constructor WithStatic Without",
+        )
+
+    def test_protected_internal(self):
+        """The namespace and every subclass can name a ``protected internal`` overload.
+
+        A ``protected`` one is no overload for a class beside it.
+        """
+        put = "Shop.KindsCs.Base.Put"
+        review = self.compare_scenario("csharp/value_places", [put, f"{put}#2"])
+        of_text = "Derived.Text Neighbour.Text"
+        self.assert_uses(review, put, reaches="Neighbour.Number", ruled_out=of_text)
+        self.assert_uses(review, f"{put}#2", reaches=of_text, ruled_out="Neighbour.Number")
+
+    def test_equals_without_parameter(self):
+        """An extension method ``Equals`` that has only its receiver is no ``object.Equals``."""
+        equals = "Shop.SameCs.Same.Equals"
+        review = self.compare_scenario("csharp/value_places", [equals])
+        self.assert_uses(review, equals, reaches="Same.Differs")
+        self.assertNotIn(equals, {implementation for implementation, _ in review.obligations()})
+
+    def test_mentioned_classes(self):
+        """A class counts as used in a lambda's default value and inside ``Store[]``."""
+        store, crate = "Shop.StoreCs.Store", "Shop.StoreCs.Crate"
+        review = self.compare_scenario("csharp/value_places", [store, crate])
+        arguments = "Mentions.Arguments Mentions.Arguments Mentions.Arguments"
+        for target, owners in {
+            store: f"Lambdas.Defaults {arguments} Mentions.Array Mentions.Checked",
+            crate: "Lambdas.Defaults Mentions.Arguments",
+        }.items():
+            found = self.uses(review, target, "reaches", old=False, kind="reference")
+            with self.subTest(target=target):
+                self.assertEqual(found, owners.split())
 
 
 class Edits(JvmScenario):

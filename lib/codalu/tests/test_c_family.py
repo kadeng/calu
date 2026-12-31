@@ -8,6 +8,7 @@ says and are skipped without it.
 import unittest
 
 from oracles import PROGRAMS, OracleTest
+from scenario import Scenario
 
 CLANGD = PROGRAMS / "clangd/bin/clangd"
 
@@ -84,6 +85,44 @@ class Names(CFamily):
         docs = {d["unit"]["doc"] for row in rows for d in row["definitions"]}
         self.assertIn("Write a line to the log.", docs)
 
+    def test_a_recursive_call(self):
+        """A recursive call means the function itself, and with an overload nobody can say.
+
+        A call on another object with a method of the same name is not recursive, and neither is
+        a call that names a base class or a namespace.
+        """
+        (self.root / "c/again.cpp").write_text(
+            "int depth(int a) { return depth(a - 1); }\n"
+            "int width(int a) { return width(a - 1); }\n"
+            "int width(int a, int b) { return a + width(b); }\n"
+            "struct Inner { int volume(); };\n"
+            "struct Outer { Inner in; int volume() { return in.volume(); } };\n"
+            "struct Top { virtual int area() { return 1; } };\n"
+            "struct Side : Top { int area() { return Top::area(); } };\n"
+            "int length(int a) { return other::length(a); }\n"
+        )
+        view = self.open()
+
+        def called(name):
+            """Give the definitions per call in a unit of the new file.
+
+            Args:
+                name: The unit's name in the file.
+
+            Returns:
+                Per call the IDs of its definitions.
+            """
+            target = f"c.again_cpp.{name}"
+            rows = self.worker.call("callees", view=view, target=target)["callees"]
+            return [[d["id"] for d in row["definitions"]] for row in rows]
+
+        self.assertEqual(called("depth"), [["c.again_cpp.depth"]])
+        self.assertEqual(called("width"), [[]])
+        self.assertEqual(called("width#2"), [[]])
+        self.assertEqual(called("Outer.volume"), [["c.again_cpp.Inner.volume"]])
+        self.assertIn(["c.again_cpp.Top.area"], called("Side.area"))
+        self.assertEqual(called("length"), [[]])
+
     def test_a_changed_prototype_and_an_included_source_file(self):
         """A refresh knows new overloads and new includes as a cold view does."""
         view = self.open()
@@ -107,6 +146,56 @@ class Names(CFamily):
             self.assertEqual(*replies)
         self.assertEqual(self.answers("c.log_h.write_line", cold)["call"], "unknown")
         self.assertEqual(self.answers("src.store_cpp.shop.checked", cold)["included"], "reaches")
+
+
+class NamesOfDirectives(Scenario):
+    """C functions with the name of a directive or of a C++ keyword."""
+
+    def test_names_of_directives_and_cpp_keywords(self):
+        """``error`` and ``new`` get their uses, and strings and comments of macros give none.
+
+        ``#error`` itself and ``new`` in the C++ file are no uses. The static function comes in
+        through ``#include_next``, and the C++ file has one of the same name for itself.
+        """
+        targets = ["report_c.error", "report_c.new", "report_c.save", "part_c.helper"]
+        review = self.compare_scenario("cfamily/names_of_directives", targets)
+
+        def uses(target):
+            """Give the uses of a function in the edited version, without its declarations.
+
+            Args:
+                target: The unit's ID.
+
+            Returns:
+                Path, owner, kind and answer of each use.
+            """
+            return [
+                (s["path"], s["owner"], s["kind"], s["answer"])
+                for s in review.sites(target)
+                if s["kind"] != "declaration"
+            ]
+
+        self.assertCountEqual(
+            uses("report_c.error"),
+            [
+                # The second word of `#error error`.
+                ("main.c", "main_c", "macro", "reaches"),
+                ("main.c", "main_c.FAIL", "macro", "reaches"),
+                ("main.c", "main_c.main", "call", "reaches"),
+                ("report.c", "report_c.save", "call", "reaches"),
+            ],
+        )
+        # The grammar serves C++ too and takes `new(1)` for an operator, not for a call.
+        self.assertEqual(uses("report_c.new"), [("main.c", "main_c.make", "reference", "unknown")])
+        self.assertEqual(uses("report_c.save"), [("main.c", "main_c.KEEP", "macro", "reaches")])
+        self.assertCountEqual(
+            uses("part_c.helper"),
+            [
+                ("main.c", "main_c.main", "call", "reaches"),
+                # Every file may see the functions of an included source file.
+                ("apart.cpp", "apart_cpp.apart", "call", "unknown"),
+            ],
+        )
 
 
 @unittest.skipUnless(CLANGD.is_file(), "no clangd (scripts/get-type-checkers.sh DIR clangd)")

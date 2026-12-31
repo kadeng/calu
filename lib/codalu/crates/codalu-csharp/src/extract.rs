@@ -206,7 +206,11 @@ impl<'t> Walk<'t> {
         } else if self.has(node, "public") {
             Visibility::Anywhere
         } else if self.has(node, "protected") {
-            Visibility::Subclasses
+            if self.has(node, "internal") {
+                Visibility::PackageOrSubclasses
+            } else {
+                Visibility::Subclasses
+            }
         } else if self.has(node, "internal") {
             Visibility::Package
         } else if self.in_class && (!in_interface || self.has(node, "private")) {
@@ -515,10 +519,8 @@ impl<'t> Walk<'t> {
             }),
             "finally_clause" => self.block("finally", |walk| walk.children(node)),
             "block" => self.block("block", |walk| walk.children(node)),
-            "switch_statement" => self.switch(node, field(node, "value"), "switch_section"),
-            "switch_expression" => {
-                self.switch(node, named(node).next(), "switch_expression_arm");
-            }
+            "switch_statement" => self.switch(node, field(node, "value"), None),
+            "switch_expression" => self.value_given(node, ""),
             "return_statement" | "arrow_expression_clause" => {
                 if let Some(value) = named(node).next() {
                     let expected = self.returns.clone();
@@ -927,7 +929,7 @@ impl<'t> Walk<'t> {
         let members: Vec<Node<'t>> = body.into_iter().flat_map(named).collect();
         let is_built = members
             .iter()
-            .any(|m| m.kind() == "constructor_declaration");
+            .any(|m| m.kind() == "constructor_declaration" && !self.has(*m, "static"));
         let has_class = kind == "class_declaration" || kind == "record_declaration";
         if let Some(list) = list.filter(|_| has_class && (header.is_some() || !is_built)) {
             self.within(Scope::Unit(builder as u32), builder, |walk| {
@@ -1030,7 +1032,11 @@ impl<'t> Walk<'t> {
         self.function(node, index, returns);
         let convention = match (name, count) {
             ("ToString" | "GetHashCode", 0) => true,
-            ("Equals", 1) => self.f.units[index].params[0].1 == "object",
+            // The receiver of an extension method is no parameter of the unit.
+            ("Equals", 1) => {
+                let parameter = self.f.units[index].params.first();
+                parameter.is_some_and(|(_, ty)| ty == "object")
+            }
             _ => false,
         };
         if convention {
@@ -1206,7 +1212,9 @@ impl<'t> Walk<'t> {
         }
         let kind = if is_indexer { "method" } else { "get" };
         let body = arrow.or(field(node, "accessors"));
-        let index = self.declare(node, self.name(name), kind, body);
+        // A setter gets the next free number, also behind a second property of the name.
+        let own_name = self.name(name);
+        let index = self.declare(node, own_name.clone(), kind, body);
         let is_abstract = !has_code && (in_interface || self.has(node, "abstract"));
         let is_fixed = self.is_fixed(node);
         let overrides = self.has(node, "override");
@@ -1217,7 +1225,6 @@ impl<'t> Walk<'t> {
         unit.declared.is_fixed = is_fixed;
         unit.declared.overrides = overrides;
         unit.declared.visibility = visibility;
-        let own_name = unit.name.clone();
         self.attributes(node, index);
         self.within(Scope::Unit(index as u32), index, |walk| {
             if is_indexer {
@@ -1259,7 +1266,8 @@ impl<'t> Walk<'t> {
         });
     }
 
-    /// Visit an `extension(Store store) { }` block, whose members extend the type.
+    /// Visit an `extension(Store store) { }` block, whose members extend the type. The setter of a
+    /// property is a unit of its own and extends it too.
     ///
     /// Args:
     /// - `node`: `extension_declaration`.
@@ -1272,7 +1280,12 @@ impl<'t> Walk<'t> {
             let first = self.f.units.len();
             self.in_class = true;
             self.visit(member);
-            if let Some(unit) = self.f.units.get_mut(first) {
+            for index in first..self.f.units.len() {
+                let unit = &mut self.f.units[index];
+                if index > first && unit.kind != "set" {
+                    // A function in the body of the member.
+                    continue;
+                }
                 unit.declared.receiver = Some(ty.clone());
                 let scope = unit.name.clone();
                 self.type_parameters(node, &scope);
@@ -1503,14 +1516,18 @@ impl<'t> Walk<'t> {
     /// Args:
     /// - `node`: The statement or expression.
     /// - `value`: What is switched on.
-    /// - `case`: Kind of the nodes of its cases.
-    fn switch(&mut self, node: Node<'t>, value: Option<Node<'t>>, case: &'static str) {
+    /// - `expected`: Declared type that the value of a switch expression is given to, empty
+    ///   without one. `None` for the statement.
+    fn switch(&mut self, node: Node<'t>, value: Option<Node<'t>>, expected: Option<&str>) {
         if let Some(value) = value {
             self.visit(value);
         }
         let subject = value.map_or_else(|| "?".into(), |value| self.value(value));
-        let expected = self.returns.clone();
-        let is_statement = case == "switch_section";
+        let case = if expected.is_some() {
+            "switch_expression_arm"
+        } else {
+            "switch_section"
+        };
         let cases: Vec<Node<'t>> = match field(node, "body") {
             Some(body) => of_kind(body, case).collect(),
             None => of_kind(node, case).collect(),
@@ -1522,8 +1539,8 @@ impl<'t> Walk<'t> {
                 for (i, part) in parts.into_iter().enumerate() {
                     if part.kind().ends_with("_pattern") {
                         walk.pattern(part, &subject);
-                    } else if !is_statement && i == last {
-                        walk.value_given(part, &expected);
+                    } else if let Some(expected) = expected.filter(|_| i == last) {
+                        walk.value_given(part, expected);
                     } else {
                         walk.statement(part);
                     }
@@ -1584,6 +1601,19 @@ impl<'t> Walk<'t> {
                 }
             }
             "relational_pattern" => self.children(node),
+            "list_pattern" => {
+                for part in named(node).filter(|part| part.kind().ends_with("_pattern")) {
+                    if part.kind() == "slice_pattern" {
+                        // `.. var rest` is a part of the list.
+                        self.pattern(part, subject);
+                    } else {
+                        self.pattern(part, &format!("{subject}[?]"));
+                    }
+                }
+                if let Some(name) = field(node, "name") {
+                    self.variable(name, "var", subject);
+                }
+            }
             _ => {
                 for part in named(node) {
                     if part.kind().ends_with("_pattern") {
@@ -1678,6 +1708,7 @@ impl<'t> Walk<'t> {
                     }
                 }
             }
+            "switch_expression" => self.switch(node, named(node).next(), Some(expected)),
             "initializer_expression" | "collection_expression" => {
                 let item = expected.strip_suffix("[]").map(str::to_owned).or_else(|| {
                     let argument = expected.split_once('[').map(|(_, rest)| rest);
@@ -1726,10 +1757,14 @@ impl<'t> Walk<'t> {
         let Some(body) = body else {
             return;
         };
+        let mut listed = vec![];
         let parameters: Vec<(String, String)> = match field(node, "parameters") {
             Some(list) if list.kind() == "parameter_list" => {
-                let listed = self.parameters(Some(list)).into_iter();
-                listed.map(|p| (p.name, p.ty)).collect()
+                listed = self.parameters(Some(list));
+                listed
+                    .iter()
+                    .map(|p| (p.name.clone(), p.ty.clone()))
+                    .collect()
             }
             Some(name) if name.is_named() => vec![(self.text(name).to_owned(), "var".into())],
             _ => vec![],
@@ -1756,6 +1791,14 @@ impl<'t> Walk<'t> {
                     ty
                 };
                 walk.f.bind(walk.name(&name), ty);
+            }
+            for p in listed {
+                if let Some(node) = p.node {
+                    walk.attributes(node, walk.owner);
+                }
+                if let Some(value) = p.value {
+                    walk.value_given(value, &p.ty);
+                }
             }
             walk.body(body, String::new());
             let result = if body.kind() == "block" {
@@ -2073,6 +2116,7 @@ impl<'t> Walk<'t> {
     }
 
     /// Record a class that the code checks a value for, takes as a value or as a type argument.
+    /// For an array, a nullable type or a tuple these are the classes in it.
     ///
     /// Args:
     /// - `node`: Its type.
@@ -2089,13 +2133,20 @@ impl<'t> Walk<'t> {
         if is_name && ty != "?" {
             self.type_site(node, SiteKind::Reference, &ty, vec![]);
         }
-        for inner in named(node) {
-            if matches!(
-                inner.kind(),
-                "type_argument_list" | "nullable_type" | "array_type"
-            ) {
-                for ty in named(inner) {
-                    self.class_use(ty);
+        match node.kind() {
+            "array_type" | "nullable_type" => {
+                if let Some(inner) = field(node, "type") {
+                    self.class_use(inner);
+                }
+            }
+            "tuple_type" => {
+                for part in named(node).filter_map(|part| field(part, "type")) {
+                    self.class_use(part);
+                }
+            }
+            _ => {
+                for argument in of_kind(node, "type_argument_list").flat_map(named) {
+                    self.class_use(argument);
                 }
             }
         }

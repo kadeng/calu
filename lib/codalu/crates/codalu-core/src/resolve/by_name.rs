@@ -194,7 +194,7 @@ impl View {
             .seen_from(f, plan.member)
             .all(|(_, unit)| same_entity(unit, plan.unit));
         let member = plan.unit.kind == "method";
-        let direct = s.access == Access::Unspecified
+        let direct = s.access != Access::Method
             && (matches!(s.kind, SiteKind::Call | SiteKind::Macro) || plan.unit.kind == "class");
         let answer = if only && !member && direct {
             ("reaches", plan.target.to_owned())
@@ -214,16 +214,18 @@ impl View {
     ///
     /// Returns:
     /// All declarations of the one function, macro or class of that name; for the name of a
-    /// declaration its other declarations. The unit that contains the site is left out and not
-    /// counted, also for a recursive call. Empty if nothing remains, or units that
-    /// [`same_entity`] tells apart.
+    /// declaration its other declarations. The unit that contains the site counts only for a call
+    /// of the bare name, which may be recursive; otherwise, also for `Base::draw()`, it is left
+    /// out. Empty if nothing remains, or units that [`same_entity`] tells apart.
     pub(super) fn callees_by_name(&self, f: &File, s: &Site) -> Vec<String> {
         let owner = &f.facts.units[s.owner];
         let itself = join(&f.module, &owner.name);
         let declares = s.kind == SiteKind::Declaration;
+        let may_recur = s.kind == SiteKind::Call && s.access == Access::Unspecified;
         let found: Vec<_> = self
             .seen_from(f, last(&s.expr))
-            .filter(|(id, unit)| **id != itself && (!declares || same_entity(unit, owner)))
+            .filter(|(id, _)| may_recur || **id != itself)
+            .filter(|(_, unit)| !declares || same_entity(unit, owner))
             .collect();
         let one = found
             .first()

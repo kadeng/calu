@@ -4,10 +4,13 @@ The scenario ``rust/type_oracle`` uses common names on values Codalu can't type 
 inside macros. A call on a trait runs whichever implementation the value has, so the
 confounders are two traits with a method of one name, and a trait of a library.
 
-Without the program (see ``oracles.py``) or without ``cargo`` the tests are skipped.
+Without the program (see ``oracles.py``) or without ``cargo`` the tests are skipped, except those
+of ``WhileReading``, which start ``played_language_server.py`` in its place.
 """
 
+import json
 import shutil
+import sys
 import tempfile
 import time
 import unittest
@@ -156,6 +159,77 @@ class RustRules(RustOracleTest):
             self.store("Stage", self.setup),
             {"variant": "reaches", "variant in a macro": "reaches"},
         )
+
+
+class WhileReading(RustOracleTest):
+    """What the program is told, and what is said about it, before it has read the project."""
+
+    def setUp(self):
+        """Put a played program into a directory of its own, which gets its log."""
+        super().setUp()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.place = Path(temporary.name)
+        played = Path(__file__).with_name("played_language_server.py").read_text()
+        program = self.place / "server"
+        program.write_text(f"#!{sys.executable}\n{played}")
+        program.chmod(0o755)
+        self.setup = {"kind": "rust_analyzer", "program": str(program)}
+
+    def ask(self):
+        """Ask for the uses of a method with unknown sites.
+
+        Returns:
+            What the reply says about the type checker.
+        """
+        target = "crate.shop.src.store.Database.get"
+        asked = {"type_oracles": {"rust": self.setup}}
+        reply = self.worker.call("impact", view=self.view, targets=[target], **asked)
+        return reply["type_oracle"][0]
+
+    def told(self, method):
+        """Wait up to 10 s for a notification.
+
+        Args:
+            method: The protocol's method name.
+
+        Returns:
+            The parameters of each message of this method so far; empty if none came.
+        """
+        until = time.monotonic() + 10
+        while True:
+            lines = (self.place / "messages").read_text().splitlines(keepends=True)
+            messages = [json.loads(line) for line in lines if line.endswith("\n")]
+            found = [m["params"] for m in messages if m["method"] == method]
+            if found or time.monotonic() > until:
+                return found
+            time.sleep(0.02)
+
+    def test_an_edit_before_the_first_question_is_announced(self):
+        """The program may have read the old text since ``open`` started it."""
+        self.view = self.open(setup=self.setup)
+        store, more = self.root / "shop/src/store.rs", self.root / "shop/src/more.rs"
+        store.write_text("// moved\n" + store.read_text())
+        more.write_text("pub fn more() {}\n")
+        self.view = self.open()
+        self.assertIn(READING, self.ask()["problem"])
+        self.assertIn(READING, self.ask()["problem"])
+        (told,) = self.told("workspace/didChangeWatchedFiles")
+        changes = {(change["uri"], change["type"]) for change in told["changes"]}
+        self.assertEqual(changes, {(store.as_uri(), 2), (more.as_uri(), 1)})
+
+    def test_a_program_that_ends_while_it_reads_is_started_again(self):
+        """Its end is reported, not that it is still reading, and the next question starts one."""
+        end = self.place / "end"
+        end.touch()
+        self.view = self.open(setup=self.setup)
+        until = time.monotonic() + 10
+        while READING in (problem := self.ask()["problem"]) and time.monotonic() < until:
+            time.sleep(0.02)
+        self.assertIn("the type checker has ended", problem)
+        end.unlink()
+        self.assertIn(READING, self.ask()["problem"])
+        self.assertEqual(len(self.told("initialize")), 2)
 
 
 @unittest.skipUnless(ANALYZER.is_file() and CARGO, MISSING)

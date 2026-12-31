@@ -3,13 +3,14 @@
 //! The texts [`arms`] reads were taken from `ty` 1.5.0. They are no stable interface, so calu
 //! ships the version it was tested with. A text that is not recognized gives no answer.
 
-use super::Setup;
 use super::lsp::{Answer, Dialect, Place, Sources, Spot, code_block, split};
+use super::{Setup, new_directory};
 use codalu_core::resolve::{Meaning, Origin, bare, last};
 use codalu_core::{Facts, Language};
 use serde_json::{Value as V, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 /// The language server `ty server`.
 pub struct Ty;
@@ -29,7 +30,11 @@ impl Dialect for Ty {
             .env_remove("VIRTUAL_ENV")
             .env_remove("CONDA_PREFIX")
             .env_remove("PYTHONPATH");
-        if let Some(cache) = cache() {
+        let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+        let usual = set("XDG_CACHE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| set("HOME").map(|home| Path::new(&home).join(".cache")));
+        if let Some(cache) = cache(usual) {
             command.env("XDG_CACHE_HOME", cache);
         }
         command
@@ -259,24 +264,23 @@ fn is_protocol(spot: &Spot, class: usize) -> bool {
 /// answers. In a sandbox the home directory is read-only, and without these files every
 /// standard class would be unknown. Tries to create a file in the usual place and removes it.
 ///
+/// Args:
+/// - `usual`: The user's cache directory, if one is known.
+///
 /// Returns:
-/// `None` if the usual place can be written. Otherwise a new directory below the temporary
-/// one, which a sandbox gives this process alone; `None` too if that can't be created.
-fn cache() -> Option<PathBuf> {
-    let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-    let usual = set("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| set("HOME").map(|home| Path::new(&home).join(".cache")));
-    let name = format!("codalu-{}", std::process::id());
+/// `None` if the usual place can be written. Otherwise a directory below the temporary one, which
+/// a sandbox gives this process alone. It is created by the first call that needs it, shared by
+/// every `ty` this process starts, and not removed. `None` too if it can't be created.
+fn cache(usual: Option<PathBuf>) -> Option<PathBuf> {
+    static OWN: OnceLock<Option<PathBuf>> = OnceLock::new();
     if let Some(directory) = usual.map(|cache| cache.join("ty")) {
-        let probe = directory.join(&name);
+        let probe = directory.join(format!("codalu-{}", std::process::id()));
         if std::fs::create_dir_all(&directory).is_ok() && std::fs::write(&probe, "").is_ok() {
             let _ = std::fs::remove_file(probe);
             return None;
         }
     }
-    let own = std::env::temp_dir().join(name);
-    std::fs::create_dir(&own).is_ok().then_some(own)
+    OWN.get_or_init(|| new_directory("ty")).clone()
 }
 
 /// Read how `ty` writes the type of a name.
@@ -394,6 +398,22 @@ fn instance(part: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every `ty` gets a cache where the usual one can't be written, also the second one. Creates
+    /// directories below the temporary one and removes them.
+    #[test]
+    fn each_start_has_a_cache_that_can_be_written() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let first = cache(Some(file.clone())).unwrap();
+        let second = cache(Some(file)).unwrap();
+        let is_there = first.is_dir() && second.is_dir();
+        std::fs::remove_dir(&first).unwrap();
+        assert!(is_there);
+        let usual = new_directory("usual").unwrap();
+        let other = cache(Some(usual.clone()));
+        std::fs::remove_dir_all(usual).unwrap();
+        assert_eq!(other, None);
+    }
 
     /// The texts `ty` 1.5.0 writes, each with the shape it has to give.
     #[test]

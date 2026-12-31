@@ -105,7 +105,8 @@ fn limits(text: &str) -> Result<usize, String> {
             }
             Kind::LT => angles += 1,
             Kind::GT => angles = angles.saturating_sub(1),
-            Kind::ELSE_KEYWORD
+            Kind::IF_KEYWORD
+            | Kind::ELSE_KEYWORD
             | Kind::RETURN_KEYWORD
             | Kind::THROW_KEYWORD
             | Kind::WHILE_KEYWORD
@@ -452,6 +453,7 @@ mod tests {
             (nested("@A(", ") 1", 30), "too deeply nested function types"),
             (nested("@A(", "", 30), "too deeply nested function types"),
             (nested("- ", "", MAX_LEVELS + 1), "too large"),
+            (nested("if (a) ", "", MAX_LEVELS + 1), "too large"),
             (
                 nested("(", ") -> A", 30).replace("val x =", "val x:"),
                 "too deeply nested function types",
@@ -463,6 +465,14 @@ mod tests {
                 "{message}: {refused:?}"
             );
         }
+    }
+
+    /// Each `if` without braces counts as a level, for which [`with_tree`] adds stack.
+    #[test]
+    fn an_if_without_braces_is_a_level() {
+        let chain = |n: usize| format!("fun f() {{ {}b }}", "if (a) ".repeat(n));
+        let levels = |n| limits(&chain(n)).unwrap();
+        assert_eq!(levels(20_000) - levels(0), 20_000);
     }
 
     /// Code as people write it is not refused: brackets in strings and comments, many

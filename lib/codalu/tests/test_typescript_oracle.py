@@ -114,7 +114,7 @@ class TypeScriptOracle(OracleTest):
         self.assertEqual(self.store("Row.id")["type literal with more"], "unknown")
 
     def test_a_function_is_no_number_but_may_be_a_callback(self):
-        """A name with a function type can hold the function, whatever it is called."""
+        """A name with a type that may be callable can hold the function, others can't."""
         self.assertEqual(
             self.store("run", self.setup),
             {
@@ -123,6 +123,10 @@ class TypeScriptOracle(OracleTest):
                 "library function": "ruled_out",
                 "property that may hold it": "unknown",
                 "callback": "unknown",
+                "interface with an inherited signature": "unknown",
+                "interface without a signature": "ruled_out",
+                "function that returns an array": "unknown",
+                "array of functions": "ruled_out",
             },
         )
         self.assertEqual(self.store("run")["number"], "unknown")

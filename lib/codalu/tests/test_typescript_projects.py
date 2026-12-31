@@ -565,6 +565,118 @@ function paint(s: AnyShape): void { s.draw() }
             for owner in [*written[:-1], "m.Outer.run", "m.Untouched.run"]:
                 self.assertEqual(first[owner], "reaches", owner)
 
+    def test_writes_through_members_of_this(self):
+        """A value written to `this.#box.store` or `this.box.store` counts for its reads."""
+        r = self.edited(
+            "writes_through_this_members",
+            "m.ts",
+            "(this.#spare as any)",
+            "(this.#box as any)",
+            ["stores.A.save", "stores.B.save", "stores.C.save"],
+        )
+        written = ["Private.run", "PrivateNested.run", "PrivateOfParameter.run", "Public.run"]
+        for old, other, third in ((True, "ruled_out", "ruled_out"), (False, "reaches", "unknown")):
+            self.assert_calls(
+                r,
+                "stores.B.save",
+                [(f"m.{name}", "reaches") for name in [*written, "Public.make"]]
+                + [("m.OtherField.run", other)],
+                old=old,
+            )
+            self.assert_calls(
+                r,
+                "stores.A.save",
+                [
+                    # codalu does not infer the members of the object literal `#outer`.
+                    ("m.PrivateNested.run", "unknown"),
+                    ("m.Private.run", "reaches"),
+                    ("m.PrivateOfParameter.run", "reaches"),
+                    ("m.Public.run", "reaches"),
+                    ("m.Public.make", "reaches"),
+                    ("m.OtherField.run", "reaches"),
+                ],
+                old=old,
+            )
+            self.assert_calls(
+                r,
+                "stores.C.save",
+                [
+                    # `Public.make` is the real caller: its `this` is an object literal.
+                    ("m.Public.make", "unknown"),
+                    ("m.Private.run", "unknown"),
+                    ("m.PrivateNested.run", "unknown"),
+                    ("m.Public.run", "unknown"),
+                    ("m.PrivateOfParameter.run", "ruled_out"),
+                    ("m.OtherField.run", third),
+                ],
+                old=old,
+            )
+
+    def test_this_in_nested_functions(self):
+        """`this` of a regular function in a class is unknown, that of an arrow is the class."""
+        r = self.edited(
+            "this_in_nested_functions",
+            "m.ts",
+            "run() { [1].forEach(() => this.store.close()); }",
+            "run() { [1].forEach(function () { this.store.close(); }); }",
+            ["stores.A.close", "stores.B.close"],
+        )
+        nested = [
+            "ObjectMethod.make",
+            "ObjectProperty.make",
+            "ArrowInObjectMethod.make",
+            "Callback.run",
+            "NamedFunction.run.inner",
+            "Annotated.run",
+        ]
+        for old in (True, False):
+            for target, of_class in (
+                ("stores.A.close", "reaches"),
+                ("stores.B.close", "ruled_out"),
+            ):
+                self.assert_calls(
+                    r,
+                    target,
+                    [(f"m.{name}", "unknown") for name in nested]
+                    + [
+                        ("m.FunctionField.run", of_class),
+                        ("m.Arrow.run", of_class if old else "unknown"),
+                    ],
+                    old=old,
+                )
+
+    def test_namespace_constants(self):
+        """A constant of a namespace passes on the function it stands for, like one of a file."""
+        r = self.edited(
+            "namespace_constants",
+            "names.ts",
+            "export const other = drop;",
+            "export const other = store;",
+            ["a.save", "a.drop"],
+        )
+        always = ["Import", "Member", "Chain", "Assigned", "Inner", "Short", "Top"]
+        saved = [(f"m.through{name}", "reaches") for name in always]
+        hidden = ("m.throughHidden", "reaches")
+        for old, save, drop in ((True, "ruled_out", "reaches"), (False, "reaches", "ruled_out")):
+            self.assert_calls(r, "a.save", [*saved, ("m.throughOther", save)], old=old)
+            self.assert_calls(r, "a.drop", [hidden, ("m.throughOther", drop)], old=old)
+
+    def test_defaults_of_destructured_imports(self):
+        """`const { save = backup } = require()` leaves open which of the two a call reaches."""
+        r = self.edited(
+            "destructured_import_defaults",
+            "m.js",
+            "const { drop } =",
+            "const { drop = backup } =",
+            ["a.save", "a.drop", "b.fallback", "b.unrelated"],
+        )
+        calls = [(f"m.{n}", "unknown") for n in ("direct", "throughRenamed", "dynamic", "nested")]
+        for old, drop, fallback in ((True, "reaches", "ruled_out"), (False, "unknown", "unknown")):
+            self.assert_calls(r, "a.save", calls, old=old)
+            self.assert_calls(r, "a.drop", [("m.withoutDefault", drop)], old=old)
+            self.assert_calls(r, "b.fallback", [*calls, ("m.withoutDefault", fallback)], old=old)
+            self.assert_calls(r, "b.unrelated", [], old=old)
+
     def test_field_writes_outside_the_class(self):
         """A field written through a subclass or a variable keeps the type its class gives it."""
         r = self.edited(

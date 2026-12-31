@@ -2178,7 +2178,10 @@ impl<'a> Visitor<'a> for Collector<'_> {
     /// Record a decorator expression evaluated at definition time.
     ///
     /// Bare names and attribute chains (`@wraps`, `@app.route`) become
-    /// `SiteKind::Decorate`. Decorator factories such as `@retry(times=3)` are
+    /// `SiteKind::Decorate`. The object of an attribute is walked too, so the call in
+    /// `@registry().register` is indexed. A bare name as the object gets no site of its
+    /// own: `@size.setter` would list every property as used by its setter.
+    /// Decorator factories such as `@retry(times=3)` are
     /// walked as ordinary expressions so the factory call and its arguments are
     /// indexed (without emitting a separate `Decorate` site).
     ///
@@ -2187,6 +2190,11 @@ impl<'a> Visitor<'a> for Collector<'_> {
     fn visit_decorator(&mut self, d: &'a ast::Decorator) {
         if matches!(d.expression, Expr::Name(_) | Expr::Attribute(_)) {
             self.site(d, SiteKind::Decorate, &self.access(&d.expression), vec![]);
+            if let Expr::Attribute(a) = &d.expression
+                && !a.value.is_name_expr()
+            {
+                self.visit_expr(&a.value);
+            }
         } else {
             self.visit_expr(&d.expression);
         }
@@ -2237,7 +2245,10 @@ impl<'a> Visitor<'a> for Collector<'_> {
     ///   `SiteKind::Lookup` when the attribute name is a dot-free string literal,
     ///   or `LintKind::DynamicLookup` when it is computed or absent. The name is
     ///   the second positional argument, else the keyword `name=` (`attribute=`
-    ///   for `patch.object`). `operator.methodcaller` follows the same rule with
+    ///   for `patch.object`). Pytest's `monkeypatch.setattr("pkg.mod.name", value)`
+    ///   and `delattr` with such a target name no attribute apart: the dotted
+    ///   string is only a `SiteKind::NameInText`.
+    ///   `operator.methodcaller` follows the same rule with
     ///   its first positional argument.
     /// - `operator.attrgetter` emits one `SiteKind::Lookup` per dotted segment of
     ///   each string literal argument, and `LintKind::DynamicLookup` when it has no
@@ -2343,16 +2354,21 @@ impl<'a> Visitor<'a> for Collector<'_> {
                     let subject = self.access(value);
                     self.record_guard_types(&subject, ty);
                 }
-                let is_attr_builtin =
-                    resolved.iter().any(|s| {
-                        matches!(
-                            s.as_str(),
-                            "builtins.getattr"
-                                | "builtins.setattr"
-                                | "builtins.hasattr"
-                                | "builtins.delattr"
-                        )
-                    }) || matches!(fun.rsplit('.').next(), Some("setattr" | "delattr"));
+                // Pytest's form with the whole target in one string, such as "pkg.mod.name".
+                let dotted_target = matches!(
+                    c.arguments.args.first(),
+                    Some(Expr::StringLiteral(l)) if l.value.to_str().contains('.')
+                );
+                let is_attr_builtin = resolved.iter().any(|s| {
+                    matches!(
+                        s.as_str(),
+                        "builtins.getattr"
+                            | "builtins.setattr"
+                            | "builtins.hasattr"
+                            | "builtins.delattr"
+                    )
+                }) || !dotted_target
+                    && matches!(fun.rsplit('.').next(), Some("setattr" | "delattr"));
                 let is_patch_object = resolved.iter().any(|s| {
                     matches!(
                         s.as_str(),

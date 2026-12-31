@@ -40,6 +40,19 @@ pub(super) fn class_name(ty: &str) -> &str {
     ty.split('[').next().unwrap_or(ty)
 }
 
+/// Check whether an expression is a number as written, without a sign.
+///
+/// Args:
+/// - `node`: The expression, if there is one.
+///
+/// Returns:
+/// True for integer and floating point literals, false for a character.
+fn is_number(node: Option<Node<'_>>) -> bool {
+    node.is_some_and(|node| {
+        node.kind().ends_with("integer_literal") || node.kind().ends_with("floating_point_literal")
+    })
+}
+
 impl<'t> Walk<'t> {
     /// Read the source of a node.
     ///
@@ -205,11 +218,11 @@ impl<'t> Walk<'t> {
     /// Names, member accesses and calls as written. The type of a string or class literal has its
     /// package, because a project can have a `Class` of its own. A new object, a constant, a cast,
     /// a comparison or a method reference becomes `as[Type]`, and an expression with branches
-    /// `when[a,b]`. Arithmetic with two operands becomes a `when` of `int`, `long` and `double`,
-    /// for `+` also of a string; `float` is missing there. `&`, `|`, `^` and a sign take the type
-    /// of their left or only operand, without Java's numeric promotion. A lambda with a scope
-    /// becomes `literal[scope]`, an array item `array[?]`, and an assignment its right side. An
-    /// expression without a rule, or one that gets too long, is `?`.
+    /// `when[a,b]`. Arithmetic with two operands becomes a `when` of `int`, `long`, `float` and
+    /// `double`, for `+` also of a string. `&`, `|`, `^`, `~` and a sign become a call such as
+    /// `a.&(b)`, whose result [`library::call`] knows; the sign of a number is left out. A lambda
+    /// with a scope becomes `literal[scope]`, an array item `array[?]`, and an assignment its
+    /// right side. An expression without a rule, or one that gets too long, is `?`.
     pub(super) fn value(&self, node: Node<'t>) -> String {
         let text = self.whole_value(node);
         if text.len() > MAX_VALUE {
@@ -282,15 +295,22 @@ impl<'t> Walk<'t> {
             "method_reference" => "as[fun[?]]".into(),
             "unary_expression" => match field(node, "operator").map(|sign| self.text(sign)) {
                 Some("!") => "as[boolean]".into(),
+                Some(sign) if !is_number(field(node, "operand")) => {
+                    format!("{}.{sign}()", of("operand"))
+                }
                 _ => of("operand"),
             },
             "binary_expression" => match field(node, "operator").map(|sign| self.text(sign)) {
                 Some("+") if self.is_text(node) => "as[java.lang.String]".into(),
-                Some("+") => "when[as[java.lang.String],as[int],as[long],as[double]]".into(),
-                Some("-" | "*" | "/" | "%" | "<<" | ">>" | ">>>") => {
-                    "when[as[int],as[long],as[double]]".into()
+                Some("+") => {
+                    "when[as[java.lang.String],as[int],as[long],as[float],as[double]]".into()
                 }
-                Some("&" | "|" | "^") => of("left"),
+                Some("-" | "*" | "/" | "%" | "<<" | ">>" | ">>>") => {
+                    "when[as[int],as[long],as[float],as[double]]".into()
+                }
+                Some(sign @ ("&" | "|" | "^")) => {
+                    format!("{}.{sign}({})", of("left"), of("right"))
+                }
                 _ => "as[boolean]".into(),
             },
             "instanceof_expression" | "true" | "false" => "as[boolean]".into(),

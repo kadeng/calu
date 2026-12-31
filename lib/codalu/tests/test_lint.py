@@ -242,7 +242,7 @@ class DuckTypes(Scenario):
             for orig in ts["origins"]:
                 self.assertNotIn("<local@", orig["name"])
 
-    def test_empty_list_and_lint_branches(self):
+    def test_element_of_an_empty_list(self):
         """A method call on an element of an empty list literal is ``unknown``, not ruled out."""
         source = (
             "class Circle:\n"

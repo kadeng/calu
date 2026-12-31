@@ -232,6 +232,14 @@ def sync(): pass
             result, target, [("app.publish", "unknown"), ("app.simulate", "ruled_out")]
         )
 
+    def test_calls_in_decorator_objects(self):
+        """``@registry().register`` uses ``registry``, and ``@width.setter`` no property."""
+        target, other, width = "plugins.registry", "plugins.other", "named.Size.width"
+        result = self.edit_scenario("python/calls_in_decorator_objects", target, other, width)
+        self.assert_calls(result, target, [("named", "reaches")] * 3 + [("inner.build", "reaches")])
+        self.assert_calls(result, other, [("inner.unrelated", "reaches")])
+        self.assertEqual(result.sites(width), [])
+
     def test_static_and_class_factories(self):
         """Preserve declared results across classmethod and staticmethod wrappers."""
         files = {
@@ -751,6 +759,27 @@ def initialize(): return configure(debug=Plain())
         dyn_start = files["app.py"].index("def dynamic_lookups")
         self.assertTrue(all(d["start"] >= dyn_start for d in dyn_lints))
         self.assertTrue(all(d["start"] > static_start for d in dyn_lints))
+
+    def test_pytest_setattr_by_path(self):
+        """The value in ``monkeypatch.setattr("shop.Order.send", value)`` is no attribute's name.
+
+        The path is still a use. The form with an object, a computed path, and the built-in
+        ``setattr`` on a string keep their lookups and warnings.
+        """
+        files = load_scenario("python/pytest_setattr_by_path/before")
+        send, fake = "shop.Order.send", "shop.Order.fake"
+        result = self.edit_scenario("python/pytest_setattr_by_path", send, fake)
+        self.assertCountEqual(
+            [(s["owner"], s["kind"], s["answer"]) for s in result.sites(send)],
+            [("test_shop.by_path", "name_in_text", "reaches")] * 3
+            + [("test_shop.by_name", "lookup", "unknown")] * 2
+            + [("test_shop.computed", "name_in_text", "reaches")],
+        )
+        self.assertEqual(result.sites(fake), [])
+        starts = [d["start"] for d in result.lint["diagnostics"] if d["kind"] == "dynamic_lookup"]
+        source = files["test_shop.py"]
+        self.assertEqual(len(starts), 3)
+        self.assertGreater(min(starts), source.index("def computed"))
 
     def test_python_soundness_and_edge_regressions(self):
         """Cover match-or, mocker.patch.object, cross-file compat, setters, receivers, walrus."""

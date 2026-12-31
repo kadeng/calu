@@ -197,14 +197,14 @@ pub fn field<'t>(node: Node<'t>, name: &str) -> Option<Node<'t>> {
 /// - `node`: The node.
 ///
 /// Returns:
-/// The named children in order, without those whose kind ends in `_comment`. Nodes of the kind
-/// `comment`, the ordinary comments of C#, are included.
+/// The named children in order, without comments: the kinds `comment`, `line_comment` and the
+/// like.
 pub fn named<'t>(node: Node<'t>) -> impl Iterator<Item = Node<'t>> {
     let mut cursor = node.walk();
     let children: Vec<Node<'t>> = node.named_children(&mut cursor).collect();
     children
         .into_iter()
-        .filter(|child| !child.kind().ends_with("_comment"))
+        .filter(|child| !child.kind().ends_with("comment"))
 }
 
 /// List the children of a kind.

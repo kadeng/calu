@@ -327,7 +327,10 @@ fn arms(written: &str) -> Vec<Option<Arm>> {
         .map(|arm| {
             let arm = arm.strip_prefix("readonly ").unwrap_or(arm);
             let first = arm.chars().next()?;
-            if arm.ends_with("[]") || matches!(first, '"' | '\'' | '`' | '[' | '-' | '0'..='9') {
+            // `() => string[]` is a function. An array of anything written with a space outside
+            // brackets has parentheses around it.
+            let is_array = arm.ends_with("[]") && split(arm, ' ').len() == 1;
+            if is_array || matches!(first, '"' | '\'' | '`' | '[' | '-' | '0'..='9') {
                 return Some(Arm::Plain);
             }
             match arm {
@@ -375,6 +378,16 @@ mod tests {
             ),
             ("const all: (() => void)[]", Some(vec![Some(Plain)])),
             ("(parameter) done: () => void", Some(vec![None])),
+            ("(parameter) load: () => string[]", Some(vec![None])),
+            (
+                "const make: <T>(from: T[]) => Map<string, T>[] | null",
+                Some(vec![None, Some(Plain)]),
+            ),
+            ("let New: new () => Row[]", Some(vec![None])),
+            (
+                "const rows: readonly Map<string, () => Row[]>[][]",
+                Some(vec![Some(Plain)]),
+            ),
             (
                 "(parameter) done: (() => void) | null",
                 Some(vec![None, Some(Plain)]),

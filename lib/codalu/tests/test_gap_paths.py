@@ -19,8 +19,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from codalu import Worker
+# `scenario` puts the client below `python/` on the path, so it comes first.
+# isort: off
 from scenario import BINARY, copy_scenario
+from codalu import Worker
+# isort: on
 
 SCHEMA_OF_VERSION_5 = "05957f170b40fe6f8d89c8f84148c1e1531126ebfebc52ee8e5d621b60b14dd5"
 """SHA-256 of ``codalu schema`` at protocol version 5, without its descriptions

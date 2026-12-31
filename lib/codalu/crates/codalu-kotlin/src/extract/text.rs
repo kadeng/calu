@@ -136,23 +136,48 @@ pub(super) fn unary_operator(token: Kind) -> Option<&'static str> {
     })
 }
 
-/// Check whether an expression is a constant of the language.
+/// Find the type of an integer constant for which no other type is expected.
+///
+/// Args:
+/// - `text`: The constant as written, such as `1_000`, `0xFFu` or `2L`.
+///
+/// Returns:
+/// `Int` or `UInt`, and `Long` or `ULong` for one with an `L` or too large for the shorter type.
+fn integer_type(text: &str) -> &'static str {
+    let short = text.trim_end_matches('L');
+    let digits = short.trim_end_matches(['u', 'U']);
+    let is_unsigned = digits.len() < short.len();
+    let plain = digits.replace('_', "").to_ascii_lowercase();
+    let value = if let Some(hex) = plain.strip_prefix("0x") {
+        u64::from_str_radix(hex, 16)
+    } else if let Some(binary) = plain.strip_prefix("0b") {
+        u64::from_str_radix(binary, 2)
+    } else {
+        plain.parse()
+    };
+    let most = if is_unsigned {
+        u64::from(u32::MAX)
+    } else {
+        i32::MAX as u64
+    };
+    let is_long = short.len() < text.len() || value.is_ok_and(|value| value > most);
+    match (is_unsigned, is_long) {
+        (false, false) => "Int",
+        (false, true) => "Long",
+        (true, false) => "UInt",
+        (true, true) => "ULong",
+    }
+}
+
+/// Check whether an expression is a number as written, without a sign.
 ///
 /// Args:
 /// - `kind`: Kind of its node.
 ///
 /// Returns:
-/// True for numbers, characters, `true`, `false`, `null` and strings.
-pub(super) fn is_constant(kind: Kind) -> bool {
-    matches!(
-        kind,
-        Kind::INTEGER_CONSTANT
-            | Kind::FLOAT_CONSTANT
-            | Kind::BOOLEAN_CONSTANT
-            | Kind::CHARACTER_CONSTANT
-            | Kind::NULL
-            | Kind::STRING_TEMPLATE
-    )
+/// True for integer and floating point constants, false for a character.
+pub(super) fn is_number(kind: Kind) -> bool {
+    matches!(kind, Kind::INTEGER_CONSTANT | Kind::FLOAT_CONSTANT)
 }
 
 impl Walk<'_> {
@@ -335,9 +360,7 @@ impl Walk<'_> {
                 match token.and_then(|token| unary_operator(t.kind(token))) {
                     Some("not") => "as[Boolean]".into(),
                     Some("inc" | "dec") | None => inner(),
-                    Some(_) if t.expression(node).is_some_and(|e| is_constant(t.kind(e))) => {
-                        inner()
-                    }
+                    Some(_) if t.expression(node).is_some_and(|e| is_number(t.kind(e))) => inner(),
                     Some(name) => format!("{}.{name}()", inner()),
                 }
             }
@@ -347,8 +370,8 @@ impl Walk<'_> {
                 ty.map_or_else(|| "?".into(), |ty| format!("as[{}]", self.ty(ty)))
             }
             Kind::IS_EXPRESSION | Kind::BOOLEAN_CONSTANT => "as[Boolean]".into(),
-            Kind::INTEGER_CONSTANT if t.text(node).ends_with('L') => "as[Long]".into(),
-            Kind::INTEGER_CONSTANT => "as[Int]".into(),
+            Kind::INTEGER_CONSTANT => format!("as[{}]", integer_type(t.text(node))),
+            Kind::FLOAT_CONSTANT if t.text(node).ends_with(['f', 'F']) => "as[Float]".into(),
             Kind::FLOAT_CONSTANT => "as[Double]".into(),
             Kind::CHARACTER_CONSTANT => "as[Char]".into(),
             Kind::STRING_TEMPLATE => "as[String]".into(),
@@ -525,6 +548,24 @@ mod tests {
         let text = "/**\n     * Save.\n     *\n     *   - * all\n     */";
         assert_eq!(documentation(text), "Save.\n\n  - * all");
         assert_eq!(documentation("/** One line. */"), "One line.");
+    }
+
+    /// The suffix and the size of an integer constant give its type.
+    #[test]
+    fn integers_have_the_type_of_the_compiler() {
+        for (text, ty) in [
+            ("2_147_483_647", "Int"),
+            ("2_147_483_648", "Long"),
+            ("0x7FFFFFFF", "Int"),
+            ("0XFFFFFFFF", "Long"),
+            ("0b11", "Int"),
+            ("1L", "Long"),
+            ("0xFFFFFFFFu", "UInt"),
+            ("4294967296U", "ULong"),
+            ("1uL", "ULong"),
+        ] {
+            assert_eq!(integer_type(text), ty, "{text}");
+        }
     }
 
     /// A name in backticks keeps its words and loses what would split an expression.

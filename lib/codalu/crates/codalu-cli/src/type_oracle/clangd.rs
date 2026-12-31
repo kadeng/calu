@@ -12,8 +12,8 @@
 //! a time, and none stays open: a hundred open files took 10 GB in a CUDA project with large
 //! templates.
 
-use super::Setup;
 use super::lsp::{Answer, Dialect, Sources};
+use super::{Setup, new_directory};
 use codalu_core::resolve::{Files, Meaning, Origin};
 use codalu_core::{Facts, Language};
 use serde_json::{Value as V, json};
@@ -147,8 +147,7 @@ fn is_cuda(path: &str) -> bool {
 /// The new directory with one file per header, all with the same content; `None` if it can't be
 /// written.
 fn write_cuda() -> Option<PathBuf> {
-    let directory = std::env::temp_dir().join(format!("codalu-cuda-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).ok()?;
+    let directory = new_directory("cuda")?;
     for name in CUDA_HEADERS {
         let content = if name == "cuda.h" {
             CUDA
@@ -372,5 +371,22 @@ mod tests {
         assert!(flags(true, "/p/a.h").contains("-xc++ -std=c++20"));
         assert!(flags(true, "/p/a.c").contains("-xc "));
         assert!(flags(true, "/p/a.cuh").contains("-xcuda"));
+    }
+
+    /// The end of one `clangd` leaves the CUDA headers of another one in place. Writes both to
+    /// the temporary directory and removes them.
+    #[test]
+    fn each_clangd_has_headers_of_its_own() {
+        let clangd = || {
+            let mut clangd = Clangd::default();
+            clangd.cuda = write_cuda();
+            clangd
+        };
+        let headers = |c: &Clangd| c.cuda.as_ref().unwrap().join("cuda_runtime.h");
+        let (first, second) = (clangd(), clangd());
+        let gone = headers(&first);
+        drop(first);
+        assert!(!gone.exists());
+        assert!(headers(&second).is_file());
     }
 }

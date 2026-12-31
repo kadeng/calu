@@ -254,6 +254,7 @@ fn container(name: &str) -> &str {
         | "ConcurrentBag"
         | "ConcurrentQueue"
         | "ConcurrentStack"
+        | "BlockingCollection"
         | "Stack"
         | "Span"
         | "ReadOnlySpan"
@@ -999,7 +1000,11 @@ impl<'a> Lookup<'a> {
         if !callees.open && (!out.is_empty() || absent) {
             return (out, absent);
         }
-        let call = f.facts.scoping.as_ref().and_then(|s| (s.library)(name));
+        let call = f
+            .facts
+            .scoping
+            .as_ref()
+            .and_then(|s| (s.library)(UNKNOWN, name));
         let first = literal.args.iter().find(|arg| !is_literal(arg));
         let subject = receiver.or(first.map(String::as_str)).unwrap_or("");
         let used = LibraryUse {
@@ -1358,7 +1363,7 @@ impl<'a> Lookup<'a> {
             let unit = &file.facts.units[*i];
             if unit.kind == "get" {
                 for ty in self.result(id, false, depth + 1) {
-                    out.extend(self.call_value(&ty, depth));
+                    out.extend(self.invoked(&ty, args, depth));
                 }
             } else if scoping::fits(
                 file.language,
@@ -1429,7 +1434,7 @@ impl<'a> Lookup<'a> {
             if !found.is_empty() {
                 return found;
             }
-            return self.library_result(f, scope, &callee, args, depth);
+            return self.library_result(f, scope, UNKNOWN, &callee, args, depth);
         };
         let path = self.path(f, scope, receiver, name);
         if !path.is_empty() {
@@ -1467,7 +1472,7 @@ impl<'a> Lookup<'a> {
                 found = self.results(&near, args, depth);
             }
             if found.is_empty() {
-                found = self.library_result(f, scope, &callee, args, depth);
+                found = self.library_result(f, scope, &ty, &callee, args, depth);
             }
             out.extend(found);
         }
@@ -1492,6 +1497,7 @@ impl<'a> Lookup<'a> {
     /// Args:
     /// - `f`: File containing the call.
     /// - `scope`: Scope of the call.
+    /// - `on`: Resolved type it is called on, `?` without one.
     /// - `callee`: The called function.
     /// - `args`: Written arguments.
     /// - `depth`: Current recursion depth.
@@ -1503,6 +1509,7 @@ impl<'a> Lookup<'a> {
         &mut self,
         f: &'a File,
         scope: &str,
+        on: &str,
         callee: &Callee<'_>,
         args: &[&str],
         depth: u8,
@@ -1511,7 +1518,7 @@ impl<'a> Lookup<'a> {
             .facts
             .scoping
             .as_ref()
-            .and_then(|s| (s.library)(callee.name));
+            .and_then(|s| (s.library)(on, callee.name));
         let Some(call) = call.filter(|call| call.returns != UNKNOWN) else {
             if callee.name.starts_with(char::is_uppercase) && f.language != Language::CSharp {
                 // Only constructors and functions that act like one have such names.
@@ -1598,7 +1605,7 @@ impl<'a> Lookup<'a> {
                 .facts
                 .scoping
                 .as_ref()
-                .and_then(|s| (s.library_property)(name));
+                .and_then(|s| (s.library_property)(&ty, name));
             let property = property.filter(|_| !self.view.bases.contains_key(&ty));
             let used = LibraryUse {
                 subject: receiver,

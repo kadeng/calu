@@ -783,6 +783,47 @@ fn use_other(o: &Other) -> u32 { o.get() }
         )
         self.assert_calls(review, method_id, [("crate.use_method", "reaches")])
 
+    def test_names_in_patterns(self):
+        """A pattern uses the enum or struct it names, also through an alias or a glob import.
+
+        A pattern with a variant of the same name in another enum is told apart.
+        """
+        status, point = "crate.model.Status", "crate.model.Point"
+        unit, other = "crate.model.Unit", "crate.model.Other"
+        review = self.compare_scenario("rust/names_in_patterns", [status, point, unit, other])
+        uses = ["by_match"] * 3 + ["by_alias", "by_else", "by_loop", "by_glob"]
+        others = ["by_other"] * 2
+        for target, reaches, ruled_out in (
+            (status, uses, others),
+            # `Other` has no variant `Failed`, so that pattern of `by_match` is no candidate.
+            (other, others, uses[1:]),
+            (point, ["by_parameter", "by_closure"], []),
+            (unit, ["by_bare_name"], []),
+        ):
+            expected = [(f"crate.{name}", "reaches") for name in reaches]
+            expected += [(f"crate.{name}", "ruled_out") for name in ruled_out]
+            self.assert_calls(review, target, expected, kinds=("reference",))
+
+    def test_discriminants_and_unions(self):
+        """An enum uses what its discriminants call, and a union is a unit like a struct."""
+        base, other, bits = "crate.size.base", "crate.size.other", "crate.Bits"
+        review = self.compare_scenario(
+            "rust/discriminants_and_unions",
+            [base, other, bits, "crate.Bits.clear", "crate.Whole"],
+            outline=["lib.rs"],
+        )
+        self.assert_calls(
+            review,
+            base,
+            [("crate.Level", "reaches"), ("crate.Level", "reaches"), (bits, "reaches")],
+        )
+        self.assert_calls(review, other, [("crate.Apart", "reaches")])
+        self.assert_calls(review, "crate.Bits.clear", [("crate.reset", "reaches")])
+        self.assertEqual(review.answers(bits), {"crate.build": "reaches", "crate.take": "reaches"})
+        self.assertEqual(review.answers("crate.Whole"), {"crate.apart": "reaches"})
+        (union,) = [u for u in review.outlines["lib.rs"]["units"] if u["name"] == "Bits"]
+        self.assertEqual((union["kind"], union["doc"]), ("class", "Two views of the same bytes."))
+
     def test_value_normalization_turbofish_deref_arc_and_globals(self):
         """Turbofish chains, super paths, derefs, Arc::new, and globals infer cleanly."""
         review = self.compare_scenario(

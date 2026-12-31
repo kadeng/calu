@@ -4,7 +4,7 @@
 //! Call [`module`] to map a crate-relative `.rs` path into the `crate`
 //! namespace (workspace callers prefix the crate name during linking), [`check`]
 //! for a quick syntax parse, or [`extract`] to build file-local [`Facts`]:
-//! - Structs, enums, and traits are all modeled as `"class"` units in the shared
+//! - Structs, unions, enums, and traits are all modeled as `"class"` units in the shared
 //!   cross-language index.
 //! - After visiting a file, [`extract`] folds same-file concrete `impl` blocks
 //!   into their local type definitions (adding trait contracts to `unit.bases`,
@@ -77,6 +77,8 @@ pub fn check(source: &str) -> Result<usize, (u32, String)> {
 /// `#[pyclass(name = "...")]` and standard-library/external Rust trait
 /// contracts are resolved post-link in `codalu-core`.
 ///
+/// A `#!` line at the start is no code and counts for the offsets.
+///
 /// If `syn::parse_file` fails, returns [`Facts::broken`] (word-level fallback
 /// hits and a coverage gap). Byte offsets are cast to `u32`, so `source` must
 /// be smaller than 4 GiB.
@@ -87,7 +89,12 @@ pub fn check(source: &str) -> Result<usize, (u32, String)> {
 /// Returns:
 /// Completed file-local [`Facts`], or [`Facts::broken`] if parsing fails.
 pub fn extract(source: &str) -> Facts {
-    let file = match syn::parse_file(source) {
+    // `parse_file` cuts a shebang line off before it counts. Spaces in its place keep the offsets.
+    let parsed = syn::parse_file(source).and_then(|file| match &file.shebang {
+        Some(line) => syn::parse_file(&(" ".repeat(line.len()) + &source[line.len()..])),
+        None => Ok(file),
+    });
+    let file = match parsed {
         Ok(f) => f,
         Err(e) => return Facts::broken(source, e.to_string()),
     };
@@ -357,6 +364,19 @@ impl<'s> Collector<'s> {
                 .expect("site before its path")
                 .access = Access::Path;
         }
+    }
+
+    /// Record the path of a variant, struct, or union in a pattern.
+    ///
+    /// Gives it `Access::Path` also for one segment: a pattern never names a
+    /// local variable's value.
+    ///
+    /// Args:
+    /// - `path`: Path as written in the pattern.
+    fn pattern_path(&mut self, path: &ast::Path) {
+        let name = self.path(path);
+        self.site(path.span(), SiteKind::Reference, &name, vec![]);
+        self.f.sites.last_mut().unwrap().access = Access::Path;
     }
 
     /// Translate a `self`, `super`, `self.*`, or `super.*` path into a
@@ -889,6 +909,7 @@ impl<'s> Collector<'s> {
                     self.f.units[i].params.push((n, ty));
                 }
                 ast::FnArg::Typed(v) => {
+                    self.visit_pat(&v.pat);
                     let ty = self.ty(&v.ty);
                     let n = match v.pat.as_ref() {
                         Pat::Ident(p) if p.subpat.is_none() => {
@@ -1434,9 +1455,10 @@ impl<'a> Visit<'a> for Collector<'_> {
     }
     /// Define a single `"class"` unit for an enum, register file-relative
     /// `<Enum>.<Variant>` aliases pointing back to the enum so variant paths and
-    /// constructors in expressions resolve on `impact(<Enum>)`, and extract any
-    /// `#[serde(...)]` callback paths from the enum, its variants, and variant
-    /// fields via `attributes::serde`. A variant path in a pattern records no site.
+    /// constructors in expressions and patterns resolve on `impact(<Enum>)`, and
+    /// extract any `#[serde(...)]` callback paths from the enum, its variants, and
+    /// variant fields via `attributes::serde`. Uses in explicit discriminants
+    /// (`Low = base()`) belong to the enum.
     ///
     /// Args:
     /// - `x`: Enum declaration, including all variants and fields.
@@ -1459,7 +1481,36 @@ impl<'a> Visit<'a> for Collector<'_> {
             for field in &variant.fields {
                 attributes::serde(&mut self.f, index, &field.attrs);
             }
+            if let Some((_, value)) = &variant.discriminant {
+                let owner = std::mem::replace(&mut self.owner, index);
+                self.visit_expr(value);
+                self.owner = owner;
+            }
         }
+    }
+    /// Define a `"class"` unit for a union and bind each field to its normalized
+    /// type. Uses in the field types, such as an array's length, belong to the union.
+    ///
+    /// Args:
+    /// - `x`: Union declaration.
+    fn visit_item_union(&mut self, x: &ast::ItemUnion) {
+        let name = self.name(&id(&x.ident));
+        let index = self.declaration(
+            x.span(),
+            name.clone(),
+            "class",
+            &x.attrs,
+            x.span().byte_range().end,
+            vec![],
+        );
+        let owner = std::mem::replace(&mut self.owner, index);
+        for field in &x.fields.named {
+            if let Some(ident) = &field.ident {
+                self.f.bind(join(&name, &id(ident)), self.ty(&field.ty));
+            }
+            self.visit_type(&field.ty);
+        }
+        self.owner = owner;
     }
     /// Define a `"class"` unit for a trait with its supertraits as `bases`,
     /// then visit its required and default methods with `self.class` set to the
@@ -1675,6 +1726,49 @@ impl<'a> Visit<'a> for Collector<'_> {
         );
         self.visit_expr(&x.base);
     }
+    /// Record the variant or struct a pattern such as `Status::Done(n)` names as
+    /// `SiteKind::Reference`, then visit the patterns inside.
+    ///
+    /// The visitors of `match`, `let`, `for`, closures, and functions call
+    /// `visit_pat` for these sites and bind the variables on their own. Paths
+    /// without fields come to [`Self::visit_expr_path`], and literals, ranges, and
+    /// macros in a pattern are visited like those in an expression.
+    ///
+    /// Args:
+    /// - `x`: Tuple-struct pattern.
+    fn visit_pat_tuple_struct(&mut self, x: &ast::PatTupleStruct) {
+        self.pattern_path(&x.path);
+        visit::visit_pat_tuple_struct(self, x);
+    }
+    /// Record the variant, struct, or union a pattern such as `Point { x, .. }`
+    /// names as `SiteKind::Reference`, then visit the patterns of its fields.
+    ///
+    /// Args:
+    /// - `x`: Struct pattern.
+    fn visit_pat_struct(&mut self, x: &ast::PatStruct) {
+        self.pattern_path(&x.path);
+        visit::visit_pat_struct(self, x);
+    }
+    /// Record a bare name in a pattern that may be a variant or a unit struct
+    /// (`Active` after `use Status::*`) as `SiteKind::Reference`, then visit the
+    /// pattern after `@`.
+    ///
+    /// The syntax does not tell such a name from a new variable, so only names that
+    /// start with a capital letter are recorded, as Rust's naming rules ask for. The
+    /// name is bound as a variable too.
+    ///
+    /// Args:
+    /// - `x`: Identifier pattern.
+    fn visit_pat_ident(&mut self, x: &ast::PatIdent) {
+        if x.by_ref.is_none()
+            && x.mutability.is_none()
+            && x.subpat.is_none()
+            && id(&x.ident).starts_with(char::is_uppercase)
+        {
+            self.pattern_path(&x.ident.clone().into());
+        }
+        visit::visit_pat_ident(self, x);
+    }
     /// Visit a `let` binding, walking the initializer and any `else` diverging
     /// branch before binding the pattern via [`Collector::bind_pattern`] to
     /// `={scope}\0{value}` (or `"?"` when uninitialized).
@@ -1687,6 +1781,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             if let Some((_, e)) = &init.diverge {
                 self.visit_expr(e);
             }
+            self.visit_pat(&x.pat);
             let value = format!(
                 "={}\0{}",
                 self.f.scope_name(self.scope),
@@ -1694,6 +1789,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             );
             self.bind_pattern(&x.pat, &value);
         } else {
+            self.visit_pat(&x.pat);
             self.bind_pattern(&x.pat, "?");
         }
     }
@@ -1711,6 +1807,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         let parent = self.f.scope_name(prev).to_owned();
         self.scope = self.f.local_scope(&parent, "let", LocalKind::Block);
         let value = format!("={origin}\0{}", self.value(&x.expr));
+        self.visit_pat(&x.pat);
         self.bind_pattern(&x.pat, &value);
     }
     /// Visit an `if` / `if let` expression with isolated `Scope::Local` scopes
@@ -1788,6 +1885,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         let value = format!("={origin}\0{}", self.value(&x.expr));
         for arm in &x.arms {
             self.scope = self.f.local_scope(&origin, "arm", LocalKind::Block);
+            self.visit_pat(&arm.pat);
             self.bind_pattern(&arm.pat, &value);
             if let Some((_, guard)) = &arm.guard {
                 self.visit_expr(guard);
@@ -1808,6 +1906,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         let old = self.scope;
         let origin = self.f.scope_name(old).to_owned();
         self.scope = self.f.local_scope(&origin, "for", LocalKind::Block);
+        self.visit_pat(&x.pat);
         self.bind_pattern(&x.pat, &format!("={origin}\0{}#iter", self.value(&x.expr)));
         self.visit_block(&x.body);
         self.scope = old;
@@ -1825,6 +1924,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             .f
             .local_scope(&self.name(""), "closure", LocalKind::Function);
         for pat in &x.inputs {
+            self.visit_pat(pat);
             self.bind_pattern(pat, "?");
         }
         self.visit_expr(&x.body);
@@ -1989,6 +2089,32 @@ mod tests {
         );
         assert_eq!(facts.imports.get("bg.*").map(String::as_str), Some(".io.*"));
         assert_eq!(facts.imports.get("bg.me").map(String::as_str), Some(".bg"));
+    }
+
+    /// A shebang line keeps its place: units and sites after it point at their own
+    /// text, also behind letters of several bytes. An inner attribute is no shebang.
+    #[test]
+    fn a_shebang_line_counts_for_the_offsets() {
+        for first in [
+            "#!/usr/bin/env -S cargo -Zscript # é",
+            "#![allow(unused)]",
+            "",
+        ] {
+            let source = format!("{first}\n// ü\nfn save() {{}}\nfn main() {{ save(); }}\n");
+            let facts = extract(&source);
+            let texts: Vec<_> = facts.units[1..]
+                .iter()
+                .map(|u| &source[u.start as usize..u.end as usize])
+                .collect();
+            assert_eq!(texts, ["fn save() {}", "fn main() { save(); }"], "{first}");
+            let sites: Vec<_> = facts
+                .sites
+                .iter()
+                .map(|s| &source[s.start as usize..s.end as usize])
+                .collect();
+            assert_eq!(sites, ["save()"], "{first}");
+        }
+        assert_eq!(extract("#!/usr/bin/env cargo").units.len(), 1);
     }
 
     /// A trait inside a method starts without the generics of the outer `impl`,

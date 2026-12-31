@@ -15,6 +15,12 @@ class Shelf {
   /** Look a book up. */
   readonly get: Lookup = (key) => key;
 }
+interface Route extends Lookup {
+  path: string;
+}
+interface Tag {
+  tag: string;
+}
 const wide = { get: (key: string) => key, close: () => {} };
 const narrow: { get(key: string): string } = pool.main;
 
@@ -58,6 +64,15 @@ export function functions(run: number, jobs: { run: () => void }, later: () => v
   remote.run(later); // "library function"
   const event = { run: later };
   event.run(); // "callback"
+}
+
+export function callables(route: { run: Route }, tagged: { run: Tag }, list: { run: () => string[] }, all: { run: (() => void)[] }): unknown[] {
+  const found = [];
+  { const { run } = route; found.push(run); } // "interface with an inherited signature"
+  { const { run } = tagged; found.push(run); } // "interface without a signature"
+  { const { run } = list; found.push(run); } // "function that returns an array"
+  { const { run } = all; found.push(run); } // "array of functions"
+  return found;
 }
 
 export function construct(Kind: typeof Database, Other: new (path: string) => object, make: (path: string) => object): void {

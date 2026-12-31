@@ -40,7 +40,7 @@ pub fn extract(text: &str, script: bool) -> Facts {
             generated: BTreeMap::new(),
             literals: BTreeMap::new(),
             library: library::call,
-            library_property: library::property,
+            library_property: |_, name| library::property(name),
             function_type: |_, _| None,
             implicit_package: |_| None,
             supertypes: |_| None,
@@ -1269,8 +1269,8 @@ impl<'t> Walk<'t> {
         self.take_apart(node, &origin, &value);
     }
 
-    /// Bind the names of a pattern to the components of a value, and record the calls of the
-    /// `component` functions.
+    /// Bind the names of a pattern to the parts of a value, and record how each part is read: by
+    /// a call of a `component` function, or by the property that `(val name = field)` names.
     ///
     /// Args:
     /// - `node`: `DESTRUCTURING_DECLARATION`.
@@ -1287,24 +1287,34 @@ impl<'t> Walk<'t> {
                 continue;
             };
             let name = identifier(self.t.text(name));
-            if name == "_" {
+            // `(val name = field)` and `(val field)` take a property by its name. `[val name]`
+            // takes the next component.
+            let field = self.t.after(entry, Kind::EQ);
+            let by_name = self.t.child(node, Kind::LPAR).is_some()
+                && (field.is_some()
+                    || self.t.child(entry, Kind::VAL_KEYWORD).is_some()
+                    || self.t.child(entry, Kind::VAR_KEYWORD).is_some());
+            if name == "_" && !by_name {
                 continue;
             }
-            // `(val name = field)` takes a field by its name.
-            let by_name = self.t.child(entry, Kind::VAL_KEYWORD).is_some()
-                || self.t.child(entry, Kind::VAR_KEYWORD).is_some()
-                || self.t.child(entry, Kind::EQ).is_some();
+            let (kind, part, given) = if by_name {
+                let field = field.map_or_else(|| name.clone(), |field| self.value(field));
+                // The parentheses end a `#0`, the parameter of a function literal.
+                let part = format!("({value}).{field}");
+                (SiteKind::Read, part.clone(), part)
+            } else {
+                let call = join(value, &format!("component{}", i + 1));
+                (SiteKind::Implicit, call, format!("{value}#{i}"))
+            };
             let ty = match self.t.child(entry, Kind::TYPE_REFERENCE) {
                 Some(ty) => self.ty(ty),
-                None if by_name => "?".into(),
-                None => format!("={origin}\0{value}#{i}"),
+                None => format!("={origin}\0{given}"),
             };
-            let key = self.new_variable(&name);
-            self.f.bind(key, ty);
-            if !by_name {
-                let call = join(value, &format!("component{}", i + 1));
-                self.site(self.t.range(entry), SiteKind::Implicit, &call, vec![]);
+            if name != "_" {
+                let key = self.new_variable(&name);
+                self.f.bind(key, ty);
             }
+            self.site(self.t.range(entry), kind, &part, vec![]);
         }
     }
 
@@ -1681,18 +1691,32 @@ impl<'t> Walk<'t> {
         }
     }
 
+    /// Check whether an expression is a name or names with dots between them.
+    ///
+    /// Args:
+    /// - `node`: The expression.
+    ///
+    /// Returns:
+    /// False for a path with a call, `this` or any other expression in it.
+    fn is_path(&self, node: Node) -> bool {
+        match self.t.kind(node) {
+            Kind::REFERENCE_EXPRESSION => true,
+            Kind::DOT_QUALIFIED_EXPRESSION => {
+                let mut parts = self.t.children(node);
+                parts.all(|part| self.t.kind(part) == Kind::DOT || self.is_path(part))
+            }
+            _ => false,
+        }
+    }
+
     /// Record the class or value before `::class`.
     ///
-    /// A name or a dotted expression becomes one reference. Calls inside a dotted expression are
-    /// not recorded. Any other expression is visited.
+    /// A name or a dotted path of names becomes one reference. Any other expression is visited.
     ///
     /// Args:
     /// - `node`: Expression before the colons.
     fn type_use(&mut self, node: Node) {
-        if matches!(
-            self.t.kind(node),
-            Kind::REFERENCE_EXPRESSION | Kind::DOT_QUALIFIED_EXPRESSION
-        ) {
+        if self.is_path(node) {
             let name = self.value(node);
             self.site(self.t.range(node), SiteKind::Reference, &name, vec![]);
         } else {
@@ -1720,10 +1744,10 @@ impl<'t> Walk<'t> {
         }
     }
 
-    /// Record a call of an operator function, unless it is called on a constant.
+    /// Record a call of an operator function, except for the sign of a number such as `-1`.
     ///
-    /// An operator on a constant is nearly always one of the library. An extension operator of
-    /// the project that is called on a constant, as in `2.0 * vector`, is missed.
+    /// A number has its own `unaryMinus` and `unaryPlus`, which come before every extension.
+    /// Any other operator on a constant can be an extension of the project: `2.0 * vector`.
     ///
     /// Args:
     /// - `whole`: Expression to report as the place.
@@ -1731,10 +1755,11 @@ impl<'t> Walk<'t> {
     /// - `name`: Name of the function.
     /// - `args`: Normalized arguments.
     fn operator_call(&mut self, whole: Node, operand: Node, name: &str, args: Vec<String>) {
-        if !text::is_constant(self.t.kind(operand)) {
-            let call = join(&self.value(operand), name);
-            self.site(self.t.range(whole), SiteKind::Implicit, &call, args);
+        if args.is_empty() && text::is_number(self.t.kind(operand)) {
+            return;
         }
+        let call = join(&self.value(operand), name);
+        self.site(self.t.range(whole), SiteKind::Implicit, &call, args);
     }
 
     /// Visit an expression with an operator between two operands.

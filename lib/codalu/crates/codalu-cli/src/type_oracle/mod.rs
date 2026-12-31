@@ -31,7 +31,8 @@ use lsp::Dialect;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The programs Codalu can ask.
 #[derive(
@@ -96,7 +97,7 @@ pub struct Setup {
     /// More directories to import from, searched before the installed packages. Python only.
     #[serde(default)]
     extra_paths: Vec<String>,
-    /// Further compiler flags, such as `-DNAME`. C, C++ and CUDA only.
+    /// Further compiler flags, such as `-DNAME`. C, C++ and CUDA only. Not used in a project with a `compile_commands.json` in its root or in `build`.
     #[serde(default)]
     flags: Vec<String>,
 }
@@ -144,6 +145,28 @@ pub trait TypeOracle {
     fn ask(&mut self, root: &Path, view: &View, questions: &[Question]) -> Answers;
 }
 
+/// Create a directory of our own below the temporary one.
+///
+/// Args:
+/// - `purpose`: A word for its name.
+///
+/// Returns:
+/// The new, empty directory, whose name no other call gets; `None` if it can't be created.
+fn new_directory(purpose: &str) -> Option<PathBuf> {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let number = LAST.fetch_add(1, Ordering::Relaxed);
+        let name = format!("codalu-{purpose}-{}-{number}", std::process::id());
+        let directory = std::env::temp_dir().join(name);
+        match std::fs::create_dir(&directory) {
+            Ok(()) => return Some(directory),
+            // An earlier process with the same ID left it behind.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return None,
+        }
+    }
+}
+
 /// Start the program of a setup for a checkout.
 ///
 /// Args:
@@ -166,21 +189,24 @@ pub fn start(setup: &Setup, root: &Path, files: &Files) -> Result<Box<dyn TypeOr
         return Err("`flags` are for C, C++ and CUDA only".into());
     }
     Ok(match setup.kind {
-        Kind::Ty => Box::new(LanguageServer::start(ty::Ty, setup, root)?),
+        Kind::Ty => Box::new(LanguageServer::start(ty::Ty, setup, root, files)?),
         Kind::TypeScript => Box::new(LanguageServer::start(
             typescript::TypeScript::default(),
             setup,
             root,
+            files,
         )?),
         Kind::RustAnalyzer => Box::new(LanguageServer::start(
             rust_analyzer::RustAnalyzer::new(root, files),
             setup,
             root,
+            files,
         )?),
         Kind::Clangd => Box::new(LanguageServer::start(
             clangd::Clangd::new(setup, root, files),
             setup,
             root,
+            files,
         )?),
     })
 }

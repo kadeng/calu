@@ -1,7 +1,8 @@
 """Run small checked-in programs and compare calls with independent static results.
 
 The programs are the scenarios ``python/runtime_trace``,
-``python/runtime_generated_registry``, ``typescript/runtime_trace`` and
+``python/runtime_generated_registry``, ``python/runtime_module_lambda``,
+``typescript/runtime_trace`` and
 ``rust/runtime_trace`` below ``lib/codalu/test-scenarios``. Each test creates a
 fresh temporary directory, writes one program into it, starts a local
 ``codalu`` worker (from ``CODALU`` or ``target/release/codalu``), and executes
@@ -97,6 +98,20 @@ class TraceRecall(unittest.TestCase):
                 ("registry.make", "registry.Item.__post_init__"),
                 ("registry.skip", "registry.Manual.__init__"),
             },
+        )
+        self.assertEqual(list(missing_edges(self.worker, view, edges)), [])
+
+    def test_calls_inside_module_level_lambdas(self):
+        """A lambda of the top level calls for the module, at its own line, also a nested one."""
+        body = load_scenario("python/runtime_module_lambda")["fixture.py"]
+        view = self.snapshot("fixture.py", body)
+        namespace = {}
+        exec(compile(body, str(self.root / "fixture.py"), "exec"), namespace)
+        with observations(self.root, view) as edges:
+            namespace["use"]()
+        self.assertEqual(
+            [(e["owner"], e["target"], e["line"]) for e in edges],
+            [("fixture", "fixture.one", 9), ("fixture", "fixture.two", 10)],
         )
         self.assertEqual(list(missing_edges(self.worker, view, edges)), [])
 

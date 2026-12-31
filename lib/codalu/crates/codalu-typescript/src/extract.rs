@@ -113,7 +113,8 @@ enum Mutation {
 struct MemberWrite {
     /// Scope that declares the receiver's root variable, or the class itself for `this`.
     scope: String,
-    /// Receiver path below `scope` (`box.inner`), or `""` for `this`.
+    /// Receiver path below `scope` (`box.inner`), or `""` for `this`. A write below a member of
+    /// `this` has one entry for `box` and one for `this.box`.
     receiver: String,
     /// Name of the assigned property.
     property: String,
@@ -304,6 +305,17 @@ impl<'s> Collector<'s> {
             .get()
             .and_then(|rid| self.scoping.get_reference(rid).symbol_id())
             .map_or(self.scope, |sym| self.symbol_scope(sym))
+    }
+
+    /// Say whether names declared in a scope can be used as members of a module or namespace.
+    ///
+    /// Args:
+    /// - `scope`: Declaring scope.
+    ///
+    /// Returns:
+    /// `true` for the file's top level and the body of a TypeScript namespace.
+    fn is_module(&self, scope: Scope) -> bool {
+        matches!(scope, Scope::Unit(i) if self.f.units[i as usize].kind == "module")
     }
 
     /// Check whether an identifier reference matches `name` and has no local
@@ -835,23 +847,7 @@ impl<'s> Collector<'s> {
             }
             BindingPattern::AssignmentPattern(ap) => {
                 self.bind_pattern(&ap.left, base, assign_scope, alias_top);
-                let rhs = self.expr_key(&ap.right);
-                if let BindingPattern::BindingIdentifier(id) = &ap.left {
-                    let decl_scope = self.binding_scope(id);
-                    let key = join(self.f.scope_name(decl_scope), id.name.as_str());
-                    let binding = if decl_scope == self.scope {
-                        format!("={rhs}")
-                    } else {
-                        format!("={assign_scope}\0{rhs}")
-                    };
-                    self.f.bind(key, binding);
-                } else {
-                    let temp = self.fresh_temp("default");
-                    self.f
-                        .bind(self.name(&temp), format!("={assign_scope}\0{rhs}"));
-                    let local_scope = self.name("");
-                    self.bind_pattern(&ap.left, &temp, &local_scope, false);
-                }
+                self.bind_default(ap, assign_scope);
             }
             BindingPattern::ObjectPattern(obj) => {
                 for prop in &obj.properties {
@@ -894,6 +890,32 @@ impl<'s> Collector<'s> {
         }
     }
 
+    /// Bind the target of a pattern element with a default (`{ save = fallback }`) to the
+    /// default value, in addition to its other bindings.
+    ///
+    /// Args:
+    /// - `ap`: Pattern element with its default.
+    /// - `assign_scope`: Lexical scope name where the default is evaluated.
+    fn bind_default(&mut self, ap: &AssignmentPattern, assign_scope: &str) {
+        let rhs = self.expr_key(&ap.right);
+        if let BindingPattern::BindingIdentifier(id) = &ap.left {
+            let decl_scope = self.binding_scope(id);
+            let key = join(self.f.scope_name(decl_scope), id.name.as_str());
+            let binding = if decl_scope == self.scope {
+                format!("={rhs}")
+            } else {
+                format!("={assign_scope}\0{rhs}")
+            };
+            self.f.bind(key, binding);
+        } else {
+            let temp = self.fresh_temp("default");
+            self.f
+                .bind(self.name(&temp), format!("={assign_scope}\0{rhs}"));
+            let local_scope = self.name("");
+            self.bind_pattern(&ap.left, &temp, &local_scope, false);
+        }
+    }
+
     /// Recursively bind an [`AssignmentTarget`] (`x`, `({ close } = obj)`,
     /// `[a, b] = pair`, or member target) against `base` in each target
     /// identifier's declaring scope.
@@ -928,7 +950,7 @@ impl<'s> Collector<'s> {
                 };
                 self.f.bind(key.clone(), binding);
                 if let Some(rhs_alias) = alias_target
-                    && matches!(decl_scope, Scope::Unit(i) if self.f.units[i as usize].kind == "module")
+                    && self.is_module(decl_scope)
                 {
                     self.f.alias_value(key, rhs_alias.to_owned());
                 }
@@ -1102,7 +1124,7 @@ impl<'s> Collector<'s> {
                 let key = join(self.f.scope_name(decl_scope), id.name.as_str());
                 self.f.bind(key.clone(), format!("={assign_scope}\0{base}"));
                 if let Some(rhs_alias) = alias_target
-                    && matches!(decl_scope, Scope::Unit(i) if self.f.units[i as usize].kind == "module")
+                    && self.is_module(decl_scope)
                 {
                     self.f.alias_value(key, rhs_alias.to_owned());
                 }
@@ -1140,6 +1162,9 @@ impl<'s> Collector<'s> {
     /// Note the value assigned to `object.property` in `self.member_writes`. Notes
     /// nothing when [`Collector::member_owner`] can't name the receiver.
     ///
+    /// A write below a member of `this` (`this.box.store = x`) is also noted under that
+    /// spelling, with `"?"` beside the value.
+    ///
     /// Args:
     /// - `object`: Receiver expression of the member target.
     /// - `property`: Name of the assigned property.
@@ -1158,6 +1183,24 @@ impl<'s> Collector<'s> {
             } else {
                 format!("={assign_scope}\0{base}")
             };
+            // A read of `this.box.store` is looked up under that spelling. A nested function
+            // finds this entry too, and its `this` can be another object, so `"?"` is added.
+            if !receiver.is_empty()
+                && self
+                    .f
+                    .units
+                    .iter()
+                    .any(|u| u.name == scope && u.kind == "class")
+            {
+                for value in [value.clone(), "?".to_owned()] {
+                    self.member_writes.push(MemberWrite {
+                        scope: scope.clone(),
+                        receiver: join("this", &receiver),
+                        property: property.to_owned(),
+                        value,
+                    });
+                }
+            }
             self.member_writes.push(MemberWrite {
                 scope,
                 receiver,
@@ -1174,16 +1217,15 @@ impl<'s> Collector<'s> {
     /// chains in the root identifier's declaring scope. A nested regular function is
     /// treated like an arrow or a method: its `this` counts as the surrounding class,
     /// although it can be another object at run time. A string-literal key
-    /// (`obj["nested"].field`) counts as a member name. Parentheses, `!`, and type
-    /// assertions around a receiver are ignored.
+    /// (`obj["nested"].field`) and a private field (`this.#box.field`) count as member
+    /// names. Parentheses, `!`, and type assertions around a receiver are ignored.
     ///
     /// Args:
     /// - `object`: Receiver expression of the member target.
     ///
     /// Returns:
     /// `MemberWrite::scope` and `MemberWrite::receiver`, or `None` for `this` outside every
-    /// class and for receivers that are not such a member chain (calls, dynamic keys) or have
-    /// a private field in it (`this.#box`).
+    /// class and for receivers that are not such a member chain (calls, dynamic keys).
     fn member_owner(&self, object: &Expression) -> Option<(String, String)> {
         let mut chain = vec![];
         let mut cur = object;
@@ -1212,16 +1254,20 @@ impl<'s> Collector<'s> {
                 }
                 Expression::Identifier(id) => {
                     let decl_scope = self.reference_scope(id);
-                    chain.push(id.name.as_str());
+                    chain.push(id.name.to_string());
                     chain.reverse();
                     return Some((self.f.scope_name(decl_scope).to_owned(), chain.join(".")));
                 }
                 Expression::StaticMemberExpression(m) => {
-                    chain.push(m.property.name.as_str());
+                    chain.push(m.property.name.to_string());
                     cur = &m.object;
                 }
                 Expression::ComputedMemberExpression(m) => {
-                    chain.push(Self::literal_key(m)?);
+                    chain.push(Self::literal_key(m)?.to_owned());
+                    cur = &m.object;
+                }
+                Expression::PrivateFieldExpression(m) => {
+                    chain.push(format!("#{}", m.field.name));
                     cur = &m.object;
                 }
                 _ => return None,
@@ -1528,6 +1574,10 @@ impl<'s> Collector<'s> {
     /// `target_scope`, optionally inheriting fallback parameter/return types
     /// from an enclosing class field annotation and marking `optional` / `is_static`.
     ///
+    /// Binds `this` to the surrounding class for a class member, and to the annotation of a
+    /// `this` parameter. In any other function, also a method of an object literal, `this` is
+    /// bound to `"?"`.
+    ///
     /// Args:
     /// - `target_scope`: Lexical scope receiving the unit when named.
     /// - `x`: Parsed function AST node.
@@ -1578,13 +1628,19 @@ impl<'s> Collector<'s> {
         if matches!(kind, "method" | "get" | "set") {
             self.f.bind(self.name("this"), class.clone());
         }
-        if let Some(this_param) = &x.this_param
-            && let Some(ta) = &this_param.type_annotation
-        {
+        let this_type = x
+            .this_param
+            .as_ref()
+            .and_then(|p| p.type_annotation.as_ref());
+        if let Some(ta) = this_type {
             self.f.bind(
                 self.name("this"),
                 self.src(ta.type_annotation.span()).into(),
             );
+        } else if kind == "function" {
+            // The caller decides what `this` is. Without an entry a lookup would go on to a
+            // class around the function.
+            self.f.bind(self.name("this"), "?".into());
         }
         self.bounds(x.type_parameters.as_deref());
         self.signature(
@@ -2202,7 +2258,7 @@ impl<'s> Collector<'s> {
     /// - Each property of an object pattern (`{ a, b: c }`) becomes an alias of that
     ///   export; nested patterns are bound through a synthetic base. A computed key
     ///   records a `LintKind::DynamicLookup` lint, and its target, like a rest element,
-    ///   is bound to `"?"`.
+    ///   is bound to `"?"`. A default value is bound in addition to the export.
     /// - An array pattern is bound through a synthetic alias of the whole module.
     ///
     /// Args:
@@ -2247,10 +2303,15 @@ impl<'s> Collector<'s> {
                             if let BindingPattern::BindingIdentifier(id) = &ap.left {
                                 let local = id.name.as_str();
                                 let decl_scope = self.binding_scope(id);
-                                self.f.alias(
-                                    join(self.f.scope_name(decl_scope), local),
-                                    link.clone(),
-                                );
+                                let key = join(self.f.scope_name(decl_scope), local);
+                                self.f.alias(key.clone(), link.clone());
+                                // A second destination, so that uses of the name are
+                                // also found from the default.
+                                if let Some(default) =
+                                    self.static_value_alias(&ap.right, Scope::Unit(0))
+                                {
+                                    self.f.alias_value(key, default);
+                                }
                                 let kind = if imported != local {
                                     SiteKind::Alias
                                 } else {
@@ -2264,6 +2325,7 @@ impl<'s> Collector<'s> {
                                 let scope_name = self.name("");
                                 self.bind_pattern(&ap.left, &temp, &scope_name, false);
                             }
+                            self.bind_default(ap, &self.name(""));
                         }
                         nested => {
                             let temp = self.fresh_temp("import");
@@ -3313,7 +3375,9 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// The import forms, including `const y = require("m").prop`, emit an `Import` or
     /// `Alias` site. A declarator with both an annotation and an initializer emits
     /// `SiteKind::Assign` against the annotation; for a plain identifier the
-    /// annotation is also recorded in `self.f.claims`.
+    /// annotation is also recorded in `self.f.claims`. An identifier declared at the top
+    /// level or in a namespace, with a static path as its value, is also recorded in
+    /// `self.f.value_aliases`.
     ///
     /// Args:
     /// - `x`: Variable declarator with target pattern, optional type annotation, and initializer.
@@ -3409,7 +3473,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                             (self.owner, self.scope) = before;
                         }
                         other => {
-                            if decl_scope == Scope::Unit(0)
+                            if self.is_module(decl_scope)
                                 && let Some(alias) = self.static_value_alias(other, Scope::Unit(0))
                             {
                                 self.f.alias_value(key.clone(), alias);

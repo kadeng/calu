@@ -8,8 +8,7 @@
 //! A name is only looked up here if it leads to nothing in the indexed files, and for a call
 //! with a receiver only if the receiver has a library type. A name is listed if the common uses
 //! of that name in the standard library and in kotlinx.coroutines agree. The entry does not fit
-//! every other use: `times` returns the type of its left operand, which is wrong for
-//! `Int * Double`, and `find` is described for collections, not for `Regex`.
+//! every other use: `find` is described for collections, not for `Regex`.
 
 use codalu_core::LibraryCall;
 
@@ -19,11 +18,12 @@ const OPEN: &str = "?";
 /// Look up a function.
 ///
 /// Args:
+/// - `on`: Resolved type it is called on, or `?`.
 /// - `name`: Bare function name.
 ///
 /// Returns:
 /// Its [`LibraryCall`], or `None` for a function that is not listed.
-pub fn call(name: &str) -> Option<LibraryCall> {
+pub fn call(on: &str, name: &str) -> Option<LibraryCall> {
     let item = Some("$item");
     let subject = Some("$subject");
     let open = Some(OPEN);
@@ -82,8 +82,9 @@ pub fn call(name: &str) -> Option<LibraryCall> {
         "toList" | "toSet" | "toMutableList" | "toMutableSet" | "sorted" | "sortedWith"
         | "sortedDescending" | "asSequence" | "asIterable" | "filterNotNull" | "shuffled"
         | "asReversed" | "distinct" => (None, None, "List[$item]"),
-        "take" | "drop" | "takeLast" | "dropLast" | "reversed" | "orEmpty" | "plus" | "minus"
-        | "times" | "div" | "rem" | "toMutableMap" | "subList" => (None, None, "$subject"),
+        "plus" | "minus" | "times" | "div" | "rem" => (None, None, arithmetic(on, name)),
+        "take" | "drop" | "takeLast" | "dropLast" | "reversed" | "orEmpty" | "toMutableMap"
+        | "subList" => (None, None, "$subject"),
         "chunked" => (None, None, "List[$subject]"),
         "flatten" => (None, None, "$item"),
         "withIndex" => (None, None, "List[tuple[Int,$item]]"),
@@ -126,6 +127,29 @@ pub fn call(name: &str) -> Option<LibraryCall> {
         parameter,
         returns,
     })
+}
+
+/// Look up what an arithmetic operator returns.
+///
+/// Args:
+/// - `on`: Resolved type of the left operand, or `?`.
+/// - `name`: `plus`, `minus`, `times`, `div` or `rem`.
+///
+/// Returns:
+/// The type with the words of [`LibraryCall`]. The larger type of two numbers wins, so for most
+/// numbers both the left type and that of the right operand are given. `Char - Char` is an
+/// `Int` and `Char - Int` a `Char`. `Char + Int` is a `Char` and `Char + String` a `String`, so
+/// the right type is given there too. Everything else, such as a list or a string, keeps its type.
+fn arithmetic(on: &str, name: &str) -> &'static str {
+    match on.strip_prefix("kotlin.").unwrap_or(on) {
+        "Byte" | "Short" | "Int" => "Int|$argument",
+        "Long" => "Long|$argument",
+        "Float" => "Float|$argument",
+        "UByte" | "UShort" | "UInt" => "UInt|$argument",
+        "Char" if name == "minus" => "Char|Int",
+        "Char" => "Char|$argument",
+        _ => "$subject",
+    }
 }
 
 /// Look up a property.

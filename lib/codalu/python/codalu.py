@@ -265,9 +265,8 @@ def observations(root, view, source_roots=()):
     project caller. Calls made while loading a module (decorators, defaults,
     class-body expressions) are attributed to the enclosing module or function,
     and lambdas/comprehensions inside a function or class are attributed to their
-    lexical owner while preserving the call line inside the expression. Frames of
-    module-level ones are skipped like external frames, so their calls are recorded
-    at the nearest project caller further up the stack. When encountering frames
+    lexical owner, module-level ones to the module, while preserving the call line
+    inside the expression. When encountering frames
     named ``__annotate__``, this helper reads and parses the source file with
     ``ast.parse`` to distinguish Python 3.14+ (PEP 649) compiler-generated
     frames from user-written ``def __annotate__`` definitions. No runtime
@@ -356,9 +355,9 @@ def observations(root, view, source_roots=()):
             code: Python code object entering a call or on the calling stack.
             filename: The source path stored on ``code``.
             qualname: The qualified name stored on ``code``.
-            caller: Include module code and give anonymous expressions inside a
-                function or class their lexical owner, even when that function
-                has already returned.
+            caller: Include module code and give anonymous expressions their
+                lexical owner (a function, a class or the module), even when that
+                function has already returned.
 
         Returns:
             Qualified project ID, or None for external and unnamed frames.
@@ -381,10 +380,10 @@ def observations(root, view, source_roots=()):
         name = qualname.replace(".<locals>.", ".")
         if code.co_name.startswith("<"):
             # Attribute anonymous frames (<lambda>, comprehensions) to their lexical
-            # owner when walking callers; skip them as targets or when module-scoped.
-            if not caller or ".<" not in name:
+            # owner, at the top level the module, when walking callers; skip them as targets.
+            if not caller:
                 return None
-            name = name.partition(".<")[0]
+            return module + f".{name}".partition(".<")[0]
         return module + "." + name
 
     def symbol(code, caller=False):
@@ -530,8 +529,7 @@ def compare_observations(worker, view, rows, **params):
         rows: Observations with ``view``, ``owner``, ``target``, ``line``, and
             optional column/end range fields.
         **params: Further parameters of the ``impact`` request for each target,
-            such as ``type_oracles``. Requests for numbered siblings are sent
-            without them.
+            such as ``type_oracles``, also for numbered siblings.
 
     Yields:
         Pairs of ``(observation, match)`` grouped in sorted target order.
@@ -580,7 +578,7 @@ def compare_observations(worker, view, rows, **params):
                     alt = f"{target}#{suffix}"
                     if alt not in sibling_cache:
                         try:
-                            alt_res = worker.call("impact", view=view, targets=[alt])
+                            alt_res = worker.call("impact", view=view, targets=[alt], **params)
                         except ValueError:
                             sibling_cache[alt] = None
                         else:

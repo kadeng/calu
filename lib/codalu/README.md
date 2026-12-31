@@ -335,7 +335,7 @@ or convert values or can do arbitrary work — Codalu reports the standard-libra
 obligation **and** still looks up explicit callers such as `Config::default()`,
 `Page::from(n)`, `Config::from_str(s)`, and `job.await`.
 
-`impact` also catches three Rust-specific patterns:
+`impact` also catches four things that are specific to Rust:
 
 - **Serde callbacks:** A field marked `#[serde(deserialize_with = "decimal_text")]`
   can call `decimal_text`, so Codalu reports a `macro` site owned by the
@@ -344,6 +344,9 @@ obligation **and** still looks up explicit callers such as `Config::default()`,
 - **Explicit `#[path]` modules:** A literal `#[path = "../helpers.rs"] mod support;`
   redirects `support::read()` to `helpers.rs` as long as that file is in the
   indexed roots (otherwise Codalu records a coverage gap).
+- **Patterns:** `Status::Done(n)` in a `match`, a `let` or a parameter is a use of `Status`. A bare name
+  such as `Active` after `use Status::*` counts only if it starts with a capital letter, because
+  it could be a new variable.
 - **File includes:** `include_bytes!("parser.rs")` can depend on every byte of
   the file, producing an `include` site marked `unknown`. Codalu recognizes
   literal paths in `include!`, `include_str!`, and `include_bytes!`; a computed
@@ -366,8 +369,8 @@ blocks are units named `constructor`, and a setter is `count#2` beside its gette
 | `shape.draw()` | The type comes from a declaration, from `val shape = Circle()`, from the result of a function, or from an `is` check. A call on an interface is `covered` for its implementations, and `bindings` lists the obligation. |
 | `money.format()` | A member comes before an extension function. An extension function counts only if it is visible at the call and extends the type. |
 | `items.forEach { it.run() }` | `it`, named parameters and `this` get their types from the called function: from its declaration if it is in the project, and from a table for the common functions of the standard library. |
-| `a + b`, `a[0]`, `x in xs`, `val (a, b) = p`, `val x by Cached()`, `price(3)` | The use reaches the operator function (`plus`, `get`, `contains`, `component1`, `getValue`, `invoke`). |
-| `settings.limit = 3` | The use reaches the setter. A read reaches the getter. |
+| `a + b`, `2.0 * v`, `a[0]`, `x in xs`, `val (a, b) = p`, `val x by Cached()`, `price(3)` | The use reaches the operator function (`plus`, `get`, `contains`, `component1`, `getValue`, `invoke`). |
+| `settings.limit = 3` | The use reaches the setter. A read reaches the getter, and so does `(val max = limit) = settings`. |
 | `class Logged(s: Store) : Store by s` | Every implementation of `Store` can run behind `Logged`, so none is ruled out. |
 
 Codalu doesn't run Gradle or the Kotlin compiler, and it doesn't read libraries.
@@ -381,6 +384,11 @@ These are the limits:
   types.** `print(1)` reaches both `print(Int)` and `print(String)`.
 - **Smart casts don't follow the flow.** An `is` check adds a type for the whole
   function, so a call can be reported for one class too many.
+- **Arithmetic with two kinds of numbers can have the type of each.** `(1 * 2.5).show()` reaches
+  `Int.show` and `Double.show`, and `(char + 1).show()` reaches `Char.show` and `Int.show`.
+- **An extension operator of the project hides the library's.** With
+  `operator fun Double.times(v: Vec)` in sight, the result of `d * 2` counts as a `Vec` and not as
+  a `Double`, so `(d * 2).show()` is ruled out for `Double.show`.
 - **Library functions outside the table have an unknown result.** Calls on it are
   `unknown`, and so are calls in a literal that such a function takes.
 - **Library code that calls an override gives no row:** `equals`, `hashCode`,
@@ -424,6 +432,9 @@ These are the limits:
   `convention.<name>`.
 - **Record patterns don't count as uses of the accessors**, only of the record.
 - **`@JvmName` isn't read**, so Java calls of a Kotlin function with another name there are missed.
+- **A private method of a base class still takes a bare call.** With an import such as `import static tools.Tools.save`,
+  `save("a")` in a subclass means the imported method, because the private one isn't inherited. Codalu rules the imported
+  one out.
 - **Syntax that is new in Java 25** (`import module`, code before `super()`) makes a file a coverage gap.
 
 ### C#
@@ -491,6 +502,10 @@ These are the limits:
 - **Macros that replace syntax**, such as `BEGIN_NAMESPACE`, can hide where a function starts or ends. Its
   uses are still found, but may be listed for the wrong function.
 - **Files with other endings**, such as `.impl`, aren't read.
+- **`.c` and `.h` files may use C++ keywords as names.** `new(1)` there is a use of a function `new`. In a
+  C++ header a word such as `class` is therefore listed as well, if the project has a C function of that name.
+- **An `#include` that names a macro isn't followed.** A `static` function of a source file that is only
+  included that way is ruled out there.
 - **`clangd` has 5 s for a lookup.** In ThunderKittens, a CUDA library of templates, that settles about
   a quarter of the open places. In a plain C++ project it settles nearly all.
 

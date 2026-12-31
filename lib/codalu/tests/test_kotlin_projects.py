@@ -366,6 +366,23 @@ class Members(JvmScenario):
             {"read": 1, "write": 1},
         )
 
+    def test_a_property_that_holds_a_function(self):
+        """Calling a property with a getter gives the result of its function or ``invoke``."""
+        store, shelf = "shop.KitKt.Store.save", "shop.KitKt.Shelf.save"
+        review = self.compare_scenario("kotlin/function_properties", [store, shelf])
+        always, member = ["byOperator", "topLevel"], ["member"]
+        everywhere = sorted(always + member)
+        for old, target, reaches, ruled_out in (
+            (True, store, always, member),
+            (True, shelf, member, always),
+            (False, store, everywhere, []),
+            (False, shelf, [], everywhere),
+        ):
+            with self.subTest(target=target, old=old):
+                self.assertEqual(self.uses(review, target, "reaches", old=old), reaches)
+                self.assertEqual(self.uses(review, target, "ruled_out", old=old), ruled_out)
+                self.assertEqual(self.uses(review, target, "unknown", old=old), [])
+
     def test_a_property_that_overrides_a_java_getter(self):
         """Kotlin reads ``getTitle()`` of a Java class as ``title``.
 
@@ -450,6 +467,105 @@ class Calls(JvmScenario):
         self.assertIn((ordered, "convention.compareTo"), review.obligations())
         (call,) = review.callees["math.VecKt.called"]["callees"]
         self.assertEqual([d["id"] for d in call["definitions"]], [unit["invoke"]])
+
+    def test_operators_on_constants(self):
+        """An extension operator is found where a number or a string is on its left side.
+
+        ``in`` calls it on the right side. A sign of a number is never an extension.
+        """
+        names = ["times", "times#2", "unaryPlus", "Line.end", "contains", "draw"]
+        units = [f"units.UnitsKt.{name}" for name in names]
+        times, longs, line, end, contains, draw = units
+        review = self.compare_scenario("kotlin/numbers", units)
+        self.assertEqual({u["id"] for u in review.diff["units"]}, {times})
+        hidden = "intDouble intLong unread"
+        module = "app.ConstantsKt"
+        for old in (False, True):
+            after = [] if old else ["times"]
+            self.assertEqual(
+                self.uses(review, times, "reaches", old=old),
+                sorted([module, "double", "drawn", "variable", *after]),
+            )
+            self.assertEqual(
+                self.uses(review, times, "ruled_out", old=old), sorted(["long", *hidden.split()])
+            )
+            self.assertEqual(self.uses(review, times, "unknown", old=old), [])
+            self.assertEqual(self.uses(review, longs, "reaches", old=old), [module, "long"])
+        self.assert_uses(review, line, reaches="line")
+        self.assert_uses(review, end, reaches="line")
+        self.assert_uses(review, contains, reaches="inside")
+        self.assert_uses(review, draw, reaches="drawn")
+
+    def test_types_of_numbers(self):
+        """The suffix and size of a constant and both operands of an operator give the type.
+
+        Of two different operands the type of each is possible.
+        """
+        names = ["Float", "Double", "Long", "Int", "UInt", "ULong", "Char", "String"]
+        units = ["units.UnitsKt.show", *(f"units.UnitsKt.show#{i}" for i in range(2, 9))]
+        review = self.compare_scenario("kotlin/numbers", units)
+        mixed = {
+            "Double": ["doubleInt", "intDouble"],
+            "Long": ["intLong"],
+            "Int": ["chars", "intDouble", "intLong", "moved", "unread"],
+            "Char": ["chars", "joined", "moved"],
+            "String": ["joined"],
+        }
+        constants = {f"show{name}" for name in names} - {"showChar", "showString"}
+        operators = {"chars", "doubleInt", "intDouble", "intLong", "joined", "moved", "unread"}
+        for name, unit in zip(names, units, strict=True):
+            own = {*mixed.get(name, []), f"show{name}"} & (constants | operators)
+            unknown = {"unread"} - own
+            self.assert_uses(
+                review,
+                unit,
+                reaches=" ".join(own),
+                unknown=" ".join(unknown),
+                ruled_out=" ".join((constants | operators) - own - unknown),
+            )
+
+    def test_parts_by_name(self):
+        """``(val address = mail) = person`` reads the property, ``[val mail]`` a component.
+
+        The variable gets the type of the property, also in a function literal and a loop.
+        """
+        names = ["Person.mail", "Firm.mail", "Person.name", "Person.component1"]
+        unit = {name: f"people.PeopleKt.{name}" for name in [*names, "Mail.send", "Letter.send"]}
+        review = self.compare_scenario("kotlin/parts_by_name", list(unit.values()))
+        by_name = "renamed sameName unused literal loop"
+        classes = "classOfPart classOfProperty classOfOwn"
+        variables = "sameName byPlace"
+        self.assert_uses(
+            review,
+            unit["Person.mail"],
+            reaches=f"{by_name} {classes} Person.component1",
+            ruled_out=f"otherClass {variables}",
+        )
+        self.assert_uses(
+            review,
+            unit["Firm.mail"],
+            reaches="otherClass",
+            ruled_out=f"{by_name} {classes} Person.component1 {variables}",
+        )
+        self.assert_uses(review, unit["Person.name"], reaches="renamed")
+        self.assert_uses(review, unit["Person.component1"], reaches="byPlace")
+        sent = "renamed sameName literal loop byPlace"
+        self.assert_uses(review, unit["Mail.send"], reaches=sent, ruled_out="otherClass")
+        self.assert_uses(review, unit["Letter.send"], reaches="otherClass", ruled_out=sent)
+
+    def test_calls_before_a_class_literal(self):
+        """``person.load(make())::class`` runs both functions; a path of names is a reference."""
+        load, build = "people.PeopleKt.Person.load", "people.PeopleKt.build"
+        person = "people.PeopleKt.Person"
+        review = self.compare_scenario("kotlin/parts_by_name", [load, build, person])
+        calls = ["classOfPart", "classOfResult"]
+        for old in (False, True):
+            self.assertEqual(self.uses(review, load, "reaches", old=old, kind="call"), calls)
+            made = calls if old else ["Person.mail", *calls]
+            self.assertEqual(self.uses(review, build, "reaches", old=old, kind="call"), made)
+            self.assertEqual(
+                self.uses(review, person, "reaches", old=old, kind="reference"), ["classByName"]
+            )
 
     def test_references(self):
         """References, string templates, annotations and names in other files are uses.

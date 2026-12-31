@@ -16,11 +16,12 @@ const OPEN: &str = "?";
 /// Look up a method.
 ///
 /// Args:
+/// - `on`: Resolved type it is called on, or `?`.
 /// - `name`: Bare method name.
 ///
 /// Returns:
 /// Its [`LibraryCall`], or `None` for a method that is not listed.
-pub fn call(name: &str) -> Option<LibraryCall> {
+pub fn call(on: &str, name: &str) -> Option<LibraryCall> {
     let item = Some("$item");
     let open = Some(OPEN);
     let (parameter, returns) = match name {
@@ -39,6 +40,10 @@ pub fn call(name: &str) -> Option<LibraryCall> {
         "Sum" | "Average" | "Max" | "Min" => (item, OPEN),
         "ToDictionary" | "GroupBy" | "ToLookup" => (item, OPEN),
         "Aggregate" | "Join" | "Zip" => (open, OPEN),
+        // It waits for one item. `Take` of every other sequence gives the first ones, and that of
+        // an unknown type can be either.
+        "Take" if bare_name(on) == "BlockingCollection" => (None, "$item"),
+        "Take" if on == OPEN => (None, OPEN),
         "ToList" | "ToArray" | "ToHashSet" | "AsEnumerable" | "AsQueryable" | "Skip" | "Take"
         | "Distinct" | "Reverse" | "Append" | "Prepend" | "Concat" | "Union" | "Except"
         | "Intersect" | "AsReadOnly" | "ToImmutableArray" | "ToImmutableList" | "GetRange"
@@ -65,14 +70,27 @@ pub fn call(name: &str) -> Option<LibraryCall> {
     })
 }
 
+/// Cut the namespace and the type arguments off a type.
+///
+/// Args:
+/// - `ty`: Resolved type, possibly with a `project::` prefix.
+///
+/// Returns:
+/// Its bare name.
+fn bare_name(ty: &str) -> &str {
+    let name = ty.split('[').next().unwrap_or(ty);
+    name.rsplit(['.', ':']).next().unwrap_or(name)
+}
+
 /// Look up a property.
 ///
 /// Args:
+/// - `on`: Resolved type of the object, or `?`.
 /// - `name`: Bare property name.
 ///
 /// Returns:
 /// Its type with the words of [`LibraryCall`], or `None` for one that is not listed.
-pub fn property(name: &str) -> Option<&'static str> {
+pub fn property(on: &str, name: &str) -> Option<&'static str> {
     Some(match name {
         "Key" | "Item1" => "$first",
         "Value" | "Item2" => "$second",
@@ -80,7 +98,9 @@ pub fn property(name: &str) -> Option<&'static str> {
         "Values" => "library.List[$value]",
         "Length" | "Count" => "int",
         "Current" => "$item",
-        "Message" | "FullName" => "string",
+        // In other libraries a message can be an object of the project.
+        "Message" if exception_bases(bare_name(on)).is_some() => "string",
+        "FullName" => "string",
         _ => return None,
     })
 }
@@ -404,18 +424,19 @@ pub fn implicit_package(name: &str) -> Option<&'static str> {
 /// - `name`: Bare type name.
 ///
 /// Returns:
-/// Its base classes, or `None` for another type.
+/// Its base classes from the nearest on and then the interface of `Exception`, or `None` for
+/// another type.
 fn exception_bases(name: &str) -> Option<&'static [&'static str]> {
     Some(match name {
-        "Exception" => &[],
+        "Exception" => &["ISerializable"],
         "SystemException"
         | "ApplicationException"
         | "AggregateException"
-        | "TimeoutException"
-        | "IOException"
         | "JsonException"
-        | "HttpRequestException" => &["Exception"],
+        | "HttpRequestException" => &["Exception", "ISerializable"],
         "ArgumentException"
+        | "ArithmeticException"
+        | "IOException"
         | "InvalidOperationException"
         | "NotSupportedException"
         | "NotImplementedException"
@@ -425,13 +446,32 @@ fn exception_bases(name: &str) -> Option<&'static [&'static str]> {
         | "IndexOutOfRangeException"
         | "KeyNotFoundException"
         | "OperationCanceledException"
-        | "OverflowException"
-        | "UnauthorizedAccessException" => &["SystemException", "Exception"],
-        "ArgumentNullException" | "ArgumentOutOfRangeException" => {
-            &["ArgumentException", "SystemException", "Exception"]
-        }
-        "ObjectDisposedException" => &["InvalidOperationException", "SystemException", "Exception"],
-        "TaskCanceledException" => &["OperationCanceledException", "SystemException", "Exception"],
+        | "TimeoutException"
+        | "UnauthorizedAccessException" => &["SystemException", "Exception", "ISerializable"],
+        "ArgumentNullException" | "ArgumentOutOfRangeException" => &[
+            "ArgumentException",
+            "SystemException",
+            "Exception",
+            "ISerializable",
+        ],
+        "ObjectDisposedException" => &[
+            "InvalidOperationException",
+            "SystemException",
+            "Exception",
+            "ISerializable",
+        ],
+        "OverflowException" => &[
+            "ArithmeticException",
+            "SystemException",
+            "Exception",
+            "ISerializable",
+        ],
+        "TaskCanceledException" => &[
+            "OperationCanceledException",
+            "SystemException",
+            "Exception",
+            "ISerializable",
+        ],
         _ => return None,
     })
 }

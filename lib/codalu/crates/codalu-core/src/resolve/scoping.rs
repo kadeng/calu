@@ -439,7 +439,8 @@ impl View {
     ///
     /// Returns:
     /// Own and inherited members, nearest class first, without those another one in the list
-    /// overrides, and without C# members that only an interface shows.
+    /// replaces ([`View::replaces`]), and without C# members that only an interface shows. An
+    /// inherited overload with other parameter types stays.
     pub(super) fn members(&self, class: &str, name: &str) -> Vec<String> {
         let mut out: Vec<String> = vec![];
         if !self.members.contains(name) {
@@ -453,16 +454,34 @@ impl View {
                     let is_hidden = |u: &Unit| u.declared.visibility == Visibility::Interface;
                     !self.unit(id).is_some_and(is_hidden)
                 })
-                .filter(|id| {
-                    !out.iter().any(|nearer| {
-                        matches!((self.unit(nearer), self.unit(id)), (Some(a), Some(b))
-                            if same_operation(a, b))
-                    })
-                })
+                .filter(|id| !out.iter().any(|nearer| self.replaces(nearer, id)))
                 .collect();
             out.extend(new);
         }
         out
+    }
+
+    /// Check whether a member overrides or hides one that a class farther up declares.
+    ///
+    /// Args:
+    /// - `nearer`: ID of the member that comes first in the lookup order.
+    /// - `farther`: ID of the other one, with the same name.
+    ///
+    /// Returns:
+    /// True if both are the same operation and their parameters have the same types, or if
+    /// `nearer` is in a class below and can override `farther` with types put in for type
+    /// parameters.
+    fn replaces(&self, nearer: &str, farther: &str) -> bool {
+        let (Some(a), Some(b)) = (self.unit(nearer), self.unit(farther)) else {
+            return false;
+        };
+        same_operation(a, b)
+            && (same_parameters(a, b)
+                || self
+                    .ancestors(parent(nearer))
+                    .iter()
+                    .any(|class| class == parent(farther))
+                    && self.corresponds(nearer, farther))
     }
 
     /// Find what an instance of a class runs for an operation that `target` declares.
@@ -630,8 +649,8 @@ impl View {
     /// - `id`: The member.
     ///
     /// Returns:
-    /// False if the member's [`Visibility`] excludes it. For a C# member of its assembly true only
-    /// in the same namespace, because the view doesn't know the assemblies.
+    /// False if the member's [`Visibility`] excludes it. The view doesn't know the assemblies, so
+    /// only the same namespace counts as the C# assembly.
     pub(super) fn can_name(&self, f: &File, scope: &str, id: &str) -> bool {
         let Some((path, i)) = self.defs.get(id) else {
             return false;
@@ -648,15 +667,15 @@ impl View {
             }
             at = parent(at);
         }
+        let is_below = || {
+            let mut classes = around.iter();
+            classes.any(|c| self.ancestors(c).iter().any(|c| c == class))
+        };
         match file.facts.units[*i].declared.visibility {
             Visibility::Anywhere => true,
             Visibility::Package => is_near(),
-            Visibility::Subclasses => {
-                file.language.is_jvm() && is_near()
-                    || around
-                        .iter()
-                        .any(|c| self.ancestors(c).iter().any(|c| c == class))
-            }
+            Visibility::Subclasses => file.language.is_jvm() && is_near() || is_below(),
+            Visibility::PackageOrSubclasses => is_near() || is_below(),
             Visibility::Class => {
                 file.language.is_jvm() && file.module == f.module
                     || around.iter().any(|c| self.is_same_class(c, class))

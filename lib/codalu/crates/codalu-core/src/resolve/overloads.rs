@@ -641,8 +641,10 @@ impl View {
         let visibility = |id: &str| self.unit(id).map(|u| u.declared.visibility);
         let can_name = |id: &String| {
             self.can_name(f, scope, id)
-                || visibility(id) == Some(Visibility::Package)
-                    && visibility(id) == visibility(declared)
+                || matches!(
+                    visibility(id),
+                    Some(Visibility::Package | Visibility::PackageOrSubclasses)
+                ) && visibility(id) == visibility(declared)
         };
         let comes_first = |id: &String| {
             // A method of a base class, also one that is overridden here, comes later. Extension

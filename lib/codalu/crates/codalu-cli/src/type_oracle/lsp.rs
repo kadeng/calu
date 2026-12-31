@@ -358,7 +358,8 @@ pub struct LanguageServer<D> {
     replies: Receiver<V>,
     /// Last request ID used.
     id: u64,
-    /// Content hash per file as the server was told last. Empty before the first round.
+    /// Content hash per file as the server was told last, at first those of the view it was
+    /// started for.
     told: Map<String, String>,
     /// The files read so far.
     read: Read,
@@ -385,10 +386,11 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
     /// - `dialect`: What is particular to the server.
     /// - `setup`: The program and the project's layout.
     /// - `root`: Canonical checkout root, which becomes the server's working directory.
+    /// - `files`: Files of the present view. The first round announces what changed since then.
     ///
     /// Returns:
     /// The running server, or why it can't be used.
-    pub fn start(dialect: D, setup: &Setup, root: &Path) -> Result<Self, String> {
+    pub fn start(dialect: D, setup: &Setup, root: &Path, files: &Files) -> Result<Self, String> {
         let program = &setup.program;
         let mut command = dialect.command(setup);
         command
@@ -396,6 +398,7 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        let hashes = hashes(&dialect, files);
         let dialect = Arc::new(dialect);
         let mut child = command
             .spawn()
@@ -439,7 +442,7 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
             input,
             replies,
             id: 0,
-            told: Map::new(),
+            told: hashes,
             read: Read::default(),
             ready,
         };
@@ -527,7 +530,7 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
         found
     }
 
-    /// Tell the server which files changed on disk since the last round.
+    /// Tell the server which files changed on disk since the last round, or since its start.
     ///
     /// Args:
     /// - `root`: Canonical checkout root.
@@ -536,31 +539,25 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
     /// Returns:
     /// An error if the server's input is closed.
     fn follow(&mut self, root: &Path, files: &Files) -> Result<(), String> {
-        let now: Map<String, String> = files
+        let now = hashes(&*self.dialect, files);
+        let created = now
             .iter()
-            .filter(|(path, file)| self.dialect.reads(file.language) && !path.starts_with("@deps/"))
-            .map(|(path, file)| (path.clone(), file.hash.clone()))
+            .filter(|(path, hash)| self.told.get(*path) != Some(hash))
+            .map(|(path, _)| (path, if self.told.contains_key(path) { 2 } else { 1 }));
+        let deleted = self
+            .told
+            .keys()
+            .filter(|path| !now.contains_key(*path))
+            .map(|path| (path, 3));
+        let changes: Vec<V> = created
+            .chain(deleted)
+            .map(|(path, kind)| json!({"uri":uri_of(&root.join(path)),"type":kind}))
             .collect();
-        if !self.told.is_empty() {
-            let created = now
-                .iter()
-                .filter(|(path, hash)| self.told.get(*path) != Some(hash))
-                .map(|(path, _)| (path, if self.told.contains_key(path) { 2 } else { 1 }));
-            let deleted = self
-                .told
-                .keys()
-                .filter(|path| !now.contains_key(*path))
-                .map(|path| (path, 3));
-            let changes: Vec<V> = created
-                .chain(deleted)
-                .map(|(path, kind)| json!({"uri":uri_of(&root.join(path)),"type":kind}))
-                .collect();
-            if !changes.is_empty() {
-                self.notify(
-                    "workspace/didChangeWatchedFiles",
-                    json!({"changes":changes}),
-                )?;
-            }
+        if !changes.is_empty() {
+            self.notify(
+                "workspace/didChangeWatchedFiles",
+                json!({"changes":changes}),
+            )?;
         }
         self.read.own = now
             .keys()
@@ -591,6 +588,9 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
         questions: &[Question],
         answers: &mut Answers,
     ) -> Result<(), String> {
+        if matches!(self.child.try_wait(), Ok(Some(_))) {
+            return Err("the type checker has ended".into());
+        }
         self.follow(root, &view.files)?;
         if !self.ready.load(Ordering::Relaxed) {
             answers.problem = "the type checker is still reading the project".into();
@@ -761,6 +761,22 @@ impl<D: Dialect + Send + Sync + 'static> TypeOracle for LanguageServer<D> {
         }
         answers
     }
+}
+
+/// List the files a server reads by itself.
+///
+/// Args:
+/// - `dialect`: What is particular to the server.
+/// - `files`: Files of a view.
+///
+/// Returns:
+/// The content hash per checkout-relative path, without other languages and dependencies.
+fn hashes(dialect: &dyn Dialect, files: &Files) -> Map<String, String> {
+    files
+        .iter()
+        .filter(|(path, file)| dialect.reads(file.language) && !path.starts_with("@deps/"))
+        .map(|(path, file)| (path.clone(), file.hash.clone()))
+        .collect()
 }
 
 /// A place in a file, as the server names it.

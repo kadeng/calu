@@ -2531,7 +2531,7 @@ impl View {
     /// Returns:
     /// JSON object with `implementation`, `declaration`, `check`, `documented`, `witnesses`,
     /// and (when `i` is a class missing the member on a non-`potential` obligation)
-    /// `unresolved_member`.
+    /// `unresolved_member`. A nested class that overrides an inherited one misses nothing.
     fn obligation(&self, i: &str, d: &str, witnesses: &[Witness]) -> Value {
         let w=witnesses.iter().map(|w|match w {
             Witness::Inheritance(c)=>{
@@ -2553,7 +2553,11 @@ impl View {
         let kind = check_kind(witnesses);
         let mut result = json!({"implementation":i,"declaration":d,"check":kind,
                "documented":self.unit(d).is_some_and(|u|!u.doc.is_empty()),"witnesses":w});
-        if self.bases.contains_key(i) && kind != "potential" {
+        // Inheritance relates a member to a member, so there a class is the member itself.
+        let is_member = witnesses
+            .iter()
+            .any(|w| matches!(w, Witness::Inheritance(_)));
+        if self.bases.contains_key(i) && !is_member && kind != "potential" {
             result["unresolved_member"] = json!(last(d));
         }
         result

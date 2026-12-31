@@ -162,6 +162,77 @@ class Calls(JvmScenario):
             self.uses(review, special, "covered"), sorted(["Uses.number", *size, *everywhere])
         )
 
+    def test_overloads_by_operators(self):
+        """An operator gives the type that Java's numeric promotion makes of its operands.
+
+        ``a & 0xFFL`` is a ``long`` and ``-c`` of a character an ``int``. Where only one operand
+        is wide, both types stay possible. Arithmetic with ``float`` fits a ``Float``.
+        """
+        name = "app.PrinterJava.Printer"
+        number, big, sign, answer = [f"{name}.print{i}" for i in ("", "#2", "#3", "#4")]
+        real, text = f"{name}.show", f"{name}.show#2"
+        review = self.compare_scenario("java/number_types", [number, big, sign, answer, real, text])
+        wide, narrow = ["Uses.wide"], ["Uses.narrow"] * 4
+        signed, answers, unread = ["Uses.signed"] * 2, ["Uses.answers"], ["Uses.unread"]
+        uses = {
+            number: [*wide * 2, *narrow],
+            big: [*wide * 3, *signed],
+            sign: [],
+            answer: answers,
+        }
+        every = [*wide * 3, *narrow, *signed, *answers]
+        for target, own in uses.items():
+            others = list(every)
+            for use in own:
+                others.remove(use)
+            self.assert_uses(
+                review, target, reaches=" ".join(own + unread), ruled_out=" ".join(others)
+            )
+        floats, texts = "Uses.floats Uses.floats", "Uses.texts"
+        self.assert_uses(review, real, reaches=floats, ruled_out=texts)
+        self.assert_uses(review, text, reaches=texts, ruled_out=floats)
+
+    def test_peek(self):
+        """``peek`` of a queue, deque or stack gives an item, that of a stream the stream."""
+        save = "app.StoreJava.Store.save"
+        review = self.compare_scenario("java/peek", [save])
+        self.assert_uses(
+            review,
+            save,
+            reaches="Uses.queue Uses.deque Uses.others Uses.others " + "Uses.stream " * 3,
+        )
+
+    def test_inherited_overloads(self):
+        """An inherited overload with other parameter types stays beside the nearer one.
+
+        Only the numbers of the arguments are compared where a call's result is typed, so each
+        call on ``Counting`` can give the result of both. The edit overrides the inherited one.
+        A method that fills in a type parameter overrides the one of the interface.
+        """
+        first, second, third = [f"shop.RowsJava.{n}.run" for n in ("First", "Second", "Third")]
+        filled = "shop.MakersJava.Second2.run"
+        review = self.compare_scenario("java/inherited_overloads", [first, second, third, filled])
+        both, above, generic = ["Uses.inherited", "Uses.own"], ["Uses.above"], ["Uses.filledIn"]
+        for old, target, reaches in (
+            (True, first, [*above, *both]),
+            (True, second, both),
+            (True, third, []),
+            (True, filled, generic),
+            (False, first, above),
+            (False, second, both),
+            (False, third, both),
+            (False, filled, generic),
+        ):
+            with self.subTest(target=target, old=old, kind="call"):
+                self.assertEqual(
+                    self.uses(review, target, "reaches", old=old, kind="call"), reaches
+                )
+                covered = {True: [*above, *both], False: above}[old] if target == filled else []
+                self.assertEqual(
+                    self.uses(review, target, "covered", old=old, kind="call"), covered
+                )
+                self.assertEqual(self.uses(review, target, "unknown", old=old, kind="call"), [])
+
     def test_lambdas(self):
         """A lambda's parameters get their types from the interface it stands for.
 
@@ -346,9 +417,10 @@ class Edits(JvmScenario):
     def test_a_method_becomes_private(self):
         """A call on the base class still reaches its method when a subclass adds an override.
 
-        A second edit makes a method of a base class private. The test then checks that the
-        indexing modes agree. It states the callers of the imported method of the same name
-        only for the version before the edit.
+        A second edit makes a method of a base class private. Calls that name the imported method
+        of the same name, or that stand in another class, keep reaching it. By Java's rules
+        the bare calls in ``App`` mean the imported one after the edit too. Codalu doesn't know
+        that (README, limits for Java) and still takes the private one.
         """
         target = "shapes.CircleJava.Circle.draw#2"
         review = self.edit(
@@ -367,10 +439,15 @@ class Edits(JvmScenario):
             "private int save(String name)",
             ["tools.ToolsJava.Tools.save"],
         )
-        self.assertEqual(
-            self.uses(review, "tools.ToolsJava.Tools.save", "reaches", old=True),
-            ["App.qualified", "Star.opened"],
-        )
+        for old in (True, False):
+            self.assertEqual(
+                self.uses(review, "tools.ToolsJava.Tools.save", "reaches", old=old),
+                ["App.qualified", "Star.opened"],
+            )
+            self.assertIn(
+                "App.inherited",
+                self.uses(review, "tools.ToolsJava.Tools.save", "ruled_out", old=old),
+            )
 
     def test_static_import(self):
         """A changed import makes an unchanged call mean another method.

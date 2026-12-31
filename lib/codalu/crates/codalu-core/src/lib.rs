@@ -787,6 +787,8 @@ pub enum Visibility {
     Package,
     /// The class and its subclasses. In Java the package too.
     Subclasses,
+    /// Code of the same C# assembly, and the class's subclasses anywhere: `protected internal`.
+    PackageOrSubclasses,
     /// The class, with the classes around it in Java.
     Class,
     /// Nobody through the class, only through the interface that the C# member names:
@@ -862,12 +864,13 @@ pub struct Scoping {
     pub generated: BTreeMap<String, String>,
     /// Scope of a function literal to the place it is used at.
     pub literals: BTreeMap<String, FunctionLiteral>,
-    /// Looks up a function of the standard library by its bare name. Its answer counts only
-    /// where no indexed declaration has that name.
-    pub library: fn(&str) -> Option<LibraryCall>,
-    /// Looks up the type of a property of the standard library, with the words of
-    /// [`LibraryCall`].
-    pub library_property: fn(&str) -> Option<&'static str>,
+    /// Looks up a function of the standard library by the resolved type it is called on, `?`
+    /// without a known one, and its bare name. Its answer counts only where no indexed
+    /// declaration has that name.
+    pub library: fn(&str, &str) -> Option<LibraryCall>,
+    /// Looks up the type of a property of the standard library by the resolved type of its object
+    /// and its bare name, with the words of [`LibraryCall`].
+    pub library_property: fn(&str, &str) -> Option<&'static str>,
     /// Looks up a library type that a function literal can be given for, by its bare name and the
     /// number of its type arguments: an interface with one method, or a delegate. Gives the
     /// function type, in which `$0` is the first type argument.
