@@ -63,7 +63,7 @@ def setup(
 
 
 def test_the_nearest_environment_of_the_code_is_used(tmp_path: Path) -> None:
-    """`backend/.venv` belongs to the code in `backend/src`, though the root has one too. A
+    """`backend/venv` belongs to the code in `backend/src`, though the root has one too. A
     directory without a `pyvenv.cfg` is none."""
     (tmp_path / "backend/src/.venv").mkdir(parents=True)
     outer = python_environment(tmp_path / ".venv")

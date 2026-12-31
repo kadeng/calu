@@ -24,7 +24,8 @@ pub struct Shape {
     /// Per member the byte offset of its name, the name, and whether every value has it.
     /// Computed names and static members are left out.
     pub members: Vec<(u32, String, bool)>,
-    /// True if a value of the type can be called or constructed.
+    /// True if the type's own body has a call or construct signature. An inherited signature is
+    /// not seen, so a value of a type with false can still be callable.
     pub callable: bool,
 }
 

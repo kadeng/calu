@@ -163,9 +163,10 @@ class StepRow:
 class StepDecision:
     """The outcome of checking one tool call.
 
-    `decision` is "allow", "deny" or "escalate". `rules_outcome` says what the allow and deny
-    lists found ("deny", "allow" or "unlisted"); `reason` and `summary` come from the checker or
-    the rules, `narration` is Claude's thinking and text before the call in indirect speech.
+    `decision` is "pass", "allow", "deny" or "escalate". `rules_outcome` says what the allow and
+    deny lists found ("deny", "allow" or "unlisted"); `reason` and `summary` come from the
+    checker or the rules, `narration` is Claude's thinking and text before the call in indirect
+    speech.
     `judged` is False for a "pass" that nobody judged, because the level without checkers
     skipped the check (`calu.gate.Decided.judged`).
     """

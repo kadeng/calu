@@ -3,9 +3,11 @@ tools made it.
 
 Claude Code is played by the fake runner, Antigravity CLI by the scripted ACP server with calu's
 real hook, and calu's own agent runs with a scripted model. The checkers are rule-based fakes. The
-tests run git and small commands, and write only below `tmp_path`, except for the socket of the
-Antigravity hook: it is in a directory of its own in the system's temporary directory, which is
-removed at the end.
+tests run git and small commands, and write below `tmp_path`, with two exceptions. The socket of the
+Antigravity hook is in a directory of its own in the system's temporary directory, which is
+removed at the end. Antigravity sessions with a long `AGENTS.md` leave a small file with a hash in
+`calu/antigravity/calu-rules` below the state directory of whoever runs the tests
+(`$XDG_STATE_HOME`, by default `~/.local/state`).
 """
 
 import json

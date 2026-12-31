@@ -196,8 +196,9 @@ async def key(combo: str) -> str:
 async def shell(command: str, timeout_s: float = 120.0) -> tuple[int, str]:
     """Run a shell line inside the desktop session and collect its output.
 
-    The line runs with `bash -lc` as the desktop user `cua`, with DISPLAY=:1,
-    so GUI programs started here appear on the desktop. The call waits for
+    The line runs with `/bin/sh -c` as the desktop user `cua`, with DISPLAY=:1,
+    so GUI programs started here appear on the desktop. It is no login shell and
+    may lack bash syntax; use `bash -lc '...'` for those. The call waits for
     the command to end; start long-running GUI programs with `setsid -f`.
 
     Args:

@@ -664,7 +664,8 @@ fn called(function: Node<'_>) -> (Node<'_>, bool) {
 /// - `declarator`: The declaration's declarator.
 ///
 /// Returns:
-/// The declarator with the parameters. `None` for a variable, also for a pointer to a function.
+/// The declarator with the parameters, also for a pointer to a function such as
+/// `(*handler)(int)`, which [`function_name`] rejects. `None` for any other variable.
 fn function_declarator(declarator: Node<'_>) -> Option<Node<'_>> {
     let mut node = declarator;
     while node.kind() != "function_declarator" {

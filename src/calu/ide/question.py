@@ -140,7 +140,8 @@ class Answer:
     """The model that answered, as Claude Code names it; "" if it did not say."""
     duration_ms: int
     cost_usd: float | None
-    """What Claude Code reports as the cost; None if it reports none."""
+    """The cost of the session so far as Claude Code reports it, earlier answers included; None
+    if it reports none."""
 
 
 Tell = Callable[[str, str], Awaitable[None]]

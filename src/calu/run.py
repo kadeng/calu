@@ -294,7 +294,8 @@ class RunOptions:
     model: str | None = None
     effort: Literal["low", "medium", "high", "xhigh", "max", "default"] | None = None
     harness: str | None = None
-    """Coding harness adapter name; None uses `config.harness`."""
+    """Coding harness adapter name. None uses the conversation's own harness for a resume or a
+    fork, else the only enabled one, else `config.harness` (`_choose_harness`)."""
     interactive: bool = True
     socket_path: Path | None = None
     """Serve a Unix socket at this path instead of a TCP port (45923e43:agent/records/PLAN.md §6):

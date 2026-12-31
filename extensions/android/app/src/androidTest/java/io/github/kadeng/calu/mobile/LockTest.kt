@@ -153,7 +153,7 @@ class LockTest {
         compose.waitForIdle()
     }
 
-    /** Whether a screen reader finds [text] in a window of the screen. */
+    /** Whether a screen reader finds [text] in the active window. Other windows are not searched. */
     private fun readable(text: String): Boolean {
         instrumentation.waitForIdleSync()
         Thread.sleep(300)

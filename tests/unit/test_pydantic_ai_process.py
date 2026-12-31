@@ -404,7 +404,9 @@ async def test_no_program_of_the_process_sees_a_providers_key(
 
 
 async def test_everything_a_message_and_a_call_carry_arrives(tmp_path: Path) -> None:
-    """Images, a note on what a command wrote, and that an edit has succeeded."""
+    """Images and a note on what a command wrote arrive, and the gate is asked about each call.
+
+    The test does not check that the report of a successful edit arrives."""
     edit = {"tool": "write_file", "input": {"path": "a.txt", "content": "ä\n"}}
     runner = play(tmp_path, [shell("true"), edit, {"text": "$RESULTS"}])
     gate = Gate(write_set_note="look at a.txt")

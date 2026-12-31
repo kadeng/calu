@@ -2067,7 +2067,8 @@ def _setup(args: argparse.Namespace, store: CredentialStore) -> None:
 
     Without `--checker-model` no model is stored: every checker, the narrator and the
     summarizer then use the default model (`calu.config.default_model`), and a database that
-    is already set up keeps its models. `--checker-model M` sets M for every role;
+    is already set up keeps its models. `--checker-model M` sets M for every role except the
+    honesty reviewer and the appeal judge (`calu.admin.set_all_models`);
     `--checker-model auto` picks one from the credentials this machine has, as
     `calu config models auto` does.
 
@@ -2221,8 +2222,8 @@ async def _setup_steps(
         store: The credential store, for a generated password of `calu_admin` to keep.
         owner: The owner login.
         password: The user password; "" for an empty one.
-        models: (model, effort, how it was chosen) to store for every role, from
-            `--checker-model`; None leaves the stored models as they are.
+        models: (model, effort, how it was chosen) to store with `calu.admin.set_all_models`,
+            from `--checker-model`; None leaves the stored models as they are.
         old_password: The user password before this setup; "" for none or unknown.
 
     Returns:
@@ -3747,9 +3748,10 @@ def cmd_start(args: argparse.Namespace, store: CredentialStore) -> None:
     """Ask the running `calu serve` for a session and attach to it (agent/records/PLAN.md D208).
 
     Side effects: writes a `session_requests` row and, unless `--no-attach`, a client token
-    that is revoked when the client ends; prints the session's ids. With `--relay` the
-    request goes to that relay with a server token instead, and no row is written and no
-    token minted from here (`_start_through_relay`).
+    that is revoked when the client ends, unless that would ask for the user password again
+    (`_revoke`); prints the session's ids. With `--relay` the request goes to that relay with
+    a server token instead, and no row is written and no token minted from here
+    (`_start_through_relay`).
 
     Args:
         args: Parsed arguments (`directory`, `project`, `prompt`, `prompt_file`, `resume`,
@@ -4558,7 +4560,8 @@ def _find_endpoint(
     The client does not need the address and the 43-character token that `calu run` printed.
     It asks the database which session runs in this directory on this host and mints its own
     token. Only the hash of a token is stored, so a token printed once cannot be read back.
-    `calu attach` revokes the token it minted when it ends.
+    `calu attach` revokes the token it minted when it ends, unless that would ask for the user
+    password again (`_revoke`).
 
     The lookup has three steps:
 
@@ -4831,9 +4834,10 @@ def cmd_attach(args: argparse.Namespace, store: CredentialStore) -> None:
     With an ADDRESS it needs no database credential: the session process authenticates the client
     with the token it printed at its start. The ADDRESS may also be that of a `calu serve`
     relay, with a server token (`_reach`). Without one it finds the session running in this
-    directory and mints its own token, which it revokes when it ends (agent/records/PLAN.md D105).
-    When none runs, the newest dormant session of the directory is resumed through the user's
-    `calu serve` (`_wake_dormant`, D280).
+    directory and mints its own token (agent/records/PLAN.md D105). It revokes that token when
+    it ends, unless that would ask for the user password again; the token then ends with its
+    session (`_revoke`). When none runs, the newest dormant session of the directory is resumed
+    through the user's `calu serve` (`_wake_dormant`, D280).
 
     On a terminal this is the full-screen client (`calu.tui`). It is the line client
     (`calu.attach`) with `--plain`, through a pipe, with `TERM=dumb` or `CALU_ATTACH=plain`
@@ -4865,6 +4869,9 @@ def _attach(
     given: bool = False,
 ) -> None:
     """Run the terminal client on an endpoint until it ends, then revoke a minted token.
+
+    The token is left as it is where revoking it would ask for the user password again
+    (`_revoke`).
 
     Args:
         endpoint: Where to connect, and the token.
@@ -6189,11 +6196,11 @@ def cmd_sessions(args: argparse.Namespace, store: CredentialStore) -> None:
 
 
 def cmd_list_sessions(args: argparse.Namespace, store: CredentialStore) -> None:
-    """List the last Claude conversations of the current directory, the freshest first.
+    """List the last conversations of the current directory, of every agent, the freshest first.
 
     The directory is the resolved current directory, which is what `calu run` records for a
     session started here; only sessions of this host and of this OS user are listed, because
-    Claude Code keeps their transcripts in that user's home directory. Each line names the
+    Claude Code keeps its transcripts in that user's home directory. Each line names the
     age of the last activity, the conversation id and the last message of the user; the
     lines after the list say how to continue one.
 

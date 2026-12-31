@@ -110,7 +110,8 @@ pub fn function_type(name: &str, count: usize) -> Option<String> {
 /// Check whether no class can derive from a library type.
 ///
 /// Args:
-/// - `ty`: Type name, with or without its namespace and type arguments.
+/// - `ty`: Type name, bare or with the prefix `System.`, with or without type arguments. A name
+///   with a longer namespace (`System.Text.StringBuilder`) is not recognized.
 ///
 /// Returns:
 /// True for the types with a keyword of their own except `object`, for the structs, sealed classes

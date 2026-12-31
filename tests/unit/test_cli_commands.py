@@ -27,6 +27,9 @@ def run_cli(
 ) -> int:
     """Run `calu` with `stdin` as the input of its prompts.
 
+    `cli.main` loads the variables of `~/.config/calu/.env` of whoever runs the tests (API
+    keys) into `os.environ`, and they stay there.
+
     Args:
         monkeypatch: Used to replace stdin.
         store: The credential store the command uses.

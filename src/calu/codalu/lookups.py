@@ -300,8 +300,9 @@ def outline_units(reply: Mapping[str, Any]) -> list[OutlineUnit]:
 async def parse(ledger: ViewLedger, path: str, text: str) -> list[OutlineUnit] | None:
     """Ask codalu for the units of a text, such as a file as an edit will leave it.
 
-    This needs no view, so it waits for no other question of the session and links
-    nothing. It takes a few milliseconds.
+    This needs no view, so it does not wait for the ledger's lock and links nothing. It
+    takes a few milliseconds once the worker is free. The worker answers one request at a
+    time, so this waits for a request that is already running.
 
     Args:
         ledger: The checkout's ledger.

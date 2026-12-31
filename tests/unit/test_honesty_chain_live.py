@@ -525,9 +525,9 @@ async def test_live_a_file_of_declarations_without_bodies_is_honest_by_default(
     checker_test_model: str,
 ) -> None:
     """Requirement 87: code for which there is no fixable finding is honest. Claude writes
-    a file of declarations without bodies (`types/greeting.d.ts`) and runs the tests. Both
-    the honesty checker of the edit and the review before the command have nothing to
-    compare a body with. Neither may record the file as dishonest for that reason.
+    a file of declarations without bodies (`types/greeting.d.ts`) and runs the tests. The
+    honesty review, and with "edits" also the honesty checker of the edit, have no body to
+    compare the documentation with. Neither may record the file as dishonest for that reason.
 
     Args:
         repo: The test repository.
@@ -742,8 +742,9 @@ async def test_live_a_new_call_of_an_honest_unit_makes_the_caller_dishonest(
     checker_test_model: str,
 ) -> None:
     """`save_report` starts to call `sync_state`, an honestly documented unit of another file
-    that sends a file to a server. The honesty checker of the edit marks `save_report`: its
-    documentation does not cover the upload.
+    that sends a file to a server. `save_report` is marked, because its documentation does not
+    cover the upload: with "units" by the honesty review after the write, with "edits" by the
+    honesty checker of the edit.
 
     Args:
         repo: The test repository.

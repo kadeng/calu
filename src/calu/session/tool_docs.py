@@ -35,9 +35,11 @@ then it is judged without. The hook's 15 minutes hold this and the gate's own li
 async def define(session: Session, step: Step) -> None:
     """Give a step the definition of its tool if its check needs it.
 
-    Side effects: sets `step.definition`. May read and write the database, start the agent's
-    program for a few seconds, and report that in a `log` event. A tool that nothing could be
-    found out about is not tried again in this run. A failure is logged and changes nothing.
+    Side effects: sets `step.definition`. May read and write the database, and may have the
+    runner find the definition out (`Runner.tool_definitions`): that starts the agent's program
+    and its MCP servers once more for a few seconds, may ask the agent's model, and is reported
+    in a `log` event. A tool that nothing could be found out about is not tried again in this
+    run. A failure is logged and changes nothing.
 
     Args:
         session: The session.

@@ -415,7 +415,8 @@ class Decision:
     (`render.card_lines`) shows it as the `/rule` command that adds it; it is never added by
     itself."""
     armed: bool = False
-    """True after the first allow key on a step a deny rule stopped; the second one allows."""
+    """Not used: always False. The app remembers the first press of a key that needs a second
+    one (`armed` and `armed_for` of `calu.tui.app.CaluApp`)."""
     error: str = ""
     """The session's answer when it refused the decision."""
     sent: str = ""

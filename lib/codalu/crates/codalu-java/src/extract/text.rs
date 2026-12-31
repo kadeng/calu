@@ -205,9 +205,11 @@ impl<'t> Walk<'t> {
     /// Names, member accesses and calls as written. The type of a string or class literal has its
     /// package, because a project can have a `Class` of its own. A new object, a constant, a cast,
     /// a comparison or a method reference becomes `as[Type]`, and an expression with branches
-    /// `when[a,b]`. Arithmetic whose type is not known becomes a `when` of the possible types. A
-    /// lambda with a scope becomes `literal[scope]`, an array item `array[?]`, and an assignment
-    /// its right side. An expression without a rule, or one that gets too long, is `?`.
+    /// `when[a,b]`. Arithmetic with two operands becomes a `when` of `int`, `long` and `double`,
+    /// for `+` also of a string; `float` is missing there. `&`, `|`, `^` and a sign take the type
+    /// of their left or only operand, without Java's numeric promotion. A lambda with a scope
+    /// becomes `literal[scope]`, an array item `array[?]`, and an assignment its right side. An
+    /// expression without a rule, or one that gets too long, is `?`.
     pub(super) fn value(&self, node: Node<'t>) -> String {
         let text = self.whole_value(node);
         if text.len() > MAX_VALUE {

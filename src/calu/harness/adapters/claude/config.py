@@ -266,8 +266,9 @@ class ClaudeConfig(AgentConfig):
     `model`: a Claude Code model alias ("fable", "opus", "sonnet", "haiku": always the latest
     version of that family) or a full model id; None uses Claude Code's default. Default: "opus".
     `effort`: reasoning effort ("low", "medium", "high", "xhigh", "max"); None uses Claude
-    Code's default. Both can be changed per session (`session.start`) and during a session with
-    the `/model` and `/effort` slash commands.
+    Code's default. Both can be chosen per session (`session.start`). `/model` changes the model
+    of a running session. The effort is fixed when Claude Code starts, so a choice with
+    `/effort` applies from the next start of the conversation.
 
     Claude Code authenticates as it is configured on the machine (claude.ai login, AWS Bedrock,
     Google Vertex, Microsoft Foundry or an API key); calu does not change that. `use_bedrock`:

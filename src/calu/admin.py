@@ -1364,9 +1364,11 @@ async def set_all_models(
 
     Args:
         db: A connection that may change `config` and `checker_types`.
-        model: The Pydantic AI model string, or "" to store none, so that every role uses the
-            default model (`calu.config.default_model`).
-        effort: The checkers' effort, or None to remove any that is set.
+        model: The Pydantic AI model string, or "" to store none. In the global scope every
+            role then uses the default model (`calu.config.default_model`); in a project the
+            global models apply again.
+        effort: The checkers' effort, or None to remove any that is set in this scope. In a
+            project a global effort then applies, also to a new `model`.
         project: The project's scope, or None for the global one.
 
     Returns:

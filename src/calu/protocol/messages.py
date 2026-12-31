@@ -1116,9 +1116,9 @@ class HonestyInfo(BaseModel):
     """The code honesty state of a session as a client shows it (`calu.honesty`).
 
     With the mode "off" every other field but `worktrees` has its default. The state is clean
-    when there is a baseline, no open mark, no unreviewed file and no review is required; with
-    the mode "enforce" a command that executes project code and a commit need a clean state,
-    with the mode "enforce-commit" a commit alone.
+    when there is a baseline, no open mark, no unit to judge again, no unreviewed file and no
+    review is required; with the mode "enforce" a command that executes project code and a
+    commit need a clean state, with the mode "enforce-commit" a commit alone.
     """
 
     mode: str = "off"
@@ -1291,8 +1291,9 @@ REQUESTS: dict[str, type[BaseModel]] = {
     "conversation_settings.set": ConversationSettingSetParams,
     "shutdown": EmptyParams,
 }
-"""Request method -> model of its params. `shutdown` ends the calu process, so only a client
-that may steer the session may send it (every client with a token may)."""
+"""Request method -> model of its params. `shutdown` ends the session and its `calu run`; under
+`calu serve` it ends that one session, and the server goes on. So only a client that may steer
+the session may send it (every client with a token may)."""
 
 # ------------------------------------------------------------- the relay of `calu serve` (D242)
 

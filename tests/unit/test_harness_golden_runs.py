@@ -503,7 +503,10 @@ async def test_golden_run_edits_after(tmp_path: Path) -> None:
 
 
 async def test_golden_run_per_unit_honesty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Scenario 5: `honesty.mode='enforce'` + `honesty.judging='units'` catches dishonest code."""
+    """Scenario 5: `honesty.mode='enforce'` + `honesty.judging='units'` reviews each edit.
+
+    The scripted reviewer finds every unit honest, so no command is refused.
+    """
     ws = tmp_path / "ws"
     head, tree = _init_git_workspace(RUNS_DIR / "per_unit_honesty" / "workspace", ws)
     outline = PythonOutline()

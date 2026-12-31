@@ -105,7 +105,7 @@ async def test_a_reset_needs_the_password_and_a_phrase_typed_by_hand(
                 and len(await admin.rules(db)) == 1
             )
 
-        # The wrong phrase, the phrase too fast, and no input at all delete nothing.
+        # The wrong phrase, the phrase too fast, and a wrong password delete nothing.
         for typist in (Typist("yes", 5.0), Typist(cli.RESET_PHRASE, 0.3)):
             assert await _reset(store, typist, monkeypatch) == 1
             assert "nothing was deleted" in capsys.readouterr().err

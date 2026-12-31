@@ -2355,7 +2355,9 @@ async def test_trust_of_a_file_in_a_worktree_lets_its_waiting_step_run(
     larger than `honesty.review_file_bytes`, so the review does not read it. A code run
     there waits for a person. The person certifies the file with `/trust-file PATH`. The
     path is written as calu names the file, relative to the worktree, or absolute. The
-    same step then runs. The main checkout stays clean and gets no record."""
+    certification does not release the waiting step: the person declines it, and the same
+    command passes when the agent tries it again. The main checkout stays clean and gets no
+    record."""
     place, name = add_worktree(repo, where)
     made = place.resolve() / "made.py"
     large = NEW + "# filler\n" * 200

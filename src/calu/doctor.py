@@ -723,6 +723,9 @@ async def database_findings(url: str) -> list[Finding]:
 async def instruction_findings(url: str) -> list[Finding]:
     """Compare the stored checker instructions and text settings with the shipped texts (D248).
 
+    Side effect: starts the local Docker database if it does not answer
+    (`calu.db.connection.open_stored`).
+
     Args:
         url: The connection string of the user login.
 
@@ -793,6 +796,9 @@ def trigger_findings(texts: Mapping[str, str]) -> list[Finding]:
 
 async def stored_sandbox(url: str) -> bool | None:
     """Read `claude.sandbox.enabled` from the global settings of the database.
+
+    Side effect: starts the local Docker database if it does not answer
+    (`calu.db.connection.open_stored`).
 
     Args:
         url: The connection string of the user login.

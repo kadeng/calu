@@ -193,7 +193,7 @@ async def test_a_file_codalu_does_not_read_costs_the_other_files_nothing(
 async def test_what_the_judged_units_use_is_asked_in_the_text_the_review_read(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The scenario `callee_contracts`, in the default mode "outline". The review read a
+    """The scenario `callee_contracts`, in the mode "outline". The review read a
     text of `jobs.py` in which `keep` also calls `opened`, which the file on disk does
     not. `keep` is the one unit that differs from the earlier text, so it is the one
     asked about. Its uses are those of the text read: `Store.save`, `Store.size` and

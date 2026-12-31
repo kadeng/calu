@@ -76,7 +76,8 @@ dropped, among it
 database, AWS and `SUDO_*` variables and the checker keys except `ANTHROPIC_API_KEY`. The
 patterns `ANTHROPIC_*` and `CLAUDE_*` keep every variable of those names. So
 `ANTHROPIC_API_KEY`, the Anthropic checker key, reaches Claude Code when calu's environment has
-it."""
+it and calu does not hide it. calu hides a key that its env file or its database holds: it
+passes the variable on empty, and `environment` leaves it out."""
 
 REFUSED = 126
 """Exit status of a launcher that did not start Claude Code, and of the process of calu's own

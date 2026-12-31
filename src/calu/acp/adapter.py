@@ -464,7 +464,9 @@ class Adapter:
         The protocol requires the whole conversation to be sent as `session/update`
         notifications **before** this returns, so a reconnecting editor shows the history. It
         comes from the database (`session.history`), because the event buffer of the bus only
-        covers the running process.
+        covers the running process. The replay is not complete: it has only the newest tool
+        calls (the default `limit` of `session.history`), and it leaves out Claude's thinking
+        and what Claude wrote between its tool calls.
 
         The requested id must stand for the running calu session: its calu session id (as
         `state.get` reports it and `session/list` names it), or an id a `session/new` of this

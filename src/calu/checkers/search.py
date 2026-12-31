@@ -14,8 +14,8 @@ deny list to each of them.
         otherwise             ->  every file below D, hidden ones included, except `.git`
         then                  ->  keep the files that G matches (all of them without G)
 
-The listing errs towards too many files. A file listed that the search would skip only makes
-the step ask; a file missed would be read unchecked.
+The listing errs towards too many files, except for the globs that `_glob_matches` names. A file
+listed that the search would skip only makes the step ask; a file missed would be read unchecked.
 """
 
 import fnmatch
@@ -327,7 +327,11 @@ def expand_braces(glob: str) -> list[str]:
 
 
 def _glob_matches(pattern: str, relative: str) -> bool:
-    """Match a file against one Grep glob the way ripgrep does, erring towards a match.
+    """Match a file against one Grep glob, approximately as ripgrep does.
+
+    It misses files that ripgrep reads if the glob starts with "/" or has a backslash escape. It
+    also misses some if the glob contains "/" and ripgrep runs in another directory than the
+    searched one, because ripgrep matches such a glob relative to its working directory.
 
     Args:
         pattern: One glob without braces.

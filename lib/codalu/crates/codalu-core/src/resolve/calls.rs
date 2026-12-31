@@ -19,9 +19,10 @@ use crate::Language;
 pub(super) enum ParsedArg<'a> {
     /// Ordinary positional argument expression.
     Positional(&'a str),
-    /// Named keyword argument `(param_name, value_expr)` (Python only).
+    /// Named keyword argument `(param_name, value_expr)` (Python, Kotlin and C#).
     Keyword(&'a str, &'a str),
-    /// Variadic spread argument (`*args` / `**kwargs` in Python, `...args` in JS/TS).
+    /// Variadic spread argument (`*args` / `**kwargs` in Python, `*args` in Kotlin, `...args`
+    /// in JS/TS).
     Spread(&'a str),
 }
 

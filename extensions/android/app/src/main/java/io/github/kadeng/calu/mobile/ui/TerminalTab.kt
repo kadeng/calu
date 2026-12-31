@@ -70,8 +70,9 @@ object TerminalTags {
 }
 
 /**
- * The Terminal tab: the login shell of the SSH user on the server. The first time it is opened on a
- * connection, the shell starts. It goes on while another screen is shown.
+ * The Terminal tab: the login shell of the SSH user on the server. Opening the tab while the app is
+ * connected starts a shell if there was none yet. After a shell has ended, also with an earlier
+ * connection, only the button "New shell" starts another one. A shell goes on while another screen is shown.
  *
  * Android's Back leaves the tab and sends nothing to the shell.
  *

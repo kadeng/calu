@@ -4082,8 +4082,9 @@ class CaluApp(App[None]):
 
         Args:
             resume: The conversation id to resume; None starts a new conversation.
-            model: The model for the start; None keeps the setting.
-            effort: The effort for the start; None keeps the setting.
+            model: The model for the start. With None, a new conversation keeps the setting, and
+                a resumed one takes the model of its last run if that run recorded one.
+            effort: The effort for the start; None works as for `model`.
             reload: The start shows another conversation: forget the transcript and load the
                 stored history of the new one.
         """
@@ -5342,6 +5343,8 @@ class CaluApp(App[None]):
 
     def _cmd_search(self, rest: str) -> None:
         """Search the transcript as the text is typed (`ctrl+f`, `/` in the transcript).
+
+        The search text replaces the composer's text, which is not kept.
 
         Args:
             rest: A text to start the search with.

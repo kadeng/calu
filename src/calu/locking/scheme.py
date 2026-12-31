@@ -878,7 +878,8 @@ class LockingScheme(ABC):
 
         See "Generations" in the module docstring. The numbers only mean something when two
         readings are compared: equal numbers say that no call that held the lock in between
-        was released with `changed=True`.
+        was released with `changed=True`. For the global lock this covers only the calls that
+        held it exclusively (`counts_changes`).
 
         Args:
             worktrees: The worktree ids, as `run_command_in_worktrees` takes them.

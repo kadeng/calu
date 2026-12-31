@@ -133,8 +133,8 @@ class ArcIde:
 
         Raises:
             RpcError: `INVALID_PARAMS` for a channel that is no text or longer than 64
-                characters; `NEEDS_PASSWORD` or `NO_DATABASE`.
-            TimeoutError: If a query takes longer than the connection's timeout.
+                characters; `NEEDS_PASSWORD` or `NO_DATABASE`, also if a query takes longer
+                than the connection's timeout.
             pydantic.ValidationError: If the stored settings do not match `Config`.
         """
         channel = _text(params, "channel", 64)
@@ -173,8 +173,8 @@ class ArcIde:
 
         Raises:
             RpcError: `INVALID_PARAMS` for a line or channel that is no text or too long;
-                `NEEDS_PASSWORD` or `NO_DATABASE`.
-            TimeoutError: If a query takes longer than the connection's timeout.
+                `NEEDS_PASSWORD`; `NO_DATABASE`, also if a query takes longer than the
+                connection's timeout.
             pydantic.ValidationError: If the stored settings do not match `Config`.
         """
         line = _text(params, "line", MAX_LINE_CHARS)

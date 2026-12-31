@@ -614,7 +614,8 @@ async def test_session_load_replays_the_recorded_conversation_before_it_answers(
         assert answer["result"]["modes"]["currentModeId"] == "checkers"
         updates = await h.editor.wait_updates(5)
         kinds = [update["sessionUpdate"] for update in updates]
-        # Everything was replayed before the response, in conversation order.
+        # In conversation order. `wait_updates` also accepts updates that arrive after the
+        # response; `test_acp_process.py` checks that the replay comes first.
         assert kinds == [
             "user_message_chunk",
             "tool_call",

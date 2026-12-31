@@ -1387,7 +1387,8 @@ def main(argv: list[str] | None = None) -> int:
         projects directory is refused, or the relay's port cannot be bound.
 
     Raises:
-        psycopg.Error: If the database cannot be reached at the start.
+        ExceptionGroup: With the `psycopg.Error`, if the database cannot be reached at the
+            start.
     """
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument("--dsn", help="the calu_admin connection string (default: the store)")

@@ -539,11 +539,12 @@ class LspNavigator:
 
     @property
     def ready(self) -> bool:
-        """Say whether the server runs and shows, by its rule, that it has read the project.
+        """Say whether the server was started and shows, by its rule, that it has read the project.
 
         The answer is about now. A server that was ready is not ready while it reports new
         work (the rules that look at progress or at a status). So a caller that dismisses a
-        place on an answer asks this before the question and after the answer.
+        place on an answer asks this before the question and after the answer. A server that
+        ended by itself is not noticed here: its earlier messages count until the next `start`.
 
         Returns:
             True when both hold (`calu.refindex.servers`, the table of the rules).

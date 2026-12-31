@@ -60,7 +60,8 @@ fits; the limit keeps one step from filling a checker's context window."""
 
 MAX_DEFINITION_CHARS = 30_000
 """Upper bound for each of the two texts of a tool's own definition. The longest of Claude Code's
-own tools have about 20,000. Nobody can approve a call whose tool says more (`render_step_cut`)."""
+own tools have about 20,000. A checker cannot approve a call whose tool says more; a person
+can (`render_step_cut`)."""
 
 UNREADABLE_BEFORE = (
     "The file exists, and its present content cannot be read as UTF-8 text. This write replaces "

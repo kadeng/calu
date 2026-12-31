@@ -58,6 +58,11 @@ DSN = "host=db.example.org dbname=calu user=u"
 def run_cli(
     monkeypatch: pytest.MonkeyPatch, store: CredentialStore, argv: list[str], stdin: str
 ) -> int:
+    """Run `calu` with `stdin` as the input of its prompts and return the exit code.
+
+    `cli.main` loads the variables of `~/.config/calu/.env` of whoever runs the tests (API
+    keys) into `os.environ`, and they stay there.
+    """
     monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
     return cli.main(argv, store_factory=lambda: store)
 

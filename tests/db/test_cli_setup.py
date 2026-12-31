@@ -10,6 +10,9 @@ login of `calu_admin`, and `db-admin`, the database owner's) and is the password
 `calu_admin`. These tests give the server-wide role `calu_admin` passwords; the commands run
 in process, with stdin replaced and the local database's container replaced by the test
 server (`local_style`).
+
+`cli.main` also loads the tester's own env file (`~/.config/calu/.env`, with the checker API
+keys) into `os.environ`. The variables stay there after the test.
 """
 
 import io

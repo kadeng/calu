@@ -850,8 +850,8 @@ def test_certification_refuses_pending_recheck_units(repo: Path) -> None:
 def test_certification_skips_non_text_blobs_and_refuses_unverified_text(repo: Path) -> None:
     """Non-text binary blobs do not block certification, matching `unreviewed()`.
 
-    Confounders: an unverified text file and a `#!` script containing a NUL byte (which
-    `not_text` treats as text) still fail certification.
+    Confounder: an unverified `#!` script containing a NUL byte, which `not_text` treats as
+    text, still fails certification.
     """
     state = trusted_state(repo)
     binary = repo / "data.bin"

@@ -1412,7 +1412,8 @@ class Session:
         Args:
             escalation_id: Id from the `escalation.request` event.
             decision: "allow" or "deny"; ignored when `answer` is given.
-            note: Optional text from the user; Claude receives it with a denial.
+            note: Optional text from the user; the agent receives it with a denial and also
+                with an allowed step. Not used when `answer` is given.
             client: Name of the client that decided, for the record.
             answer: The answer to a question of the agent (`escalation.request` with `questions`,
                 agent/records/PLAN.md D35). The call does not run; Claude receives this text as its

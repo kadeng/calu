@@ -1177,9 +1177,8 @@ async def test_the_page_of_a_fork_shows_the_conversation_it_inherited(db_url: st
     its checkers, so a long conversation was all but gone.
 
     The fork's page shows every turn below the fork point with its tool calls, also the
-    turns folded into the chat summary, and none the fork dropped. The page of a resumed
-    conversation's second run shows the first run's turns too. A checker run is shown with
-    the step it judged, although `seq` repeats across the rows."""
+    turns folded into the chat summary, and none the fork dropped. A checker run is shown
+    with the step it judged, although `seq` repeats across the rows."""
     conn = await connect(db_url)
     try:
         await setup(conn, db_url, "test:model")
@@ -1487,10 +1486,11 @@ async def test_another_site_cannot_answer_an_escalation_or_read_the_interface(
 ) -> None:
     """D136: a page anywhere could submit "allow" for escalation 1, 2, 3 ... while this ran.
 
-    The interface has no login, because it serves loopback only -- but a browser on this
-    machine sends requests to 127.0.0.1 for any site it has open, and a form POST goes
-    cross-site without asking. This was demonstrated against a running `calu web` before the
-    fix: a request with `Origin: https://evil.example` resolved escalation 1.
+    The interface had no login then, because it serves loopback only; the application of this
+    test has none either. But a browser on this machine sends requests to 127.0.0.1 for any
+    site it has open, and a form POST goes cross-site without asking. This was demonstrated
+    against a running `calu web` before the fix: a request with
+    `Origin: https://evil.example` resolved escalation 1.
     """
     conn = await connect(db_url)
     try:

@@ -547,7 +547,8 @@ export class ChatHost implements Disposable {
         });
         return;
       case 'setReportVerbosity':
-        // For this conversation alone; the session tells its agent at once.
+        // For this conversation alone. The running agent hears of it with its next checked tool
+        // call, and an idle one stays idle.
         await this.run('Changing the reporting level', () =>
           this.setConversationSetting(`${this.chat.state.session.agent.harness}.report_verbosity`, message.level),
         );

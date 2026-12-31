@@ -213,10 +213,11 @@ async def model_roles(db: Db, project: str | None) -> dict[str, Any]:
 
     Returns:
         `roles`: `{key, label, model}` per role -- the configuration keys of `ROLE_LABELS`
-        with the model the scope effectively stores ("" means the default model), then one
+        with the model the settings effectively store ("" if they store none), then one
         `checker:<name>` role per extra checker type with the model of its definition row.
         `claude`: `{model, effort, use_bedrock}`. `default_model`: the model a role without
-        a stored model uses.
+        a stored model uses. The definition rows of the built-in checkers and the narrator can
+        hold a model too. It applies where the settings store none, and is not shown here.
 
     Raises:
         admin.AdminError: If the project does not exist.
@@ -263,7 +264,8 @@ async def set_all_models(db: Db, model: str, effort: str | None, project: str | 
 
     Args:
         db: A connection of the owner or of `calu_admin`.
-        model: The Pydantic AI model string, or "" to store none (the default model).
+        model: The Pydantic AI model string, or "" to store none. The default model then
+            applies in the global scope, and the inherited model in a project's scope.
         effort: The checkers' effort, or None to remove any that is stored.
         project: The project's scope, or None for the global one.
 
@@ -296,7 +298,9 @@ async def set_role_model(db: Db, role: str, model: str, project: str | None) -> 
         db: A connection of the owner or of `calu_admin`.
         role: A key of `model_roles`: a configuration key of `ROLE_LABELS`, or
             `checker:<name>`.
-        model: The Pydantic AI model string; "" stores none, so the default model is used.
+        model: The Pydantic AI model string; "" stores none. Then the global model applies in a
+            project's scope. Where the settings store none at all, the model of the role's
+            checker definition applies if it has one, else the default model.
         project: The project's scope for a configuration key, or None for the global one.
             A checker definition has no project scope.
 
