@@ -441,6 +441,30 @@ def test_a_key_that_is_set_but_refused_is_found_before_it_escalates_every_step()
             )
 
 
+def test_a_key_calu_cannot_check_is_said_to_be_not_checked() -> None:
+    """`key_findings` promises that `--keys` asks about every key it names. Google and Groq
+    have no probe: the report says so and sends their keys nowhere. A provider with several
+    prefixes for one checked key (OpenAI) gets one finding."""
+    import httpx
+
+    asked: list[str] = []
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        """Accept every key and record the host."""
+        asked.append(request.url.host)
+        return httpx.Response(200, json={"data": []})
+
+    client = httpx.Client(transport=httpx.MockTransport(provider))
+    environ = {"GEMINI_API_KEY": "g-x", "GROQ_API_KEY": "gsk-x", "OPENAI_API_KEY": "sk-x"}
+    found = [(f.name, f.ok, f.detail) for f in doctor.key_validity_findings(environ, client)]
+    assert found == [
+        ("openai key", True, "OPENAI_API_KEY is accepted"),
+        ("google key", True, "not checked: calu has no check for GEMINI_API_KEY"),
+        ("groq key", True, "not checked: calu has no check for GROQ_API_KEY"),
+    ]
+    assert asked == ["api.openai.com"]
+
+
 def test_aws_credentials_are_shown_to_sts_when_boto3_finds_any() -> None:
     """D132: the Bedrock counterpart of the provider key check."""
 
@@ -595,9 +619,10 @@ def test_doctor_finds_the_claude_a_session_would_start(
 ) -> None:
     """The check uses the session's lookup: the executable bundled with the Agent SDK counts,
     also when no `claude` is on PATH (the bridge of an editor has no ~/.local/bin on PATH).
+    The one `CALU_CLAUDE_PATH` names comes before both.
 
-    The test writes a shell script as the bundled `claude` under `tmp_path` and runs it
-    to read its version."""
+    The test writes shell scripts as `claude` under `tmp_path` and runs them to read their
+    versions."""
     from importlib.machinery import ModuleSpec
 
     from calu import doctor
@@ -609,13 +634,22 @@ def test_doctor_finds_the_claude_a_session_would_start(
     spec = ModuleSpec("claude_agent_sdk", None, origin=str(package / "__init__.py"))
     monkeypatch.setattr(claude_install.importlib.util, "find_spec", lambda name: spec)
     monkeypatch.setattr(doctor.shutil, "which", lambda name: None)
+    monkeypatch.delenv("CALU_CLAUDE_PATH", raising=False)
     assert doctor.claude_executable() is None
     answered, detail = doctor.claude_version()
     assert not answered and "not on PATH" in detail and "bundled" in detail
 
+    configured = tmp_path / "my-claude"
+    configured.write_text("#!/bin/sh\necho '2.1.400 (Claude Code)'\n", encoding="utf-8")
+    configured.chmod(0o755)
+    monkeypatch.setenv("CALU_CLAUDE_PATH", str(configured))
+    assert doctor.claude_version() == (True, f"2.1.400 (Claude Code) ({configured})")
+
     bundled = package / "_bundled" / "claude"
     bundled.write_text("#!/bin/sh\necho '2.1.327 (Claude Code)'\n", encoding="utf-8")
     bundled.chmod(0o755)
+    assert doctor.claude_executable() == str(configured)
+    monkeypatch.delenv("CALU_CLAUDE_PATH")
     assert doctor.claude_executable() == str(bundled)
     assert doctor.claude_version() == (True, f"2.1.327 (Claude Code) ({bundled})")
 

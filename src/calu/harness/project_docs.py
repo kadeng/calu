@@ -8,7 +8,8 @@ not get (`Harness.unread_instructions`), and the session asks a person before th
     harness       reads all of a file up to      beyond that
     Claude Code   4 MiB                          nothing of the file
     Antigravity   24,000 bytes by itself;        calu passes the whole file on, up to
-                                                 `MAX_DOC_BYTES`
+                                                 `MAX_DOC_BYTES`, then the beginning and a
+                                                 line that says so
     calu's own    `MAX_DOC_BYTES`                the beginning, and a line that says so
 
 Measured on 2026-12-24 with Claude Code 2.1.352 and Antigravity CLI 1.6.3.

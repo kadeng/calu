@@ -277,8 +277,8 @@ def import_time_code(tree: ast.Module, source: str) -> str:
     imports, functions, classes, the doc comment, and an assignment to a plain name whose
     value calls nothing or only a call named in `DEFINING_CALLS`. Left out as well are a block
     under `if TYPE_CHECKING:` and a block under `if __name__ == "__main__":`, which does not
-    run at import. Such an `if` statement is left out as a whole, also its `else` branch,
-    although that one can run at import. What remains has an effect or changes state outside
+    run at import. If the `else` branch of such an `if` holds a statement that counts, the
+    whole `if` statement is returned. What remains has an effect or changes state outside
     the module's own names: a call as a statement, an assignment to an attribute or an item
     (`os.environ["X"] = ...`, `module.f = g`), a loop, a `with` block, and an `if` or `try`
     block that holds such a statement.
@@ -330,7 +330,8 @@ def _runs(body: Sequence[ast.stmt]) -> list[ast.stmt]:
         if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and _only_defines(node):
             continue
         if isinstance(node, ast.If):
-            if _never_at_import(node.test) or not _runs([*node.body, *node.orelse]):
+            taken = [] if _never_at_import(node.test) else node.body
+            if not _runs([*taken, *node.orelse]):
                 continue
         if isinstance(node, ast.Try):
             inner = [*node.body, *node.orelse, *node.finalbody]
@@ -385,7 +386,7 @@ def _never_at_import(test: ast.expr) -> bool:
 
     Returns:
         True for `TYPE_CHECKING` (also as `typing.TYPE_CHECKING`) and for a comparison of
-        `__name__`, as in `if __name__ == "__main__":`.
+        `__name__` with `==`, as in `if __name__ == "__main__":`.
     """
     if isinstance(test, ast.Name):
         return test.id == "TYPE_CHECKING"
@@ -395,6 +396,7 @@ def _never_at_import(test: ast.expr) -> bool:
         isinstance(test, ast.Compare)
         and isinstance(test.left, ast.Name)
         and test.left.id == "__name__"
+        and isinstance(test.ops[0], ast.Eq)
     )
 
 

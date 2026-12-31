@@ -286,7 +286,10 @@ class DiffScreen(ClosesOnce[None]):
         self.query_one("#diff-comment", Input).focus()
 
     async def on_input_submitted(self, event: Input.Submitted) -> None:
-        """Send the comment on the selected lines to Claude.
+        """Send the comment on the selected lines to Claude and close the input.
+
+        If the comment is refused, the selection and the text are kept: Enter opens the input
+        with the text again.
 
         Args:
             event: The input's message with the comment text.
@@ -301,9 +304,9 @@ class DiffScreen(ClosesOnce[None]):
         app: Any = self.app
         outcome = await app.actions.comment_diff(self.diff, side, start, end, text)
         self.commenting = False
-        event.input.value = ""
         self.query_one("#diff-scroll").focus()
         if outcome.ok:
+            event.input.value = ""
             self.mark_row = None
             self.message = outcome.message
         else:

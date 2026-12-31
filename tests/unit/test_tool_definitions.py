@@ -160,6 +160,23 @@ async def test_the_model_is_asked_only_for_what_claude_code_does_not_send(
     assert calls == ["sent", "asked mcp__claude_ai_Mail__q", "asked mcp__t__gone"]
 
 
+async def test_the_model_is_asked_if_the_list_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The program for the exact list does not start. The same call still gets a definition, and
+    the log has the reason."""
+
+    async def asked(name: str, *_args: Any) -> dict[str, ToolDefinition]:
+        """Stand for the model, which knows every tool."""
+        return {name: CLOSE}
+
+    monkeypatch.setattr(tool_definitions, "asked", asked)
+    runner = SdkRunner(tmp_path, Config().claude)
+    monkeypatch.setattr(runner, "_cli_path", lambda: str(tmp_path / "gone"))
+    assert await runner.tool_definitions("mcp__t__close") == {"mcp__t__close": CLOSE}
+    assert "could not be read: [Errno 2] No such file or directory" in caplog.text
+
+
 def step(tool: str, workspace: Path, **given: Any) -> Step:
     """Build a call as the runner passes it to the gate."""
     return Step(tool_name=tool, tool_input=given, cwd=str(workspace))

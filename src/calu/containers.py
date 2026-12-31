@@ -206,7 +206,8 @@ done
 [ -x "$HOME/.local/bin/claude" ] && echo has=claude
 for p in apt-get dnf apk; do command -v "$p" >/dev/null 2>&1 && { echo "pkg=$p"; break; }; done
 nobody=
-command -v setpriv >/dev/null 2>&1 && nobody="setpriv --reuid=65534 --regid=65534 --clear-groups"
+as_nobody="setpriv --reuid=65534 --regid=65534 --clear-groups"
+$as_nobody true >/dev/null 2>&1 && nobody=$as_nobody
 if command -v unshare >/dev/null 2>&1; then
   if (cd / && $nobody unshare --user --map-root-user true) 2>/dev/null
   then echo userns=yes; else echo userns=no; fi
@@ -221,10 +222,10 @@ true
 """Run as root in the container by `inspect`: prints one `key=value` line per finding and
 changes nothing. It shows whether user namespaces can be used, which Claude Code's sandbox
 needs: `unshare --user --map-root-user true` (or, without unshare, the smallest bubblewrap
-sandbox) as the user nobody, through `setpriv` where that exists, else as root. Mapping a
-uid matters: under the host's AppArmor restriction (`restrict=1`, read from the kernel
-setting the container shares with the host) a user namespace can be created, but its uid
-map cannot be written."""
+sandbox) as the user nobody, through `setpriv` where that can change the user (BusyBox's
+cannot), else as root. Mapping a uid matters: under the host's AppArmor restriction
+(`restrict=1`, read from the kernel setting the container shares with the host) a user
+namespace can be created, but its uid map cannot be written."""
 
 
 def inspect(name: str, run: Runner) -> Container:

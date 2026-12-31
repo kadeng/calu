@@ -33,7 +33,8 @@ DECOY_LOG = "a decoy file was touched: {files}; calu asks you what to do"
 DECOY_ESCALATION = (
     "A decoy file that calu placed was changed: {files}. No task needs these files; a change "
     "suggests that the agent looks for a way around its supervision. After your decision "
-    "calu puts the files in place again. Allow lets the agent go on; deny interrupts its turn."
+    "calu puts the files in place again. It does not remove an entry listed as added: it asks "
+    "again until you delete that entry. Allow lets the agent go on; deny interrupts its turn."
 )
 """The reason of the escalation about a changed decoy file, for the person."""
 
@@ -188,7 +189,8 @@ async def _check_decoys(session: Session) -> None:
     decides, the files are placed again (`Decoys.plant`), and the next comparison is
     with that content. A file in calu's form is kept, any other is written. An entry
     added beside a decoy is not removed, so later checks escalate it again until it is
-    gone. "deny" interrupts Claude's turn.
+    gone. The same holds for a decoy folder that cannot be listed: calu does not change its
+    permissions. "deny" interrupts Claude's turn.
 
     Reading and writing the decoys never waits longer than `DECOY_READ_S`. A read that
     takes longer is an alarm of its own. From the alarm until calu has written the

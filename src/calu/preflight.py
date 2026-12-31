@@ -17,6 +17,7 @@ import subprocess
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from dotenv import dotenv_values
 
@@ -36,6 +37,9 @@ from calu.config import (
 from calu.configbase import NetworkPolicy
 from calu.credentials import CredentialError, CredentialStore
 from calu.harness import registry as harness_registry
+
+if TYPE_CHECKING:
+    from calu.store.config import CheckerDefinition
 
 SANDBOX_TOOLS = ("bwrap", "socat")
 """Programs that Claude Code's Linux sandbox needs (Q1a of
@@ -58,14 +62,26 @@ OTHER_ROLE_COSTS = {
 write context for them (`key_warnings`)."""
 
 
-def configured_models(config: Config) -> dict[str, str]:
-    """List the model strings the configuration gives the session's roles.
+STEP_ROUTES = frozenset({"command", "edit", "changeset"})
+"""The routes on which the database's further checkers run (`calu.gate.route_checkers`)."""
 
-    The further checkers of the database (`checker_types`, such as "honesty") have models of
-    their own and are not listed.
+HONESTY_CHECKER = "honesty"
+"""The name of the honesty checker's definition (as `calu.checkers.checker.HONESTY_CHECKER`,
+whose module needs Pydantic AI and is not imported here)."""
+
+
+def configured_models(
+    config: Config, checkers: Mapping[str, CheckerDefinition] | None = None
+) -> dict[str, str]:
+    """List the model strings of the session's roles.
 
     Args:
         config: The session configuration.
+        checkers: The enabled checker definitions of the database by name, as
+            `ProjectSettings.checkers` holds them. Each further checker of a step route among
+            them runs on the model of its own row (`calu.gate.route_checkers`) and is listed as
+            "<name> checker". The honesty checker is listed only when it is asked, which is with
+            `honesty.mode` not "off" and `honesty.judging` "edits". None lists no further one.
 
     Returns:
         Role name ("command checker", "edit checker", "changeset checker", "subagent result
@@ -98,10 +114,19 @@ def configured_models(config: Config) -> dict[str, str]:
         models["trace redaction agent"] = config.traces.redactor_model.strip() or default_model(
             use_bedrock_default(config)
         )
+    by_edit = config.honesty.mode != "off" and config.honesty.judging == "edits"
+    for name, definition in (checkers or {}).items():
+        further = definition.route in STEP_ROUTES and name != definition.route
+        if further and (name != HONESTY_CHECKER or by_edit):
+            models[f"{name} checker"] = definition.model
     return models
 
 
-def key_warnings(config: Config, environ: Mapping[str, str] | None = None) -> list[str]:
+def key_warnings(
+    config: Config,
+    environ: Mapping[str, str] | None = None,
+    checkers: Mapping[str, CheckerDefinition] | None = None,
+) -> list[str]:
     """Report checker model providers whose API key is missing.
 
     A key counts as present if any of the provider's variables (`PROVIDER_KEYS_BY_PREFIX`) is
@@ -112,6 +137,7 @@ def key_warnings(config: Config, environ: Mapping[str, str] | None = None) -> li
     Args:
         config: The session configuration.
         environ: The environment to inspect; None uses `os.environ`.
+        checkers: The enabled checker definitions (`configured_models`).
 
     Returns:
         One warning per provider with a missing key, naming the variable, the affected roles,
@@ -120,7 +146,7 @@ def key_warnings(config: Config, environ: Mapping[str, str] | None = None) -> li
     """
     env = os.environ if environ is None else environ
     roles_by_provider: dict[str, list[str]] = {}
-    for role, model in configured_models(config).items():
+    for role, model in configured_models(config, checkers).items():
         prefix = model.partition(":")[0]
         if prefix in PROVIDER_KEYS_BY_PREFIX:
             roles_by_provider.setdefault(prefix, []).append(role)
@@ -154,7 +180,10 @@ def key_warnings(config: Config, environ: Mapping[str, str] | None = None) -> li
 
 
 def unknown_provider_warnings(
-    config: Config, env_file: Path | None = None, environ: Mapping[str, str] | None = None
+    config: Config,
+    env_file: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+    checkers: Mapping[str, CheckerDefinition] | None = None,
 ) -> list[str]:
     """Name checker model providers whose API key Claude Code would inherit.
 
@@ -176,6 +205,7 @@ def unknown_provider_warnings(
         env_file: calu's env file; None uses `user_env_file()`. A missing or unreadable file
             defines nothing.
         environ: The environment Claude Code would inherit; None uses `os.environ`.
+        checkers: The enabled checker definitions (`configured_models`).
 
     Returns:
         One warning per provider prefix that is neither in `PROVIDER_KEYS_BY_PREFIX` nor in
@@ -189,7 +219,7 @@ def unknown_provider_warnings(
         in_file = set()
     hidden = PROVIDER_KEYS | in_file | set(config.hidden_env)
     roles_by_provider: dict[str, list[str]] = {}
-    for role, model in configured_models(config).items():
+    for role, model in configured_models(config, checkers).items():
         prefix, colon, _ = model.partition(":")
         if colon and prefix not in PROVIDER_KEYS_BY_PREFIX and prefix not in KEYLESS_PREFIXES:
             roles_by_provider.setdefault(prefix, []).append(role)
@@ -361,7 +391,9 @@ def codalu_warnings(config: Config) -> list[str]:
 
 
 def bedrock_warnings(
-    config: Config, credentials: Callable[[], object | None] | None = None
+    config: Config,
+    credentials: Callable[[], object | None] | None = None,
+    checkers: Mapping[str, CheckerDefinition] | None = None,
 ) -> list[str]:
     """Report Bedrock models configured on a machine where boto3 finds no AWS credentials.
 
@@ -381,12 +413,15 @@ def bedrock_warnings(
         config: The session configuration.
         credentials: Returns the credentials boto3 resolves, or None; None as the argument
             uses boto3 itself. Tests pass a stand-in.
+        checkers: The enabled checker definitions (`configured_models`).
 
     Returns:
         One warning naming the roles on Bedrock, or [] when none is, or when credentials exist.
     """
     roles = sorted(
-        role for role, model in configured_models(config).items() if model.startswith("bedrock:")
+        role
+        for role, model in configured_models(config, checkers).items()
+        if model.startswith("bedrock:")
     )
     if not roles:
         return []
@@ -414,7 +449,9 @@ def bedrock_warnings(
     ]
 
 
-def cli_model_warnings(config: Config) -> list[str]:
+def cli_model_warnings(
+    config: Config, checkers: Mapping[str, CheckerDefinition] | None = None
+) -> list[str]:
     """Report the roles that still name the removed `claude:` model type (PLAN.md D258).
 
     `claude:<alias>` once ran a check through the `claude` CLI. It was removed: every checker,
@@ -426,12 +463,15 @@ def cli_model_warnings(config: Config) -> list[str]:
 
     Args:
         config: The session configuration.
+        checkers: The enabled checker definitions (`configured_models`).
 
     Returns:
         One warning naming the roles and how to choose an API model, or [].
     """
     roles = sorted(
-        role for role, model in configured_models(config).items() if model.startswith("claude:")
+        role
+        for role, model in configured_models(config, checkers).items()
+        if model.startswith("claude:")
     )
     if not roles:
         return []
@@ -701,7 +741,7 @@ def sandbox_off_warnings(config: Config, protection: LoginProtection | None) -> 
 def warnings(
     config: Config,
     environ: Mapping[str, str] | None = None,
-    checkers: Collection[str] | Mapping[str, object] = (),
+    checkers: Mapping[str, CheckerDefinition] | None = None,
     workspace: Path | None = None,
     protection: LoginProtection | None = None,
     network_policy: NetworkPolicy | None = None,
@@ -714,7 +754,7 @@ def warnings(
     Args:
         config: The session configuration.
         environ: The environment to inspect; None uses `os.environ`.
-        checkers: Names of the enabled checker definitions.
+        checkers: The enabled checker definitions by name; None for none.
         workspace: The project directory; None skips project-local files.
         protection: Login protection facts; None if unknown.
         network_policy: What the project's commands may reach; None without a project.
@@ -728,14 +768,14 @@ def warnings(
         harness.start_warnings(config, environ=environ, workspace=workspace)
         + sandbox_off_warnings(config, protection)
         + ([gap] if gap else [])
-        + key_warnings(config, environ)
-        + unknown_provider_warnings(config, environ=environ)
+        + key_warnings(config, environ, checkers)
+        + unknown_provider_warnings(config, environ=environ, checkers=checkers)
         + change_warnings(config)
         + heartbeat_warnings(config)
-        + honesty_warnings(config, checkers)
+        + honesty_warnings(config, checkers or ())
         + commit_warnings(config, workspace)
         + codalu_warnings(config)
-        + cli_model_warnings(config)
+        + cli_model_warnings(config, checkers)
         + lone_checker_warnings(config)
-        + bedrock_warnings(config)
+        + bedrock_warnings(config, checkers=checkers)
     )

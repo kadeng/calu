@@ -207,6 +207,9 @@ if __name__ == "__main__":
         ("try:\n    import fast\nexcept ImportError:\n    fast = None\n", False),
         ("try:\n    f()\nexcept OSError:\n    pass\n", True),
         ("if LIMIT > 2:\n    os.makedirs('/tmp/x', exist_ok=True)\n", True),
+        ("if TYPE_CHECKING:\n    f()\nelse:\n    import fast\n", False),
+        ("if TYPE_CHECKING:\n    import fast\nelse:\n    f()\n", True),
+        ("if __name__ != '__main__':\n    f()\n", True),
     ],
 )
 def test_only_code_that_does_something_at_import_is_a_change_of_the_module(
@@ -216,7 +219,8 @@ def test_only_code_that_does_something_at_import_is_a_change_of_the_module(
     if it does more than define a name: a call as a statement, an assignment to an item or
     an attribute, a loop, a call whose result is assigned (other than the listed value
     builders), or an `if` or `try` block that holds such a statement. Code under
-    `if __name__ == "__main__":` never counts."""
+    `if __name__ == "__main__":` or `if TYPE_CHECKING:` never counts, but the `else` branch
+    of such an `if` does."""
     main = '\n\nif __name__ == "__main__":'
     after = IMPORT_TIME.replace(main, f"\n{added}{main}")
     assert after != IMPORT_TIME

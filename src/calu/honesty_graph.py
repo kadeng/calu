@@ -596,6 +596,10 @@ async def add_neighbours(
     )
 
 
+UNKNOWN_BEFORE = "The file is new, or its earlier text is not known."
+"""What the graph says about a changed file without an earlier text (`changed_units`)."""
+
+
 def changed_units(root: Path, path: str, before: str | None) -> list[tuple[str, str]]:
     """Name the units of a file that differ from an earlier text of it.
 
@@ -611,7 +615,8 @@ def changed_units(root: Path, path: str, before: str | None) -> list[tuple[str, 
         is named once, without its methods. The result is [("", ...)] for the whole file. That
         is the case for a file that is not Python, a symbolic link, too large, unreadable or does
         not parse, for a file without an earlier text, and for a file in which no definition
-        is new or known to have changed. The last case names the definitions the file lost, a
+        is new or known to have changed. Without an earlier text, the words leave open whether
+        the file is new. The last case names the definitions the file lost, a
         removed class without its methods. If it lost none, the change is outside every
         definition or one that `changed_definitions` does not report, such as a change in the
         first of two top-level functions with one name.
@@ -621,7 +626,7 @@ def changed_units(root: Path, path: str, before: str | None) -> list[tuple[str, 
         return [("", "The file changed.")]
     now = definition_lines(text, path)
     if now is None or before is None:
-        return [("", "The file is new." if before is None else "The file changed.")]
+        return [("", UNKNOWN_BEFORE if before is None else "The file changed.")]
     earlier = definition_lines(before, path)
     if earlier is None:
         return [("", "The file changed.")]

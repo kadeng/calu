@@ -118,10 +118,14 @@ GENERATED_HEAD_BYTES = 8192
 GIT_TIMEOUT_S = 30.0
 """Upper bound for one git call; on a timeout the changeset is reported as unavailable."""
 
-GIT_OPTIONS = ("--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false")
+GIT_OPTIONS = (
+    *("--no-pager", "--no-optional-locks"),
+    *("-c", "core.fsmonitor=false", "-c", "core.splitIndex=false"),
+)
 """Options before the git subcommand in calu's own calls: no pager, no program that watches the
 file system, and no rewrite of the user's index (without the optional locks a diff does not
-refresh it)."""
+refresh it). An index that calu writes for itself is one whole file: git would put the shared part
+of a split one into the repository's git directory."""
 
 DIFF_OPTIONS = (
     "--no-color",
@@ -162,7 +166,7 @@ MIRRORED_CORE = (
 )
 """`core.*` settings that decide how git turns a working file into the content it commits. For
 an `-a` commit calu copies their values into its own configuration, and only values that are a
-single word of letters (`true`, `input`, `crlf`)."""
+single word of letters and digits (`true`, `input`, `0`)."""
 
 HEAD_ID = re.compile(r"[0-9a-f]{40,64}")
 """A commit id as `git rev-parse` prints it (SHA-1 or SHA-256)."""
@@ -1284,8 +1288,8 @@ async def _mirrored_core(cwd: Path) -> dict[str, str]:
 
     Returns:
         Setting name (lower case, without `core.`) -> value, for each setting that is set to a
-        single word of letters; where a setting is set more than once, the last value of that
-        form. A later value of another form, such as `0`, is ignored, although git takes it.
+        single word of letters and digits; where a setting is set more than once, the last value
+        of that form. A later value of another form, such as an empty one, is ignored.
 
     Raises:
         _UnreadableError: If git could not be asked.
@@ -1296,7 +1300,7 @@ async def _mirrored_core(cwd: Path) -> dict[str, str]:
     for entry in listed.split("\0"):
         key, _, value = entry.partition("\n")
         name = key.lower().removeprefix("core.")
-        if name in MIRRORED_CORE and value.isascii() and value.isalpha():
+        if name in MIRRORED_CORE and value.isascii() and value.isalnum():
             values[name] = value
     return values
 

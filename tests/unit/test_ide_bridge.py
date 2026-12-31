@@ -34,9 +34,11 @@ from calu.credentials import CredentialStore
 from calu.db import place as db_place
 from calu.db.target import Target
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
+from calu.ide import bridge as ide_bridge
 from calu.ide import presets as ide_presets
 from calu.ide.access import Access
 from calu.ide.database import SEVERAL_SESSIONS
+from calu.ide.link import Endpoint
 from calu.protocol.schema import protocol_schema
 from calu.protocol.server import SessionServer
 from calu.session import Session
@@ -563,6 +565,57 @@ async def test_a_token_that_cannot_be_revoked_is_reported_to_the_editor(
     assert method == "ide.log" and params["level"] == "warning"
     assert "token 7 could not be revoked" in params["message"]
     assert ("refused" if outcome == "refused" else "no answer within") in params["message"]
+
+
+@pytest.mark.parametrize("attached", [True, False])
+async def test_an_editor_that_disconnects_leaves_no_minted_token_and_no_connection(
+    tmp_path: Path, store: CredentialStore, monkeypatch: pytest.MonkeyPatch, attached: bool
+):
+    """The end of the bridge revokes the minted token, then closes the database connection.
+
+    With `attached` False the editor leaves while the bridge still connects to the session: a
+    listener on a loopback port accepts the connection and never answers. The database is
+    replaced by functions that record the calls.
+    """
+    calls: list[str] = []
+    reached = anyio.Event()
+
+    async def read(_access: Access, work: Any, *_args: Any) -> Any:
+        return await work(None)
+
+    async def close(_access: Access) -> None:
+        calls.append("close")
+
+    async def revoke(_db: Any, token_id: int) -> None:
+        calls.append(f"revoke {token_id}")
+
+    async def silent(stream: SocketStream) -> None:
+        async with stream:
+            reached.set()
+            await anyio.sleep_forever()
+
+    monkeypatch.setattr(Access, "read", read)
+    monkeypatch.setattr(Access, "close", close)
+    monkeypatch.setattr(ide_bridge.herd, "revoke_token", revoke)
+    listener = await anyio.create_tcp_listener(local_host="127.0.0.1")
+    async with listener, served(tmp_path) as run, anyio.create_task_group() as tasks:
+        tasks.start_soon(listener.serve, silent)
+        port = listener.extra(SocketAttribute.local_port)
+        address = run.address if attached else f"ws://127.0.0.1:{port}"
+
+        async def find(*_args: Any) -> Endpoint:
+            return Endpoint(address, run.token, token_id=7)
+
+        monkeypatch.setattr(ide_bridge.Bridge, "_find", find)
+        with anyio.fail_after(20):
+            async with bridged(tmp_path, store) as editor:
+                if attached:
+                    await editor.request("ide.attach")
+                else:
+                    tasks.start_soon(editor.request, "ide.attach")
+                    await reached.wait()
+        tasks.cancel_scope.cancel()
+    assert calls == ["revoke 7", "close"]
 
 
 def test_a_bridge_of_root_for_a_user_works_for_that_user(

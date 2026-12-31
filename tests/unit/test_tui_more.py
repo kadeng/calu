@@ -18,6 +18,7 @@ from textual import events
 from textual.color import Color
 from textual.message import Message
 from textual.theme import BUILTIN_THEMES
+from textual.widgets import Input
 
 from calu.tui import scenarios, settings
 from calu.tui.app import CaluApp, TuiOptions
@@ -284,7 +285,8 @@ async def test_selected_lines_of_a_diff_are_commented_on() -> None:
         assert not screen.commenting and screen.mark_row is None
 
 
-async def test_a_refused_comment_says_why_and_keeps_the_selection() -> None:
+async def test_a_refused_comment_says_why_and_keeps_the_selection_and_the_text() -> None:
+    """The user can send the same comment again without typing it again."""
     async with running("simple_turn") as run:
         run.session.fail["comment.add"] = "no Claude session is running"
         screen = await open_diff(run)
@@ -292,6 +294,12 @@ async def test_a_refused_comment_says_why_and_keeps_the_selection() -> None:
         await run.pilot.pause()
         assert "not sent: no Claude session is running" in screen.message
         assert screen.mark_row is not None
+        del run.session.fail["comment.add"]
+        await run.press("enter", "enter")
+        await run.pilot.pause()
+        sent = run.session.sent("comment.add")
+        assert [params["text"] for params in sent] == ["x", "x"]
+        assert screen.query_one("#diff-comment", Input).value == "", "it was sent"
 
 
 async def test_a_tab_without_an_edit_says_that_there_is_no_diff() -> None:
@@ -429,6 +437,23 @@ async def test_a_search_jumps_to_matches_outside_the_view() -> None:
         assert len(transcript.matches) == 1
         assert not transcript.following
         assert any("file_3.py" in line for line in run.transcript)
+
+
+async def test_a_search_without_a_match_stands_on_one_when_matches_arrive() -> None:
+    """Enter then goes on from the match the search stands on, and skips none."""
+    async with running("simple_turn") as run:
+        transcript = run.app.transcript
+        await run.press("ctrl+f")
+        await run.type("zebra")
+        assert (transcript.matches, transcript.match) == ([], -1)
+        for number in (1, 2, 3):
+            await run.session.emit("user.input", {"text": f"zebra {number}", "source": "user"})
+        await run.pilot.pause()
+        stands_on = transcript.match
+        assert len(transcript.matches) == 3 and 0 <= stands_on < 3
+        assert f"match {stands_on + 1} of 3" in run.line("composer-head")
+        await run.press("enter")
+        assert transcript.match == (stands_on - 1) % 3
 
 
 async def test_slash_in_the_transcript_starts_a_search() -> None:

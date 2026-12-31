@@ -377,6 +377,49 @@ describe.skipIf(!BROWSER)('the header of a stopped session', () => {
   });
 });
 
+describe.skipIf(!BROWSER)('the selectors of the header and the composer', () => {
+  /** The attach of session `id` whose agent offers `capabilities`; nothing else differs. */
+  const attach = (id: string, capabilities: Record<string, unknown>): ViewEvent => ({
+    method: 'ui.attached',
+    params: { session_id: id, snapshot: { state: 'idle', workspace: '/w', conversation_id: 'c1', harness: 'pydantic_ai', agent_name: 'Agent', capabilities }, events: [] },
+  });
+  const one = { models: ['small'], efforts: ['low'], modes: ['default', 'auto'] };
+
+  it('are disabled in the header as soon as the session says that it stopped', { timeout: PAGE_TIMEOUT }, async () => {
+    const seen = await inPage(
+      `await import('./webview/main');
+      send({ type: 'reset', state: input });
+      await frame();
+      const level = () => document.querySelector('[data-testid="header-level"]').disabled;
+      const before = level();
+      send({ type: 'event', event: { method: 'session.state', params: { state: 'stopped' } } });
+      await frame();
+      return [before, level()];`,
+      stateOf(running, attach('s1', one)),
+    );
+    expect(seen).toEqual([false, true]);
+  });
+
+  it('offer what the agent of the next session has, also if every value in force is the same', { timeout: PAGE_TIMEOUT }, async () => {
+    const seen = await inPage(
+      `await import('./webview/main');
+      const out = [];
+      for (const state of input) {
+        send({ type: 'reset', state });
+        await frame();
+        const options = (name) => [...document.querySelectorAll('select[data-select="' + name + '"] option')].map((o) => o.value);
+        out.push([options('model'), options('effort'), options('permission').length > 0]);
+      }
+      return out;`,
+      [stateOf(running, attach('s1', one)), stateOf(running, attach('s2', { models: ['large'], efforts: ['high'], modes: [] }))],
+    );
+    expect(seen).toEqual([
+      [['default', 'small'], ['default', 'low'], true],
+      [['default', 'large'], ['default', 'high'], false],
+    ]);
+  });
+});
+
 describe.skipIf(!BROWSER)('the card of a stopped session', () => {
   it('keeps its buttons where they are while the bridge reconnects and gives up', { timeout: PAGE_TIMEOUT }, async () => {
     const help = { command: 'calu serve', tool: 'plain', detach: '', note: 'n' };

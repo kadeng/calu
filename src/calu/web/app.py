@@ -2300,13 +2300,16 @@ async def _relay(
     """
     held: list[dict[str, Any]] = []
     sent_snapshot = False
+    # Taken for every event that is sent, so that no newer event overtakes the held ones.
+    sending = anyio.Lock()
 
     async def on_event(method: str, params: dict[str, Any]) -> None:
         """Send one session event to the browser, or hold it until the snapshot is out.
 
         Attaching replays the events the session has already published, and those arrive while
         the snapshot is still being fetched. A browser needs the snapshot first to know what it
-        is applying the events to, so early events wait here.
+        is applying the events to, so early events wait here. A later event waits until all of
+        them are sent.
 
         Args:
             method: The event method.
@@ -2317,15 +2320,17 @@ async def _relay(
             held.append(message)
             return
         with suppress(RuntimeError, WebSocketDisconnect):
-            await websocket.send_json(message)
+            async with sending:
+                await websocket.send_json(message)
 
     async with connect(address or row.address, token, "calu web", on_event) as session:
         snapshot = await session.request("state.get")
         await websocket.send_json({"type": "snapshot", "snapshot": snapshot})
-        sent_snapshot = True
-        for message in held:
-            await websocket.send_json(message)
-        held.clear()
+        async with sending:
+            sent_snapshot = True
+            for message in held:
+                await websocket.send_json(message)
+            held.clear()
         session_ended = False
         async with anyio.create_task_group() as tasks:
 
@@ -2566,10 +2571,10 @@ async def resolve(request: Request, state: _State) -> Response:
     """Allow or deny an open escalation; the waiting session continues within a second.
 
     If the form's box `create_rule` is ticked and its `rule` field is not empty, the temporary
-    rule is added first (`temp_rules.add_from_client` for the escalation's session, with
-    `rule_for` and `rule_scope`). Without the ticked box no rule is added, even when the field
-    holds the checker's suggestion. A rule that is refused does not stop the decision; the
-    redirect then goes to the escalation's page, which says why.
+    rule is added once the decision is recorded (`temp_rules.add_from_client` for the
+    escalation's session, with `rule_for` and `rule_scope`). Without the ticked box no rule is
+    added, even when the field holds the checker's suggestion. A rule that is refused does not
+    undo the decision; the redirect then goes to the escalation's page, which says why.
 
     An escalation that is not open any more is left as it is: the answer is its page, which says
     that this decision was not recorded and shows the one that was. A ticked rule is not
@@ -2595,14 +2600,18 @@ async def resolve(request: Request, state: _State) -> Response:
     note = str(form.get("note") or "")
     if decision not in ("allow", "deny"):
         return _bad(request, f"{decision!r} is neither allow nor deny")
+    # Who decided, as `calu resolve` records it: the role and `<os user>@<host>` of this
+    # `calu web` (schema 37), whose login the browser holds.
+    resolved = await herd.resolve(state.db, escalation_id, decision, note, actor=herd.caller())
+    log.info("escalation %s %s by the web interface (%s)", escalation_id, decision, resolved)
+    if not resolved:
+        return await _escalation_page(request, state, escalation_id, (decision, note))
     rule_message = ""
     # A suggested rule is only a suggestion: the box "Create this temporary rule" must be ticked.
+    # It is added after the decision, because it must not count if that was not recorded.
     rule_text = str(form.get("rule") or "").strip() if form.get("create_rule") else ""
     row = await herd.escalation(state.db, escalation_id) if rule_text else None
-    if row is not None and row.state != "open":
-        # Too late: a rule that belongs to this decision must not count without it.
-        return await _escalation_page(request, state, escalation_id, (decision, note))
-    if rule_text and row is not None:
+    if row is not None:
         from calu.web import start
 
         try:
@@ -2617,12 +2626,6 @@ async def resolve(request: Request, state: _State) -> Response:
             rule_message = f"Added temporary rule #{added.id}."
         except temp_rules.RuleError as error:
             rule_message = f"The temporary rule was not added: {error}"
-    # Who decided, as `calu resolve` records it: the role and `<os user>@<host>` of this
-    # `calu web` (schema 37), whose login the browser holds.
-    resolved = await herd.resolve(state.db, escalation_id, decision, note, actor=herd.caller())
-    log.info("escalation %s %s by the web interface (%s)", escalation_id, decision, resolved)
-    if not resolved:
-        return await _escalation_page(request, state, escalation_id, (decision, note))
     # Only a path of this interface: the field travels through the browser, and an address
     # elsewhere would turn the answer into a redirect to a page of someone else's choosing.
     back = str(form.get("back") or "")

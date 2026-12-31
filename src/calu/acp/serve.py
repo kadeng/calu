@@ -187,7 +187,7 @@ async def bridge(address: str, token: str, link: Link, adapter: Adapter, peer: P
                     ) as client:
                         link.connected(client)
                         snapshot = await client.request("state.get")
-                        adapter.workspace = Path(str(snapshot.get("workspace") or "."))
+                        adapter.set_workspace(Path(str(snapshot.get("workspace") or ".")))
                         adapter.sync(snapshot, complete=client.complete or not serving)
                         if not serving:
                             serving = True

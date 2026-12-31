@@ -92,8 +92,7 @@ class Editor:
             The matching message.
 
         Raises:
-            pytest.fail.Exception: If stdout holds a line that is not JSON.
-            anyio.EndOfStream: If the stream ends first.
+            pytest.fail.Exception: If stdout holds a line that is not JSON, or ends first.
         """
         assert self.process.stdout is not None
         while True:
@@ -107,10 +106,10 @@ class Editor:
                 self.lines.append(message)
                 if wanted(message):
                     return message
-            chunk = await self.process.stdout.receive(4096)
-            if not chunk:
+            try:
+                self.buffer += await self.process.stdout.receive(4096)
+            except anyio.EndOfStream:
                 pytest.fail(f"the adapter closed stdout before answering. {self._diagnosis()}")
-            self.buffer += chunk
 
     def _take_lines(self) -> list[str]:
         """Split complete lines out of the buffer.
@@ -121,6 +120,24 @@ class Editor:
         parts = self.buffer.split(b"\n")
         self.buffer = parts.pop()
         return [part.decode() for part in parts if part.strip()]
+
+
+async def test_a_process_that_ends_early_is_reported_with_what_it_wrote_to_stderr(
+    tmp_path: Path,
+) -> None:
+    """`Editor.read_until` fails with the stderr text of a process that closes stdout.
+
+    It starts a Python process that writes one line to stderr and ends.
+    """
+    errors = tmp_path / "stderr.log"
+    with errors.open("wb") as log:
+        process = await anyio.open_process(
+            [sys.executable, "-c", "import sys; sys.exit('no such session')"], stderr=log.fileno()
+        )
+    async with process:
+        with anyio.fail_after(TIMEOUT_S):
+            with pytest.raises(pytest.fail.Exception, match="no such session"):
+                await Editor(process, errors).read_until(lambda _message: True)
 
 
 async def test_calu_acp_answers_an_editor_and_keeps_stdout_clean(tmp_path: Path) -> None:

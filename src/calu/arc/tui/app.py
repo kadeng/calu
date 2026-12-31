@@ -8,6 +8,9 @@
     │ the answer to the last command                                                     │
     └────────────────────────────────────────────────────────────────────────────────────┘
 
+The answer takes as many lines as it needs, up to half of the screen; a longer one scrolls
+with the mouse wheel.
+
 The app shows what `calu.arc.tui.client.ArcClient.snapshot` reads and hands every line
 the person types to `ArcClient.run`. It reads again after each line that was carried out,
 after a change of the channel in view and whenever `changed` returns. The caller makes
@@ -29,7 +32,7 @@ from rich.text import Text
 from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
-from textual.containers import Horizontal
+from textual.containers import Horizontal, VerticalScroll
 from textual.events import Resize
 from textual.widgets import Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
@@ -47,7 +50,8 @@ Screen { layout: vertical; background: $background; color: $foreground; }
 #arc-messages { width: 1fr; background: $background; padding: 0 1; }
 #arc-members { width: 34; background: $surface; padding: 0 1; }
 #arc-input { background: $surface; border: none; height: 1; }
-#arc-note { height: 1; background: $panel; color: $text-muted; padding: 0 1; }
+#arc-answer { height: auto; max-height: 50%; background: $panel; }
+#arc-note { height: auto; min-height: 1; color: $text-muted; padding: 0 1; }
 #arc-note.-error { color: $error; }
 """
 
@@ -150,7 +154,8 @@ class ArcApp(App[None]):
             yield MessageLog()
             yield Static(id="arc-members")
         yield Input(placeholder="type a message, or /help", id="arc-input")
-        yield Static(id="arc-note")
+        with VerticalScroll(id="arc-answer", can_focus=False):
+            yield Static(id="arc-note")
 
     async def on_mount(self) -> None:
         """Register calu's two themes, choose the dark one and start watching for changes.
@@ -222,7 +227,7 @@ class ArcApp(App[None]):
         self.query_one("#arc-members", Static).update(members)
 
     def _note(self, text: str, error: bool = False) -> None:
-        """Show the answer to the last line, or an error.
+        """Show the answer to the last line, or an error, from its first line on.
 
         Args:
             text: The text.
@@ -231,6 +236,7 @@ class ArcApp(App[None]):
         note = self.query_one("#arc-note", Static)
         note.update(Text(visible(text)))
         note.set_class(error, "-error")
+        self.query_one("#arc-answer", VerticalScroll).scroll_home(animate=False)
 
     @on(Input.Submitted, "#arc-input")
     async def send(self, event: Input.Submitted) -> None:

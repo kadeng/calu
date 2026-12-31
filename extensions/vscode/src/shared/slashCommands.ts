@@ -275,8 +275,8 @@ export type SlashResult =
  *   unknown commands; the message or view action of an extension command. "/btw question" is
  *   the side question `sideAsk`, and "/btw" alone opens the side questions. "/join", "/leave"
  *   and "/arc" become the ARC command `arcCommand` of the attached session ("/leave #ch" is
- *   "part #ch"). "/model NAME" accepts any model name of up to 100 letters, digits and
- *   `_.:[]-`, not only the listed aliases. "/start" and "/start ID" are `startConversation`
+ *   "part #ch"). "/model NAME" accepts any name of up to 100 characters without white space,
+ *   not only the listed models. "/start" and "/start ID" are `startConversation`
  *   without and with the conversation id, also without an attached session; an ID that is
  *   no UUID is an "error".
  *
@@ -303,7 +303,9 @@ export function resolveSlash(text: string, attachedId: string | null): SlashResu
   switch (cmd.name) {
     case 'model':
       if (!arg) return { kind: 'ui', action: 'model' };
-      return /^[\w.:\[\]-]{1,100}$/.test(arg) ? needsSession({ type: 'setModel', model: arg }) : badValue();
+      return /^\S{1,100}$/.test(arg)
+        ? needsSession({ type: 'setModel', model: arg })
+        : { kind: 'error', text: '/model takes one model name of at most 100 characters, without spaces.' };
     case 'effort':
       if (!arg) return { kind: 'ui', action: 'effort' };
       return value() ? { kind: 'message', message: { type: 'setEffort', effort: arg as ClaudeEffort } } : badValue();

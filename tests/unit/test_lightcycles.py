@@ -15,6 +15,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 from importlib import resources
 from pathlib import Path
 
@@ -201,26 +202,46 @@ def test_a_machine_without_a_browser_still_gets_the_address(monkeypatch) -> None
 
 
 def test_serve_prints_the_address_opens_the_browser_and_serves(monkeypatch) -> None:
+    """The server runs while the browser is being opened: a text browser such as w3m returns
+    only when the user leaves it, and it waits for the page before that."""
     import uvicorn
 
     said: list[str] = []
     opened: list[str] = []
     served: list[tuple[str, int]] = []
+    serving = threading.Event()
+    told = threading.Event()
 
     def run(self: uvicorn.Server, sockets: list[socket.socket]) -> None:
         served.append(sockets[0].getsockname())
+        serving.set()
+        if len(served) == 1:
+            assert told.wait(10), "the browser's end was not reported"
         raise KeyboardInterrupt  # what Ctrl-C ends the real server with
 
+    def text_browser(url: str) -> bool:
+        """Wait for the server, as a text browser does, then report a failure."""
+        opened.append(url)
+        assert serving.wait(10), "the server does not run while the browser waits for it"
+        return False
+
+    def say(line: str) -> None:
+        """Collect a line; the one about the missing browser ends the first server."""
+        said.append(line)
+        if "open the address yourself" in line:
+            told.set()
+
     monkeypatch.setattr(uvicorn.Server, "run", run)
-    server.serve(options={"seed": 5}, say=said.append, open_url=lambda u: opened.append(u) or False)
+    server.serve(options={"seed": 5}, say=say, open_url=text_browser)
     host, port = served[0]
     assert host == "127.0.0.1"
     assert opened == [f"http://127.0.0.1:{port}/?seed=5"]
     assert said[0].endswith(f"after MetaTron by Kai Londenberg: http://127.0.0.1:{port}/?seed=5")
-    assert "open the address yourself" in said[1]
+    assert "Ctrl-C" in said[1] and "open the address yourself" in said[2]
     said.clear()
-    server.serve(browser=False, say=said.append, open_url=lambda u: pytest.fail("opened"))
+    server.serve(browser=False, say=say, open_url=opened.append)  # type: ignore[arg-type]
     assert len(said) == 2 and "Ctrl-C" in said[1]
+    assert len(opened) == 1, "--no-browser opens nothing"
 
 
 def test_no_other_command_imports_the_game_or_its_server() -> None:

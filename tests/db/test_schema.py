@@ -485,9 +485,7 @@ async def test_the_user_login_checks_a_client_token_of_a_session_it_runs(db_url:
         await session.close()
 
 
-async def test_the_user_login_runs_a_session_through_every_statement_the_store_uses(
-    db_url: str,
-) -> None:
+async def test_the_user_login_stores_a_session_and_its_resume(db_url: str) -> None:
     """D265: sessions log in as `calu_admin`. Two sessions of one conversation (a resume): the
     second reads the first one's summary. Together they write steps, a checker run, turns,
     summaries, an escalation, the heartbeat and the end through `DatabaseSessionStore`. The

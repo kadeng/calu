@@ -256,6 +256,22 @@ async def test_two_places_on_one_line_have_an_id_each() -> None:
     assert impact.remaining(swept.dismissed) == {(JOBS, "export")}
 
 
+@pytest.mark.parametrize("keeps_first", [True, False])
+async def test_a_place_in_a_group_that_keeps_and_in_one_that_dismisses_stays(
+    keeps_first: bool,
+) -> None:
+    """The model dismisses a range and lists one place of it in a group that keeps. That place
+    stays in either order of the groups, and the others of the range fall away."""
+    groups: list[dict[str, object]] = [
+        {"sites": ["s1-s3"], "reason": "sockets", **GONE},
+        {"sites": ["s2"], "reason": "may be a store", "verdict": KEEPS},
+    ]
+    if keeps_first:
+        groups.reverse()
+    swept = await Sweep(answering([], lambda text: groups)).triage(TARGET, SWEPT, lines_of)
+    assert swept.dismissed == {EXPORT: "sockets", SECOND: "sockets"}
+
+
 async def test_an_empty_answer_and_a_failed_request_keep_every_site() -> None:
     """A model that dismisses nothing keeps all. A model that fails keeps all too, and the
     result says how many places the failed request was about."""

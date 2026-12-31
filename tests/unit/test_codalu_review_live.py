@@ -10,8 +10,8 @@ a session with a scripted Claude on the clone, and saves a changed doc comment f
 of some functions, as a person does in an editor. After each save it waits until the
 background review has judged all it has to: the changed unit, the lookup of the code
 that uses it, and that code. It prints one line per save and a table per mode: the time,
-the units recorded to judge again, and the requests and tokens of each model. A request
-in the table is one finished agent run, which can take several requests to the model.
+the units recorded to judge again, and the finished agent runs, requests and tokens of each
+model. A run can take several requests to the model.
 
     off       no codalu: the word search and its judge; a file is judged whole
     outline   the search and its judge decide; units are judged one by one
@@ -78,8 +78,8 @@ REVIEWERS = ("unit review", "file review", "edit checker")
 unit by unit, and their speed is the provider's."""
 
 type Used = dict[str, dict[str, int]]
-"""Model -> its finished runs ("requests"), input tokens, input tokens read from the cache,
-output tokens."""
+"""Model -> its finished runs, the requests they made, their input tokens, input tokens read
+from the cache and output tokens."""
 
 SPANS: list[tuple[str, float, float]] = []
 """(model, start, end) of every counted model call, on the monotonic clock."""
@@ -102,10 +102,9 @@ def covered(spans: list[tuple[float, float]]) -> float:
 
 
 def counting(name: str, real: Callable[..., Awaitable[Any]], used: Used) -> Any:
-    """Wrap a module's model call so that its finished runs and their tokens are counted.
+    """Wrap a module's model call so that its finished runs, requests and tokens are counted.
 
-    "requests" grows by one per finished run, also when the run took several requests to the
-    model. A run that raises is not counted. The time of every run goes into `SPANS`.
+    A run that raises is not counted. The time of every run goes into `SPANS`.
 
     Args:
         name: The name to count under.
@@ -132,8 +131,10 @@ def counting(name: str, real: Callable[..., Awaitable[Any]], used: Used) -> Any:
         finally:
             SPANS.append((name, started, time.monotonic()))
         usage = result.usage() if callable(result.usage) else result.usage
-        counts = used.setdefault(name, {"requests": 0, "input": 0, "cached": 0, "output": 0})
-        counts["requests"] += 1
+        empty = {"runs": 0, "requests": 0, "input": 0, "cached": 0, "output": 0}
+        counts = used.setdefault(name, empty)
+        counts["runs"] += 1
+        counts["requests"] += usage.requests
         counts["input"] += int(getattr(usage, "input_tokens", 0) or 0)
         counts["cached"] += int(getattr(usage, "cache_read_tokens", 0) or 0)
         counts["output"] += int(getattr(usage, "output_tokens", 0) or 0)
@@ -301,8 +302,9 @@ async def reviewed(
     ]
     for name, counts in sorted(used.items()):
         lines.append(
-            f"    {name}: {counts['requests']} request(s), {counts['input']} input tokens "
-            f"({counts['cached']} read from the cache), {counts['output']} output tokens"
+            f"    {name}: {counts['runs']} run(s), {counts['requests']} request(s), "
+            f"{counts['input']} input tokens ({counts['cached']} read from the cache), "
+            f"{counts['output']} output tokens"
         )
     return lines
 
@@ -326,15 +328,15 @@ async def test_measure_the_review_after_a_contract_change(
     count = int(os.environ.get("CALU_MEASURE_UNITS", "8"))
     modes = os.environ.get("CALU_MEASURE_MODES", "off,outline,enforce").split(",")
     tables: list[str] = []
-    judge_requests: dict[str, int] = {}
+    judge_runs: dict[str, int] = {}
     for mode in modes:
         assert mode in ("off", "outline", "enforce"), mode
         root = tmp_path / mode
         subprocess.run(["git", "clone", "-q", "--local", str(REPOSITORY), str(root)], check=True)
         lines = await reviewed(root, mode, checker_test_model, count, used)
         assert " 0 lookup(s)" not in lines[0], lines[0]
-        judge_requests[mode] = used.get("judge", {}).get("requests", 0)
+        judge_runs[mode] = used.get("judge", {}).get("runs", 0)
         tables += lines
     print("\n".join(tables))
-    if "enforce" in judge_requests and "outline" in judge_requests:
-        assert judge_requests["enforce"] < judge_requests["outline"], judge_requests
+    if "enforce" in judge_runs and "outline" in judge_runs:
+        assert judge_runs["enforce"] < judge_runs["outline"], judge_runs

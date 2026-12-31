@@ -351,8 +351,27 @@ class CheckersScreen(ClosesOnce[None]):
         self._draw()
         editor.focus()
 
+    def on_text_area_changed(self, event: TextArea.Changed) -> None:
+        """Take back the warning of the first Escape when the text changes after it.
+
+        The editor handles the keys that type text itself, so `on_key` does not see them.
+
+        Args:
+            event: The editor's message.
+        """
+        event.stop()
+        if self.editing and self._leave_asked:
+            self._leave_asked = False
+            self.message = f"editing the instructions of {self._edited.get('name')}"
+            self.message_error = False
+            self._draw()
+
     def _leave_editor(self) -> None:
-        """Close the editor; a changed text is dropped only on the second Escape."""
+        """Close the editor; a changed text is dropped only on a second Escape.
+
+        The first Escape shows a warning. A change of the text or a save after it takes the
+        warning back, and the next Escape warns again.
+        """
         editor = self.query_one("#checkers-editor", TextArea)
         changed = editor.text != str(self._edited.get("instructions") or "")
         if changed and not self._leave_asked:
@@ -374,6 +393,7 @@ class CheckersScreen(ClosesOnce[None]):
         """
         if not self.editing:
             return
+        self._leave_asked = False
         name = str(self._edited.get("name") or "")
         text = self.query_one("#checkers-editor", TextArea).text
         if text == str(self._edited.get("instructions") or ""):
@@ -414,6 +434,7 @@ class CheckersScreen(ClosesOnce[None]):
                 self._store(name, text, problem=str(error))
                 return
             except AdminFailed as error:
+                self._leave_asked = False
                 self.message, self.message_error = f"not saved: {error}", True
                 self._draw()
                 return

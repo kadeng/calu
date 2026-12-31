@@ -491,7 +491,8 @@ class CodingAgent:
     async def _check_goal(self, goal: Goal, end: _TurnEnd) -> None:
         """Let the model judge after a turn whether the goal is met, and go on if it is not.
 
-        Nothing is checked while the goal is paused or another message waits.
+        Nothing is checked while the goal is paused or another message waits. An interrupt since
+        the turn began pauses the goal, also one that came after the turn's last request.
 
         Args:
             goal: The goal.
@@ -500,7 +501,7 @@ class CodingAgent:
         goal.had_turn(acted=end.acted)
         if goal.paused or self._stopped:
             return
-        if end.subtype == "interrupted":
+        if self._interrupted or end.subtype == "interrupted":
             await self._pause_goal(goal, "you interrupted the work")
             return
         if end.subtype == "error" and not end.at_limit:
@@ -1017,7 +1018,10 @@ class CodingAgent:
         return text
 
     def interrupt(self) -> None:
-        """End the running turn or the check of the goal after it, if there is one."""
+        """End the running turn or the check of the goal after it, if there is one.
+
+        Between the two it keeps the check from starting, and the goal is paused.
+        """
         self._interrupted = True
         if self._run is not None:
             self._run.cancel()

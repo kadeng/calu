@@ -1062,13 +1062,17 @@ class SessionModel:
         self.decisions: dict[str, Decision] = {}
         self.turn = 0
         self.turn_started: float | None = None
+        """When the turn began, on the client's clock; None if no turn runs or this client did
+        not see it begin."""
+        self._turn_open = False
+        """Whether a turn has begun, as an event, live or replayed, or the snapshot said."""
         self.own_level_change = False
         """Set by the client before it sends `auto_escalate.set`, so that the event which
         follows is not reported as a change made elsewhere."""
         self.saw_thinking = False
         self._steps: dict[str, StepBlock] = {}
-        self._held: set[str] = set()
-        """The `tool_use_id` of every step the session named as held (`step.held`)."""
+        self._held: dict[str, str] = {}
+        """The steps the session named as held (`step.held`): `tool_use_id` to its reason."""
         self._by_agent: dict[str, list[int]] = {MAIN: []}
         self._pending_diffs: dict[str, list[Diff]] = {}
         self._streams: dict[tuple[str, str, bool], Block] = {}
@@ -1186,6 +1190,18 @@ class SessionModel:
         if step.kind == ToolKind.AGENT_START and (step.tool_use_id or "") in self.agents:
             return False
         return bool(self.holding())
+
+    def hold_reason(self, step: StepBlock) -> str:
+        """Return what holds a step, as the session said it (`StepHeld.reason`).
+
+        Args:
+            step: The step.
+
+        Returns:
+            For example "the user's pause"; "" if the session did not name the step as held
+            or gave no reason.
+        """
+        return self._held.get(step.tool_use_id or "", "")
 
     def held_steps(self) -> list[StepBlock]:
         """Return the steps calu holds back (`held`).
@@ -1405,6 +1421,7 @@ class SessionModel:
         if snapshot.state != self.state:
             self.state_since = time
         self.state = snapshot.state
+        self._turn_open = self.working()
         self.workspace = snapshot.workspace
         self.project = snapshot.project
         self.agent_name = snapshot.agent_name
@@ -1625,9 +1642,9 @@ class SessionModel:
             case m.StepHeld():
                 if event.tool_use_id is not None:
                     if event.held:
-                        self._held.add(event.tool_use_id)
+                        self._held[event.tool_use_id] = event.reason
                     else:
-                        self._held.discard(event.tool_use_id)
+                        self._held.pop(event.tool_use_id, None)
                     step = self.step(event.tool_use_id)
                     if step is not None:
                         change.blocks_updated.add(step.id)
@@ -1953,6 +1970,17 @@ class SessionModel:
             taken[base] = taken.get(base, 0) + 1
             agent.label = base if taken[base] == 1 else f"{base} #{taken[base]}"
 
+    def _begin_turn(self, time: float | None) -> None:
+        """Note when a turn began, at the first event that belongs to it.
+
+        Args:
+            time: Client clock, if that event arrived live. For a replayed one it is None,
+                and the turn then ends without a duration.
+        """
+        if not self._turn_open:
+            self._turn_open = True
+            self.turn_started = time
+
     def _session_state(self, event: m.SessionState, time: float | None, change: Change) -> None:
         """Apply `session.state`: set the state and, if the event carries it, the session id.
 
@@ -1970,9 +1998,10 @@ class SessionModel:
         self.state = event.state
         if event.session_id:
             self.conversation_id = event.session_id
-        if event.state == "running" and self.turn_started is None:
-            self.turn_started = time
+        if event.state == "running":
+            self._begin_turn(time)
         if not self.working():
+            self._turn_open = False
             self.agents[MAIN].activity = ""
         if event.state in {"stopped", "failed"}:
             for step in self._steps.values():
@@ -2158,7 +2187,7 @@ class SessionModel:
             time: Client clock, if the event arrived live.
             change: The change to mark.
         """
-        self._held.discard(event.tool_use_id)
+        self._held.pop(event.tool_use_id, None)
         step = self.step(event.tool_use_id)
         if step is not None:
             step.result = event.content
@@ -2394,8 +2423,8 @@ class SessionModel:
         """Apply `user.input`: add the message Claude has taken in.
 
         A message for a subagent reaches Claude as a request to relay it. `user.input` names
-        the subagent in `to` and carries the user's own text. A session that does not say so
-        (an older calu) sends the whole request: the block is then matched with the queue
+        the subagent in `to` and carries the user's own text. A session that sends no `to` (an
+        older calu) sends the whole request: the block is then matched with the queue
         entry for a subagent whose text the input contains. Either way the block shows the
         user's text with "relayed to <agent>". A copy of it (`UserBlock.echo`) goes into the
         subagent's own tab, so that the tab shows what the user sent to that agent.
@@ -2411,7 +2440,7 @@ class SessionModel:
         if event.source == "user" and event.to != MAIN:
             relayed = self.label(event.to)
             target = event.to
-        elif event.source == "user":
+        elif event.source == "user" and "to" not in event.model_fields_set:
             for entry in [*self._left_queue, *self.queue]:
                 if entry.to != MAIN and entry.text and entry.text in text:
                     relayed = self.label(entry.to)
@@ -2442,8 +2471,7 @@ class SessionModel:
                 ),
                 change,
             )
-        if self.turn_started is None:
-            self.turn_started = time
+        self._begin_turn(time)
 
     def _turn_result(self, event: m.TurnResult, time: float | None, change: Change) -> None:
         """Apply `turn.result`: end the turn and record its cost, turns and background tasks.
@@ -2476,6 +2504,7 @@ class SessionModel:
         if time is not None and self.turn_started is not None:
             duration = max(0.0, time - self.turn_started)
         self.turn_started = None
+        self._turn_open = False
         if event.session_id:
             self.conversation_id = event.session_id
         self._add(

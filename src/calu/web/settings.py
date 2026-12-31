@@ -633,8 +633,6 @@ async def _save_field(
         return
     else:
         new = parse(item.kind, posted[item.name])
-        if item.kind == "json":
-            new = _whole_object(item, new, src.project)
     space, _, rest = item.name.partition(":")
     seen = posted.get(f"version:{item.name}", "")
     if item.name not in resets and seen.rpartition(":")[2] == fingerprint(new):
@@ -643,6 +641,9 @@ async def _save_field(
         return
     if space != "prompt":
         _refuse_if_changed_meanwhile(item, posted, new)
+    if item.kind == "json":
+        # Only now: an untouched `{}` has to be compared as the object the page showed.
+        new = _whole_object(item, new, src.project)
     if space == "prompt":
         if not new:
             raise ValueError("the instructions may not be empty")

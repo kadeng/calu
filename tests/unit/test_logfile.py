@@ -13,12 +13,14 @@ from calu.credentials import WrongPassword
 
 @pytest.fixture
 def clean_root():
-    """Remove the handlers `logfile.setup` adds, and undo most of the logging state it changes.
+    """Remove the handlers `logfile.setup` adds, and undo the logging state it changes.
 
-    After the test, the refusals logger propagates again and warnings are no longer captured
-    into logging. The root logger's level stays at INFO, as `setup` set it.
+    After the test, the root logger has its earlier level, the refusals logger propagates again
+    and warnings are no longer captured into logging.
     """
+    level = logging.getLogger().level
     yield
+    logging.getLogger().setLevel(level)
     for logger in (logging.getLogger(), logging.getLogger(logfile.REFUSALS_LOGGER)):
         for handler in [h for h in logger.handlers if getattr(h, logfile.CALU_HANDLER, False)]:
             logger.removeHandler(handler)

@@ -190,6 +190,19 @@ def test_a_file_too_long_only_with_its_includes_is_reported(tmp_path: Path) -> N
     assert "600,000 bytes with the files it includes" in problem
 
 
+def test_antigravity_is_told_that_a_file_was_cut(tmp_path: Path) -> None:
+    """A file up to the limit is announced as complete. Of a longer one the agent reads that the
+    end is missing, before and after the text."""
+    limit = project_docs.MAX_DOC_BYTES
+    write(tmp_path / "AGENTS.md", limit)
+    whole = rules.whole_rules(tmp_path)
+    assert "This is all of it" in whole and whole.endswith(LAST)
+    write(tmp_path / "AGENTS.md", limit, start="é")
+    cut = rules.whole_rules(tmp_path)
+    assert "This is all of it" not in cut and "the end is missing" in cut
+    assert LAST not in cut and "[cut here; read the rest in AGENTS.md" in cut.splitlines()[-1]
+
+
 @pytest.mark.anyio
 async def test_a_resumed_antigravity_conversation_gets_the_file_again_only_if_it_changed(
     tmp_path: Path,

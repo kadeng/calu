@@ -160,6 +160,27 @@ async def test_a_stored_null_of_a_markdown_setting_shows_the_shipped_text(scopes
     assert shown(scopes, "honesty.rules", "demo").value == "# Ours\n"
 
 
+async def test_an_untouched_empty_object_is_left_alone(scopes: Scopes) -> None:
+    """A page that showed `{}` neither reports nor undoes what is stored for it by now.
+
+    An object the user emptied is still removed, and refused if somebody else changed it.
+    """
+    empty = {"tool_routes": "{}", "version:tool_routes": shown(scopes, "tool_routes").seen}
+    for stored in ({"X": "deny"}, {}):
+        scopes[None] = {"tool_routes": stored}
+        assert await save(DB, None, empty) == Saved(count=0)
+        assert scopes[None] == {"tool_routes": stored}
+
+    scopes[None] = {"tool_routes": {"X": "deny"}}
+    emptied = {"tool_routes": "{}", "version:tool_routes": shown(scopes, "tool_routes").seen}
+    scopes[None] = {"tool_routes": {"X": "allow"}}
+    refused = await save(DB, None, emptied)
+    assert refused.count == 0 and "changed by someone else" in refused.errors["tool_routes"]
+    scopes[None] = {"tool_routes": {"X": "deny"}}
+    assert await save(DB, None, emptied) == Saved(count=1)
+    assert scopes[None] == {}
+
+
 @pytest.mark.parametrize("path", ["/settings?project=%00", "/api/arc?channel=a%00b"])
 async def test_a_null_character_in_a_request_is_a_bad_request(
     monkeypatch: pytest.MonkeyPatch, path: str

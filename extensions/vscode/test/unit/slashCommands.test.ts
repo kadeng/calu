@@ -187,6 +187,9 @@ describe('resolveSlash', () => {
     const cases: [string, object][] = [
       ['/model opus', { type: 'setModel', model: 'opus' }],
       ['/model claude-opus-4-5[1m]', { type: 'setModel', model: 'claude-opus-4-5[1m]' }],
+      // Names of other providers, as calu's own agent offers them.
+      ['/model fireworks:accounts/fireworks/models/kimi-k2', { type: 'setModel', model: 'fireworks:accounts/fireworks/models/kimi-k2' }],
+      ['/model vertex:claude-opus-4@20250514', { type: 'setModel', model: 'vertex:claude-opus-4@20250514' }],
       ['/effort high', { type: 'setEffort', effort: 'high' }],
       ['/level writes', { type: 'setLevel', level: 'writes' }],
       ['/mode acceptEdits', { type: 'setPermissionMode', mode: 'acceptEdits' }],
@@ -224,7 +227,10 @@ describe('resolveSlash', () => {
     expect(resolveSlash('/mode plan', 's1')).toEqual({ kind: 'error', text: '/mode takes one of: default, acceptEdits, auto.' });
     expect(resolveSlash('/mode', 's1')).toEqual({ kind: 'ui', action: 'permission' });
     expect(parseWebviewMessage({ type: 'setPermissionMode', mode: 'bypassPermissions' })).toBeUndefined();
-    expect(resolveSlash('/model has space', 's1').kind).toBe('error');
+    // Not the list of Claude's models: the session may run another agent.
+    const noModel = { kind: 'error', text: '/model takes one model name of at most 100 characters, without spaces.' };
+    expect(resolveSlash('/model has space', 's1')).toEqual(noModel);
+    expect(resolveSlash(`/model ${'m'.repeat(101)}`, 's1')).toEqual(noModel);
     for (const text of ['/fork', '/rename', '/interrupt', '/btw why?', '/model opus', '/level edits', '/mode auto', '/checker-context']) {
       expect(resolveSlash(text, null), text).toMatchObject({ kind: 'error', text: expect.stringContaining('needs an attached session') });
     }

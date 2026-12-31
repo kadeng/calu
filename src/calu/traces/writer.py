@@ -192,9 +192,10 @@ class TraceWriter:
         """The trace file, once `run` created it."""
         self.counted = Counted()
         self.fed = 0
-        """Blocks that events of the session added (`feed`), queued or left out. The line that
-        names the conversation id, from a `session.state` event, and calu's own lines (`note`)
-        are not counted. A file that got none is removed when it is closed."""
+        """Blocks that events of the session added (`feed`, and `close` for thinking that is still
+        pending), queued or left out. The line that names the conversation id, from a
+        `session.state` event, and calu's own lines (`note`) are not counted. A file that got
+        none is removed when it is closed."""
         self.removed = False
         """True once the file was removed at its end because no event added a block."""
         self._narrate = narrate
@@ -768,6 +769,7 @@ class TraceWriter:
         if not self._closing:
             try:
                 for block in self.renderer.close_all():  # the thinking not written yet
+                    self.fed += 1
                     self._append(block)
             except Exception:
                 log.exception("rendering the last blocks of the session trace failed")

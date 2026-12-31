@@ -203,6 +203,16 @@ def test_new_volumes_are_created_without_trust() -> None:
     assert "--auth-local=scram-sha-256 --auth-host=scram-sha-256" in text
 
 
+def test_the_health_check_does_not_see_the_servers_initialization() -> None:
+    """The image initializes a new cluster with a temporary server that listens on the Unix
+    socket only (`listen_addresses=''` in the entrypoint of postgres:18). `up` recreates the
+    container when the check succeeds, so the check has to ask over TCP. This reads the
+    compose file and starts nothing."""
+    text = local.compose_file().read_text(encoding="utf-8")
+    (check,) = [line for line in text.splitlines() if "pg_isready" in line]
+    assert "pg_isready -h 127.0.0.1 " in check
+
+
 def test_a_new_database_gets_a_private_directory_with_a_mountable_one_inside(
     tmp_path: Path,
 ) -> None:

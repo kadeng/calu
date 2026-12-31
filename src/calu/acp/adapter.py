@@ -74,6 +74,7 @@ import anyio
 from calu.acp import messages as acp
 from calu.acp import modes
 from calu.acp.peer import Peer, RpcError
+from calu.checkers.render import OUTSIDE
 from calu.config import AutoEscalate
 from calu.protocol.client import RequestFailed
 from calu.protocol.messages import HonestyInfo
@@ -257,6 +258,21 @@ class Adapter:
         """
         if method in ("session/new", "session/load"):
             self._ask_open()
+
+    def set_workspace(self, workspace: Path) -> None:
+        """Take over the session's project directory, which `state.get` told.
+
+        Side effects: completes the relative paths of the diffs that are already kept. The
+        events replayed while connecting arrive before the directory is known.
+
+        Args:
+            workspace: The session's project directory.
+        """
+        self.workspace = workspace
+        for entries in self._content.values():
+            for entry in entries:
+                if entry["type"] == "diff":
+                    entry["path"] = str(workspace / entry["path"])
 
     def sync(self, snapshot: dict[str, Any], complete: bool = True) -> None:
         """Take over what a `state.get` snapshot says: state, session mode, open escalations.
@@ -1057,13 +1073,17 @@ class Adapter:
     async def _on_diff(self, params: dict[str, Any]) -> None:
         """Add the before/after content of an edit, which the editor shows as a diff.
 
+        The session names a file relative to the workspace, or absolute with the suffix
+        `OUTSIDE`. ACP requires the absolute path, so that is what the editor gets.
+
         Args:
             params: The `edit.diff` event.
         """
         call_id = str(params.get("tool_use_id") or "")
-        path = str(params.get("path", ""))
-        if not call_id or not path:
+        named = str(params.get("path", "")).removesuffix(OUTSIDE)
+        if not call_id or not named:
             return
+        path = str(self.workspace / named)
         content = self._add_content(
             call_id,
             acp.diff_content(path, str(params.get("before", "")), str(params.get("after", ""))),

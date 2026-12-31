@@ -865,6 +865,16 @@ def test_certification_skips_non_text_blobs_and_refuses_unverified_text(repo: Pa
     binary.unlink()
     assert state.certification(new.commit_id).problem == ""
 
+    # `.bin` is left out by its extension. A compiled program without one is recognised by its
+    # content alone, in the working file and, once that is gone, in the commit.
+    program = repo / "tool"
+    program.write_bytes(b"\x7fELF\x02\x01\x01\x00\x00\x00")
+    with_program = commit(repo, "add program")
+    assert state.uncertified(with_program.commit_id) == ""
+    program.write_text("text now\n", encoding="utf-8")
+    assert state.uncertified(with_program.commit_id) == ""
+    git(repo, "checkout", "-q", "--", "tool")
+
     # Confounder: a script starting with `#!` counts as text even with a NUL byte.
     (repo / "run.sh").write_bytes(b"#!/bin/sh\necho hi\x00\n")
     with_script = commit(repo, "add script")

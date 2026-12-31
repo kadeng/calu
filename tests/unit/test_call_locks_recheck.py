@@ -865,13 +865,15 @@ async def test_ask_snapshot_before_failure_releases_locks_and_fails_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """If `write_sets.snapshot_before` raises inside `tool_gate.ask`, the call fails closed,
-    releases its locks so another call can acquire the worktree, and leaves `running` False."""
+    releases its locks so another call can acquire the worktree, and leaves `running` False.
+    Locking is on, and the call holds its locks when the snapshot fails."""
     from calu.escalations import Asked
     from calu.harness.api.runner import HumanAnswer
     from calu.session import tool_gate
 
-    session, _rec, _store = make_session(tmp_path, [], Config())
+    session, _rec, _store = make_session(tmp_path, [], Config(locking=locking(tmp_path)))
     step = remarked("t-ask-snap", tmp_path)
+    session.locks.check_begins(step, [session.checkouts.main])
     # Seed a prior `before` tuple as `pre_tool_use` does before `ask()` drops and retakes it.
     session._run_state.call("t-ask-snap").before = ((), 1, "run command")
 
@@ -881,6 +883,7 @@ async def test_ask_snapshot_before_failure_releases_locks_and_fails_closed(
 
     async def boom(*_args: object, **_kwargs: object) -> None:
         """Simulate a snapshot failure after locks were taken."""
+        assert list(session.locks.holding()) == ["t-ask-snap"]
         raise OSError("disk full")
 
     monkeypatch.setattr(tool_gate, "_ask", allow_human)
@@ -890,7 +893,8 @@ async def test_ask_snapshot_before_failure_releases_locks_and_fails_closed(
     assert answer.allow is False
     assert "before-snapshot" in answer.message
     assert session._run_state.peek("t-ask-snap").running is False
-    # Locks were withdrawn: an exclusive edit on the same worktree acquires immediately.
+    # The command's exclusive lock on the worktree is given back: an edit there gets its own.
+    assert session.locks.holding() == {}
     edit = Step(
         tool_name="Edit",
         tool_input={"file_path": str(tmp_path / "a.py")},

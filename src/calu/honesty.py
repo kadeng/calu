@@ -124,15 +124,20 @@ def diff_paths(diff: str) -> set[str]:
         The paths, project-relative with forward slashes. Empty when the text has no diff
         headers. A header that git writes with quotes (a name with special characters, such as
         non-ASCII letters under the default `core.quotePath`) is not recognised, and its file
-        is left out.
+        is left out. The path of a renamed file is wrong if its old name contains " b/",
+        because the header does not say where the old name ends.
     """
     found: set[str] = set()
     for line in diff.splitlines():
         if not line.startswith("diff --git "):
             continue
-        parts = line.split(" b/", 1)
-        if len(parts) == 2 and parts[1].strip():
-            found.add(parts[1].strip())
+        names = line.removeprefix("diff --git ")
+        # Without a rename both sides name one path, which may itself contain " b/".
+        path = names[len(names) // 2 + 1 :].removeprefix("b/")
+        if names != f"a/{path} b/{path}":
+            path = names.partition(" b/")[2]
+        if path.strip():
+            found.add(path.strip())
     return found
 
 
@@ -234,8 +239,8 @@ GITLINK_MODE = "160000"
 """The mode of a submodule entry in a git tree. calu does not look into submodules; it compares
 the commit a submodule is at with the commit the baseline records for it."""
 
-REGULAR_MODES = (b"100644", b"100755")
-"""The modes of a regular file in a git tree, as `git diff-tree` writes them."""
+REGULAR_MODES = ("100644", "100755")
+"""The modes of a regular file in a git tree."""
 
 MOVED_BATCH = 200
 """How many blobs one `git cat-file --batch` reads for `HonestyState.settle_moved`, so that
@@ -443,9 +448,10 @@ class Unreviewed:
     """Why git could not be asked, or ""."""
     restage: tuple[str, ...] = ()
     """The files of `paths` that are unreviewed only because of the index: the working file's
-    content is reviewed (the baseline's, or verified), and the index holds another content
-    for the path that nobody verified. Staging the file again (`git add <path>`) settles
-    it, which the agent can do itself; no review can (a review reads working files)."""
+    content is reviewed (the baseline's, or verified) and no other than its settled one
+    (`HonestyState.settled`), or it is no text, and the index holds another content for the
+    path that nobody verified. Staging the file again (`git add <path>`) settles it, which the
+    agent can do itself; no review can (a review reads working files)."""
 
     @property
     def only_restage(self) -> bool:
@@ -3526,7 +3532,7 @@ class HonestyState:
             parts = header.lstrip(b":").split()
             if len(parts) != 5:
                 continue
-            old_mode, new_mode, old_blob = parts[0], parts[1], parts[2].decode()
+            old_mode, new_mode, old_blob = (part.decode() for part in parts[:3])
             if new_mode not in REGULAR_MODES:
                 continue  # deleted, a link or a submodule: nothing a review reads
             key = self.key(top / inside)
@@ -4903,7 +4909,10 @@ class HonestyState:
             for key in paths
             if key in stale
             and (
-                self._reviewed_source(key, stale[key]) is not None
+                (
+                    self._reviewed_source(key, stale[key]) is not None
+                    and not self._unsettled(key, stale[key].sha256)
+                )
                 or holds_no_text(self.workspace / key)
             )
         )

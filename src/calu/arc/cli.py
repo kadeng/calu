@@ -31,6 +31,7 @@ from calu.config import ArcConfig
 from calu.controls import visible
 from calu.db import Db
 from calu.db.notify import ARC_MESSAGE, Dirty, Notifier
+from calu.protocol.client import single_error
 from calu.store.config import ConfigStore
 
 ACTIONS = (
@@ -368,6 +369,7 @@ async def follow(
     Raises:
         ArcError: If `channel` is no channel name.
         psycopg.Error: On database errors, also when the listening connection breaks.
+        OSError: If the network fails below psycopg.
     """
     store = DatabaseArcStore(db)
     mine = await _person_member(store, channel, user) if user else None
@@ -381,10 +383,15 @@ async def follow(
     notifier = Notifier(listening)
     notifier.on(ARC_MESSAGE, lambda _payload: dirty.set())
     notifier.on_listening(dirty.hint)
-    async with anyio.create_task_group() as tg:
-        tg.start_soon(notifier.run)
-        while True:
-            await dirty.wait()
-            for message in await store.tail(channel, 500, after=last, viewer=viewer):
-                out(message_line(message))
-                last = message.id
+    try:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(notifier.run)
+            while True:
+                await dirty.wait()
+                for message in await store.tail(channel, 500, after=last, viewer=viewer):
+                    out(message_line(message))
+                    last = message.id
+    except BaseExceptionGroup as group:
+        # The task group wraps every error in a group; the caller handles the error itself.
+        error = single_error(group)
+        raise error from None

@@ -566,4 +566,33 @@ describe.skipIf(!BROWSER)('the keyboard focus on an escalation card', () => {
     );
     expect(seen).toBe('fourth');
   });
+
+  it('closes the honesty graph for a new step, and Main keeps the place where the user was reading', { timeout: PAGE_TIMEOUT }, async () => {
+    const texts = Array.from({ length: 60 }, (_, i) => ev('user.input', { text: `message ${i}` }));
+    const seen = await inPage(
+      `${OPEN}
+      const main = async () => { document.querySelector('[role="tab"][data-tab="main"]').click(); await frame(); };
+      const list = document.querySelector('.list');
+      list.style.cssText = 'height: 200px; overflow-y: auto; display: block';
+      await main();
+      list.scrollTop = 120;
+      list.dispatchEvent(new Event('scroll'));
+      const graph = () => document.querySelector('[data-testid="header-honesty-graph"]');
+      graph().click();
+      await frame();
+      const out = [list.scrollTop, graph().getAttribute('aria-pressed')];
+      send({ type: 'event', event: { method: 'user.input', params: { text: 'behind the graph' } } });
+      await frame();
+      send({ type: 'event', event: { method: 'escalation.request', params: { escalation_id: 'fourth', agent_id: 'A1', tool_name: 'Bash', tool_input: {}, reason: 'r' } } });
+      await frame();
+      out.push(graph().getAttribute('aria-pressed'), focused());
+      out.push(document.querySelector('[role="tab"][data-tab="main"] [aria-label="new output"]') !== null);
+      await main();
+      return [...out, list.scrollTop];`,
+      applyEvents(waiting, [ev('honesty.update', { mode: 'track', marks: [] }), ...texts]),
+    );
+    // While the graph covers the transcript, the hidden list says 0. The message that came
+    // meanwhile was not seen: Main has the mark for new output.
+    expect(seen).toEqual([0, 'true', 'false', 'fourth', true, 120]);
+  });
 });

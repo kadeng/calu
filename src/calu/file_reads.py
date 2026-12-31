@@ -41,7 +41,9 @@ WHOLE_FILE = frozenset({"cat", "nl", "less", "more", "bat", "batcat"})
 """Commands that print every line of the files they name."""
 
 _SED_RANGE = re.compile(r"^\s*(\d+)\s*(?:,\s*(\d+|\$|\+\d+))?\s*p\b")
-_AWK_RANGE = re.compile(r"NR\s*(==|>=|>)\s*(\d+)(?:\s*&&\s*NR\s*(<=|<)\s*(\d+))?")
+_AWK_RANGE = re.compile(
+    r"NR\s*(==|>=|>)\s*(\d+)(?:\s*&&\s*NR\s*(<=|<)\s*(\d+)|\s*,\s*NR\s*==\s*(\d+))?"
+)
 _BAT_RANGE = re.compile(r"^(\d*):(\d*)$")
 _COUNT = re.compile(r"^-?(\d+)$")
 
@@ -415,9 +417,9 @@ def _awk(arguments: Sequence[str]) -> tuple[Printed | None, list[str]]:
 
     Returns:
         The lines of the first comparison in its program of the form `NR==A`, `NR>=A` or
-        `NR>A`, the last two optionally with `&& NR<=B` or `&& NR<B`; None without one; and its
-        file arguments. The rest of the program is ignored: `NR==5,NR==10` gives line 5 only.
-        With `-f` None and no files.
+        `NR>A`, optionally with `&& NR<=B` or `&& NR<B` (ignored after `NR==A`), or as the start
+        of a range that ends with `,NR==B`; None without one; and its file arguments. The rest
+        of the program is ignored. With `-f` None and no files.
     """
     words = list(arguments)
     program: str | None = None
@@ -441,8 +443,13 @@ def _awk(arguments: Sequence[str]) -> tuple[Printed | None, list[str]]:
     match = _AWK_RANGE.search(program or "")
     if match is None:
         return None, files
-    relation, first, upper, last = match.groups()
+    relation, first, upper, last, range_end = match.groups()
     start = int(first) + (1 if relation == ">" else 0)
+    if range_end is not None:
+        # The range goes on to the end of the file if its end line has passed already, and it
+        # starts again after its end while `NR>A` holds.
+        end = int(range_end)
+        return Printed(start, end if relation == "==" and end >= start else None), files
     if relation == "==":
         return Printed(start, start), files
     if last is None:

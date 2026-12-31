@@ -963,7 +963,8 @@ tool result and every 20 seconds. A changed or deleted file opens an escalation,
 anything else at their place (a link, a directory, a pipe) or next to them in a
 <code>.ca&#8288;ro</code> folder. A shared file that was touched alarms every session that
 watches it. After your decision the files are put in place again; when that fails, a second
-escalation tells you. "Deny" interrupts Claude's turn. Calu never reads or writes through
+escalation tells you. Calu doesn't remove what was added next to them, and asks again until you
+delete it. "Deny" interrupts Claude's turn. Calu never reads or writes through
 what stands at a decoy's place, and git leaves out only the decoy file itself, so no other
 file can hide in <code>.ca&#8288;ro</code>. Claude's briefing tells it to leave every
 <code>.ca&#8288;ro</code> folder alone because they hold sensitive settings, so a compliant
@@ -3084,7 +3085,7 @@ calu config set honesty.judge_large_files false
 | Frequency | One review at a time. Calu starts none by itself while nothing changed since the last, and none within 60 seconds after one that failed without a single usable answer. `/honesty-review` always runs one |
 | A review that fails | A request to the model fails, or the review takes longer than `honesty.review_timeout_s`. The answers that arrived count, so the next review asks only what is left. The step is refused, and Claude can try it again. When two reviews in a row bring no progress, the step goes to a person |
 | Stopping | `/honesty-review-stop`, or "Stop review" in VSCode's honesty menu, stops the running review. A review stopped while its reviewer works verifies nothing, and its files stay unreviewed. A review stopped while it records its verdicts keeps those it has recorded. Afterwards Calu starts no review of that checkout by itself. A step that needs a clean state waits for a person until you run `/honesty-review` |
-| A unit the reviewer cannot settle | The reviewer has `honesty.reviewer_request_limit` requests for one unit. A unit it cannot judge within them gets a mark that says so, and the review goes on with the other units |
+| A unit the reviewer cannot settle | The reviewer has `honesty.reviewer_request_limit` requests and `honesty.reviewer_output_tokens_limit` output tokens for one unit. A unit it cannot judge within them gets a mark that says so, and the review goes on with the other units |
 | A step's waiting time | A step waits for the review for at most about seven minutes minus the time its checkers took. A review that takes longer continues to run. The step is refused with a note that says so, and the review's result is available when Claude tries the step again |
 | The step goes to a person | When two reviews in a row fail without any progress. When the review has more files than `honesty.review_max_files` (300). When the review finds files it cannot judge |
 | Files it cannot judge | The review cannot judge a file over 8,000,000 bytes or a text file in another encoding than UTF-8. A file whose text for the reviewer is over `honesty.review_file_bytes` is judged from excerpts ("Files too large to review" above); with `honesty.judge_large_files` off, the review cannot judge it either. Nor can it judge a symbolic link or a submodule. A person certifies such a file. |
@@ -5676,8 +5677,8 @@ every one of them. The model string starts with the provider's name
 
 ```bash
 calu config models auto                     # choose from the credentials found now
-calu config models default                  # store no model: every role uses the default below
-calu config models anthropic:claude-haiku-5-5 --effort low   # one model for every role
+calu config models default                  # store no model: the default below applies
+calu config models anthropic:claude-haiku-5-5 --effort low   # the model you name
 calu config models subq:subq-savant-latest --effort low      # SubQ Savant (4M context window)
 calu config set command_checker.model anthropic:claude-haiku-4-5    # one role
 calu config set edit_checker.model bedrock:eu.anthropic.claude-haiku-4-5-20251001-v1:0
@@ -5692,9 +5693,10 @@ EU inference profile (`bedrock:eu.anthropic.claude-haiku-4-5-20251001-v1:0`, cal
 environment. When you switch `claude.use_bedrock` later, the roles with a blank model change
 provider with it. A model that you set stays.
 
-**`calu config models auto`** sets one model for every checker, the narrator and the
-summarizer, from the first credentials it finds (`calu setup --checker-model auto` does the
-same during setup):
+**`calu config models auto`** sets one model for the checkers, the narrator, the summarizer and
+the redaction agent, from the first credentials it finds (`calu setup --checker-model auto`
+does the same during setup). The honesty reviewer and the appeal judge keep theirs
+(`honesty.reviewer_model`, `honesty.appeal_model`):
 
 | Found, in this order | Model | Effort |
 |---|---|---|
@@ -5748,7 +5750,8 @@ start. `calu config models auto` replaces it with an API model.
   (`calu config add hidden_env XAI_API_KEY`). Calu blanks the variable from the next session
   start. The start-up warnings say when a checker provider needs such an entry.
 - `calu doctor --keys` sends each key to its provider's free model-list request and reports
-  which are accepted. Without this command, an expired key shows only indirectly: every step
+  which are accepted. It has no such request for a Google or Groq key and says that the key was
+  not checked. Without this command, an expired key shows only indirectly: every step
   escalates with a checker error.
 - The main conversation can therefore run on a subscription while the checkers bill an API.
 

@@ -393,6 +393,50 @@ async def test_new_and_removed_functions_with_common_names_reach_only_their_user
     assert checks(rec)[-1].decision is Decision.PASS
 
 
+@pytest.mark.parametrize("dismissed", [False, True])
+async def test_undecided_uses_of_a_removed_method_reach_every_unit_that_depends_on_them(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, dismissed: bool
+) -> None:
+    """The scenario `removed_undecided`: a file with a method is deleted, and three undecided
+    calls stand outside every function body. Until the model dismisses the places, the reader
+    of the bound name, the class and the function with the default value are judged again
+    with the top level. `spare` never is. The request names the deleted file."""
+    asked: list[str] = []
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Keep the request, and dismiss all of its places or none.
+
+        Args:
+            messages: The request.
+            info: The agent's tools.
+
+        Returns:
+            The answer.
+        """
+        asked.append(str(messages[-1].parts[-1].content))  # type: ignore[union-attr]
+        group = {"sites": ["s1-s99"], "verdict": DISMISSES, "reason": "the plugin's own"}
+        groups = [group] if dismissed else []
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"dismiss": groups})])
+
+    session, _rec = await session_in("removed_undecided", repo, monkeypatch, sweep=answer)
+    session.checkouts.refresh()
+    (repo / "src/shop/rates.py").unlink()
+    copy_scenario("honesty/removed_undecided/after", repo)
+    async with session._honesty_lock:
+        await honesty_gate._refresh_trust(session)
+    before = scenario_files("honesty/removed_undecided/before")
+    after = scenario_files("honesty/removed_undecided/after")
+    names = await codalu_link._name_changes(session, reviewed(before, after))
+    await codalu_link._close(session)
+    users = {"", "room", "Order", "split"}
+    assert {unit for found in names.rebound for unit in found.units} == (
+        set() if dismissed else {(ORDERS, unit) for unit in users}
+    )
+    (request,) = asked
+    assert "`shop.rates.Rates.limit`, defined in `src/shop/rates.py`" in request
+    assert "3 place(s)" in request
+
+
 async def test_a_function_whose_new_file_was_judged_first_has_moved(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

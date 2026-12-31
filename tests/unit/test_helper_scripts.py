@@ -1,7 +1,8 @@
 """The helper scripts of the test desktop, the root box and the manual runs, run without them.
 
 The scripts under test have fixed paths below `/tmp` and `/var/tmp`. A test runs a copy of a shell
-script in which those paths point into its own directory. `uitest/desktop.py` is loaded as it is,
+script in which those paths point into its own directory. Docker, sudo and PostgreSQL's cluster
+programs are stand-ins. `uitest/desktop.py` is loaded as it is,
 and its commands run in the shell of this machine. The test that starts a program with it passes
 a log name that leads into the test's directory. So nothing outside that directory is written.
 """
@@ -192,3 +193,81 @@ def test_the_usage_names_every_subcommand(tmp_path: Path) -> None:
     done = run_worktrees(tmp_path)
     assert done.returncode == 2
     assert subcommands <= set(re.split(r"[ |\n]+", done.stderr))
+
+
+# ------------------------------------------------------- setup-demo.sh and the containers' run.sh
+
+
+@pytest.mark.parametrize(
+    ("clusters", "starts"),
+    [
+        ("18 main 5432 down\n18 pw 5433 online", True),
+        ("18 main 5432 online\n18 pw 5433 down", False),
+        ("18 main 5432 down", True),
+    ],
+)
+def test_the_demo_starts_its_own_cluster(tmp_path: Path, clusters: str, starts: bool) -> None:
+    """Step 1 of `setup-demo.sh` starts the cluster `main` unless that one is online; the
+    cluster `pw` of `setup-password-store.sh` does not count. Only step 1 runs, with stand-ins
+    for sudo and the cluster programs."""
+    tools = tmp_path / ".local" / "bin"
+    tools.mkdir(parents=True)
+    (tmp_path / "postgresql" / "18").mkdir(parents=True)
+    for name, body in {
+        "sudo": f'echo "$*" >>"{tmp_path}/sudo.log"',
+        "pg_ctlcluster": "exit 1",
+        "pg_lsclusters": f"echo '{clusters}'",
+    }.items():
+        (tools / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tools / name).chmod(0o755)
+    text = (ROOT / "uitest" / "setup-demo.sh").read_text()
+    step, rest = text.split('\nsay "2. ', 1)
+    assert rest
+    step = step.replace("/usr/lib/postgresql", str(tmp_path / "postgresql"))
+    done = subprocess.run(
+        ["bash", "-c", step],
+        env={**os.environ, "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    log = tmp_path / "sudo.log"
+    assert (log.read_text() if log.exists() else "") == (
+        "pg_ctlcluster 18 main start\n" if starts else ""
+    )
+
+
+@pytest.mark.parametrize("box", ["sshbox", "rootbox"])
+@pytest.mark.parametrize(
+    ("state", "options", "hint"),
+    [("running", ["--rebuild"], True), ("running", [], False), ("", ["--rebuild"], False)],
+)
+def test_a_rebuild_says_that_an_existing_container_keeps_its_image(
+    tmp_path: Path, box: str, state: str, options: list[str], hint: bool
+) -> None:
+    """`run.sh --rebuild` builds the image and changes no container that exists, so it names the
+    command that deletes it. A stand-in for docker records what the script asks of it. The
+    test keys go into a home below `tmp_path`."""
+    docker = tmp_path / "bin" / "docker"
+    docker.parent.mkdir()
+    docker.write_text(
+        f'#!/bin/sh\necho "$1" >>"{tmp_path}/docker.log"\n'
+        f'case "$*" in\n    *State.Status*" calu-{box}") echo "{state}" ;;\n'
+        '    *ssh_host*) echo "ssh-ed25519 AAAA" ;;\nesac\n'
+    )
+    docker.chmod(0o755)
+    ours = {k: v for k, v in os.environ.items() if not k.startswith("CALU_SSHBOX_")}
+    done = subprocess.run(
+        ["bash", str(ROOT / "uitest" / box / "run.sh"), "--no-install", *options],
+        env={**ours, "HOME": str(tmp_path), "PATH": f"{docker.parent}:{os.environ['PATH']}"},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert (f"docker rm -f calu-{box} " in done.stderr) is hint
+    called = (tmp_path / "docker.log").read_text().split()
+    assert ("build" in called) is bool(options)
+    assert ("run" in called) is (state == "") and "rm" not in called

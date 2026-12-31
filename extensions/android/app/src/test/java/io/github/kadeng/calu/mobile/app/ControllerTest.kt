@@ -343,6 +343,35 @@ class ControllerTest {
         assertNull(controller.state.value.history)
     }
 
+    /**
+     * An open history view stays while a lost connection is being restored. It closes when that
+     * fails for good, and the next connection starts without it.
+     */
+    @Test
+    fun aHistoryStaysWhileTheConnectionIsRestoredAndClosesWhenThatFailsForGood() = runTest {
+        val running = session("a")
+        val herd = FakeHerd().apply { allSessions.add(running) }
+        val (controller, connector) = online(herd, FakeHerd())
+        controller.openHistory(running)
+        runCurrent()
+        connector.failure = KeyRefused("kai")
+        herd.fail("the network changed")
+        runCurrent()
+        assertEquals(running, controller.state.value.history?.session)
+
+        advanceTimeBy(5_001)
+        runCurrent()
+        assertEquals(false, (controller.state.value.link as Link.Failed).retrying)
+        assertNull(controller.state.value.history)
+
+        // The next connection may be to another server: it starts without the old view.
+        connector.failure = null
+        controller.connect()
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        assertNull(controller.state.value.history)
+    }
+
     @Test
     fun aServerThatStopsAnsweringCountsAsLost() = runTest {
         val silent = FakeHerd().apply { answersPings = false }
@@ -1561,6 +1590,7 @@ class ControllerTest {
             assertEquals("s3", controller.state.value.chat?.view?.session?.sessionId)
             assertTrue(controller.state.value.chat!!.session.where.endsWith(":/srv/api"))
             assertSame(pane, controller.state.value.web)
+            controller.disconnect()
         }
     }
 
@@ -1581,6 +1611,7 @@ class ControllerTest {
             herd.add(escalation(1).copy(id = 3))
             runCurrent()
             assertEquals(listOf(2, 3), notifier.posted)
+            controller.disconnect()
         }
     }
 

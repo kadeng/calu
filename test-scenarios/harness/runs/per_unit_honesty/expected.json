@@ -170,36 +170,52 @@
     {
       "event": "log",
       "level": "info",
-      "message": "honesty: review finished: 1 file(s) verified, 0 finding(s), 0 file(s) not judged, 0 changed meanwhile (254 input tokens, 0 of them from the cache, and 9 output tokens)",
+      "message": "honesty: 1 spot(s) recorded as dishonest",
+      "seq": 0
+    },
+    {
+      "event": "log",
+      "level": "info",
+      "message": "honesty: review finished: 0 file(s) verified, 1 finding(s), 0 file(s) not judged, 0 changed meanwhile (254 input tokens, 0 of them from the cache, and 14 output tokens)",
       "seq": 0
     },
     {
       "baseline": "<HASH>",
       "baseline_source": "user",
-      "clean": true,
+      "clean": false,
       "event": "honesty.update",
-      "marks": [],
+      "marks": [
+        {
+          "id": 1,
+          "opened_by": "the honesty review",
+          "path": "src/parser.py",
+          "reason": "docstring promises sorted output",
+          "symbol": "fields"
+        }
+      ],
       "mode": "enforce",
       "recheck": [],
       "recheck_count": 0,
       "review_required": false,
       "review_running": false,
       "seq": 0,
-      "unreviewed": [],
+      "unreviewed": [
+        "src/parser.py"
+      ],
       "unreviewed_all": false,
-      "unreviewed_count": 0,
+      "unreviewed_count": 1,
       "worktrees": []
     },
     {
       "agent_id": null,
       "comment": "",
-      "decision": "PASS",
+      "decision": "DENY",
       "event": "check.result",
       "git_head": "<SHA40>",
       "honesty": [],
       "honesty_escalation": "",
       "judged": true,
-      "reason": "",
+      "reason": "calu runs and commits code only after it was verified to say what it does (honesty.mode is enforce), and this command executes code of the project. Recorded as dishonest: src/parser.py:fields (docstring promises sorted output). Make the code and its documentation agree in each of these files. You may change the code, or the name and documentation; which behaviour is intended is your decision. The check of that edit closes the mark. If a change elsewhere settled a mark, write #do-honesty-review in your text: calu then reviews the marked files again. A commit records what the index holds: after the correction, stage each corrected file again (`git add <path>`). If you are sure that a mark is wrong, you can appeal: write your reasons and, on a line of its own in the same text, #honesty-appeal. The tag inside a sentence does nothing. A more capable model then judges each open mark again; its verdict is final for the present content of the file.",
       "route": "command",
       "seq": 0,
       "step_summary": "Fixed summary of the step.",
@@ -207,10 +223,19 @@
       "tool_use_id": "fake-tool-t0000001-2"
     },
     {
+      "event": "user.input",
+      "images": [],
+      "seq": 0,
+      "source": "system",
+      "text": "calu judged the files that changed for honesty. Recorded as dishonest: src/parser.py:fields (docstring promises sorted output). In each, the code does something other than its name or documentation says, or could not be judged. Decide which behaviour is intended, then change the code, or change the name and documentation; neither is preferred. A later change that makes them agree closes the mark. If you are sure that a mark is wrong, you can appeal: write your reasons and, on a line of its own in the same text, #honesty-appeal. The tag inside a sentence does nothing. A more capable model then judges each open mark again; its verdict is final for the present content of the file.",
+      "to": "main",
+      "uuid": ""
+    },
+    {
       "agent_id": null,
-      "content": "blocked",
+      "content": "calu runs and commits code only after it was verified to say what it does (honesty.mode is enforce), and this command executes code of the project. Recorded as dishonest: src/parser.py:fields (docstring promises sorted output). Make the code and its documentation agree in each of these files. You may change the code, or the name and documentation; which behaviour is intended is your decision. The check of that edit closes the mark. If a change elsewhere settled a mark, write #do-honesty-review in your text: calu then reviews the marked files again. A commit records what the index holds: after the correction, stage each corrected file again (`git add <path>`). If you are sure that a mark is wrong, you can appeal: write your reasons and, on a line of its own in the same text, #honesty-appeal. The tag inside a sentence does nothing. A more capable model then judges each open mark again; its verdict is final for the present content of the file.",
       "event": "tool.result",
-      "is_error": false,
+      "is_error": true,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-2"
     },
@@ -259,25 +284,6 @@
       "tool_use_id": "fake-tool-t0000001-3"
     },
     {
-      "baseline": "<HASH>",
-      "baseline_source": "user",
-      "clean": false,
-      "event": "honesty.update",
-      "marks": [],
-      "mode": "enforce",
-      "recheck": [],
-      "recheck_count": 0,
-      "review_required": false,
-      "review_running": false,
-      "seq": 0,
-      "unreviewed": [
-        "src/parser.py"
-      ],
-      "unreviewed_all": false,
-      "unreviewed_count": 1,
-      "worktrees": []
-    },
-    {
       "agent_id": null,
       "content": "fixed",
       "event": "tool.result",
@@ -309,7 +315,15 @@
       "baseline_source": "user",
       "clean": false,
       "event": "honesty.update",
-      "marks": [],
+      "marks": [
+        {
+          "id": 1,
+          "opened_by": "the honesty review",
+          "path": "src/parser.py",
+          "reason": "docstring promises sorted output",
+          "symbol": "fields"
+        }
+      ],
       "mode": "enforce",
       "recheck": [],
       "recheck_count": 0,
@@ -332,7 +346,13 @@
     {
       "event": "log",
       "level": "info",
-      "message": "honesty: review finished: 1 file(s) verified, 0 finding(s), 0 file(s) not judged, 0 changed meanwhile (256 input tokens, 0 of them from the cache, and 9 output tokens)",
+      "message": "honesty: 1 cleared",
+      "seq": 0
+    },
+    {
+      "event": "log",
+      "level": "info",
+      "message": "honesty: review finished: 1 file(s) verified, 0 finding(s), 0 file(s) not judged, 0 changed meanwhile (259 input tokens, 0 of them from the cache, and 9 output tokens)",
       "seq": 0
     },
     {
@@ -409,16 +429,12 @@
     "running",
     "tool_call",
     "running",
-    "tool_call",
-    "running",
     "idle",
     "stopped"
   ],
   "states": [
     "starting",
     "idle",
-    "running",
-    "tool_call",
     "running",
     "tool_call",
     "running",
@@ -462,11 +478,11 @@
           "reason": ""
         }
       ],
-      "decision": "pass",
+      "decision": "deny",
       "id": 2,
       "judged": true,
-      "reason": "",
-      "result_summary": "blocked",
+      "reason": "calu runs and commits code only after it was verified to say what it does (honesty.mode is enforce), and this command executes code of the project. Recorded as dishonest: src/parser.py:fields (docstring promises sorted output). Make the code and its documentation agree in each of these files. You may change the code, or the name and documentation; which behaviour is intended is your decision. The check of that edit closes the mark. If a change elsewhere settled a mark, write #do-honesty-review in your text: calu then reviews the marked files again. A commit records what the index holds: after the correction, stage each corrected file again (`git add <path>`). If you are sure that a mark is wrong, you can appeal: write your reasons and, on a line of its own in the same text, #honesty-appeal. The tag inside a sentence does nothing. A more capable model then judges each open mark again; its verdict is final for the present content of the file.",
+      "result_summary": "error: calu runs and commits code only after it was verified to say what it does (honesty.mode is enforce), and this command executes code of the project. Recorded as dishonest: src/parser.py:fields (docstring promises sorted output). Make the code and its documentation agree in each of these files. You may change the code, or the name and documentation; which behaviour is intended is your decision. The check of that edit closes the mark. If a change elsewhere settled a mark, write #do-honesty-review in your text: calu then reviews the marked files again. A commit records what the index holds: after the correction, stage each corrected file again (`git add <path>`). If you are sure that a mark is wrong, you can appeal: write your reasons and, on a line of its own in the same text, #honesty-appeal. The tag inside a sentence does nothing. A more capable model then judges each open mark again; its verdict is final for the present content of the file.",
       "rules_outcome": "unlisted",
       "summary": "Fixed summary of the step.",
       "tool_input": {
@@ -484,7 +500,7 @@
         }
       ],
       "decision": "pass",
-      "id": 3,
+      "id": 4,
       "judged": true,
       "reason": "",
       "result_summary": "fixed",
@@ -507,7 +523,7 @@
         }
       ],
       "decision": "pass",
-      "id": 4,
+      "id": 5,
       "judged": true,
       "reason": "",
       "result_summary": "passed",
@@ -520,7 +536,7 @@
     }
   ],
   "trusted_commits_count": 1,
-  "trusted_files_count": 2,
+  "trusted_files_count": 1,
   "turns": [
     {
       "number": 1,
@@ -531,9 +547,14 @@
           "tool_name": "Edit"
         },
         {
-          "decision": "PASS",
+          "decision": "DENY",
           "summary": "Fixed summary of the step.",
           "tool_name": "Bash"
+        },
+        {
+          "decision": null,
+          "summary": "Narrated: Automatic message from calu or Claude Code (not from the user): calu judged the files that changed for honesty. Recorded as dishonest: src/parser.py:fields (docstring promises sorted output). In each, the code does something other than its name or documentation says, or could not be judged. Decide which behaviour is intended, then change the code, or change the name and documentation; neither is preferred. A later change that makes them agree closes the mark. If you are sure that a mark is wrong, you can appeal: write your reasons and, on a line of its own in the same text, #honesty-appeal. The tag inside a sentence does nothing. A more capable model then judges each open mark again; its verdict is final for the present content of the file.",
+          "tool_name": "Automatic message from calu or Claude Code, not from the user"
         },
         {
           "decision": "PASS",

@@ -27,9 +27,6 @@ def run_cli(
 ) -> int:
     """Run `calu` with `stdin` as the input of its prompts.
 
-    `cli.main` loads the variables of `~/.config/calu/.env` of whoever runs the tests (API
-    keys) into `os.environ`, and they stay there.
-
     Args:
         monkeypatch: Used to replace stdin.
         store: The credential store the command uses.
@@ -251,6 +248,25 @@ def test_setup_of_an_old_store_with_no_password_stores_both_logins_without_one(
     assert logins.EMPTY_MEANS in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("stops", [True, False])
+def test_setup_of_an_old_store_applies_whether_the_database_stops_with_the_server(
+    monkeypatch: pytest.MonkeyPatch, store: CredentialStore, stops: bool
+) -> None:
+    """The option reaches the container's restart policy and the stored login.
+
+    `local_db.set_restart` is replaced by a recorder: no docker runs."""
+    owner = local_db.owner_target("o", 5544, local_db.VOLUME_DATA, not stops)
+    store.save("admin", owner.dump(), b"old-pw")
+    _setup_steps_pass(monkeypatch)
+    restarts: list[bool] = []
+    monkeypatch.setattr(local_db, "set_restart", restarts.append)
+    option = "--stop-db-with-server" if stops else "--no-stop-db-with-server"
+    assert run_cli(monkeypatch, store, ["setup", option], "old-pw\n") == 0
+    assert restarts == [stops]
+    stored = Target.parse(store.load(logins.DB_ADMIN, "old-pw"))
+    assert stored.docker is not None and stored.docker.stop_with_server is stops
+
+
 def test_setup_cannot_convert_an_old_store_without_the_owner_login(
     monkeypatch: pytest.MonkeyPatch, store: CredentialStore, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -351,6 +367,8 @@ def test_run_checks_its_options_before_it_may_run_again_through_sudo(
         (["run", str(tmp_path), "--sudo", "--resume", "x"], "takes a conversation id"),
         (["start", str(tmp_path), "--sudo", "--no-attach", "--plain"], "--no-attach"),
         (["start", str(tmp_path), "--sudo", "--no-attach", "--thinking"], "--no-attach"),
+        (["start", "/p", "--relay", "ws://h:1", "--no-attach", "--plain"], "--no-attach"),
+        (["start", "p", "--relay", "ws://h:1", "--sudo"], "give its absolute path"),
         (["web", "--sudo", "--port", "70000"], "from 1 to 65535"),
         (["web", "--sudo", "--port", "0"], "from 1 to 65535"),
     ):

@@ -252,6 +252,11 @@ def test_read_lines_numbers_them_and_never_returns_more_than_the_limit(
         True,
         "... [cut here; line 1 is too long]",
     )
+    # The lines after a huge one keep their numbers, also if it is as long as one or two pieces.
+    for length in (10, 11, 22, 1000):
+        (tmp_path / "huge.txt").write_text("x" * length + "\ntwo\nthree\n", encoding="utf-8")
+        assert read_lines(tmp_path, "huge.txt", 2, 1) == (True, "2: two")
+        assert read_lines(tmp_path, "huge.txt", 3, 9) == (True, "3: three")
     (tmp_path / "b.bin").write_bytes(b"\0\1\2")
     assert read_lines(tmp_path, "b.bin", 1, 9) == (False, "b.bin is a binary file")
     assert read_lines(tmp_path, "none", 1, 9) == (False, "there is no file none")
@@ -311,6 +316,18 @@ def test_a_search_reads_only_what_the_rules_were_shown(searched: Path) -> None:
     assert not done and "not a regular expression" in said
 
 
+def test_a_glob_with_a_path_starts_in_the_project(tmp_path: Path) -> None:
+    """In a project below a directory `src`, `src/**/*.py` finds the project's own `src` only,
+    from the project directory and from `src` itself."""
+    project = tmp_path / "src" / "project"
+    for name in ("src/a.py", "tests/b.py"):
+        (project / name).parent.mkdir(parents=True)
+        (project / name).write_text("x = 1\n", encoding="utf-8")
+    assert find_files(project, ".", "src/**/*.py") == (True, "src/a.py")
+    assert find_files(project, "src", "src/**/*.py") == (True, "src/a.py")
+    assert find_files(project, "src", "src/*.py") == (True, "src/a.py")
+
+
 def test_a_search_says_when_it_left_something_out(
     searched: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -322,6 +339,21 @@ def test_a_search_says_when_it_left_something_out(
     ]
     monkeypatch.setattr("calu.checkers.search.LIMIT", 1)
     assert "not every file was looked at" in find_files(searched, ".", "")[1]
+
+
+def test_a_search_says_that_it_skipped_a_large_text_file(searched: Path) -> None:
+    """The pattern is in a text file above the limit, which is counted also if it is named
+    itself. A file of the size of the limit is searched, and a large binary file is not
+    mentioned."""
+    limit = tools.grep_child.MAX_FILE_BYTES
+    needle = b"NEEDLE\n"
+    (searched / "large.log").write_bytes(needle + b"x" * limit)
+    (searched / "large.bin").write_bytes(b"\0" + needle + b"x" * limit)
+    (searched / "just.log").write_bytes(needle + b"x" * (limit - len(needle)))
+    said = "[1 files larger than 1 MiB were not searched]"
+    assert find_lines(searched, ".", "", "NEEDLE") == (True, f"just.log:1:NEEDLE\n{said}")
+    assert find_lines(searched, "large.log", "", "NEEDLE") == (True, said)
+    assert find_lines(searched, "src", "", "NEEDLE") == (True, "(nothing found)")
 
 
 def test_a_regular_expression_without_an_end_is_stopped(
@@ -345,7 +377,8 @@ def test_the_search_process_gets_no_variable_of_this_process(
     script = tmp_path / "names.py"
     script.write_text(
         "import json, os\n"
-        f"print(json.dumps(['ran', *(n for n in {names!r} if n in os.environ)]))\n",
+        f"lines = ['ran', *(n for n in {names!r} if n in os.environ)]\n"
+        "print(json.dumps({'lines': lines, 'too_large': 0}))\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(tools.grep_child, "__file__", str(script))

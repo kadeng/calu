@@ -5,9 +5,7 @@ The design is section 14 of
 audit entries are tested in `tests/db/test_keys_db.py`. Every key here is made up. The tests
 write temporary env files under pytest's `tmp_path`, and print nothing they read. `keys.load`
 writes `os.environ`; its test registers each name with `monkeypatch` first, so that every
-variable is restored or removed afterwards. The two tests of `calu keys set` run `cli.main`,
-which loads the env file of whoever runs the tests (`~/.config/calu/.env`) into `os.environ`;
-those variables stay set for the rest of the run.
+variable is restored or removed afterwards.
 """
 
 import contextlib
@@ -20,13 +18,20 @@ from typing import Any
 import pytest
 
 from calu import cli, keys, logins
-from calu.config import PROVIDER_KEYS
+from calu.config import PROVIDER_KEYS, user_env_file
 from calu.credentials import CredentialStore, WrongPassword, encrypt_entry
 from calu.db.target import Target
 from tests.conftest import TEST_KDF
 
 FAKE = "sk-test-not-a-real-key-0001"
 """A made-up key."""
+
+
+def test_the_tests_do_not_use_the_env_file_of_whoever_runs_them() -> None:
+    """`tests/conftest.py` points calu at a configuration directory that does not exist, so
+    `cli.main` in a test loads no real key. The test reads no file."""
+    assert user_env_file() == Path("/nonexistent/calu-tests/config/calu/.env")
+    assert not user_env_file().exists()
 
 
 def test_a_key_is_encrypted_in_the_credential_stores_format_and_decrypts_again() -> None:

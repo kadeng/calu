@@ -73,7 +73,8 @@ if ! command -v pg_ctlcluster >/dev/null; then
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql rsync
 fi
 PG_VERSION="$(ls /usr/lib/postgresql | sort -n | tail -1)"
-if ! pg_lsclusters -h | grep -q online; then
+# setup-password-store.sh has a cluster `pw` of its own, which may be the only one online.
+if ! pg_lsclusters -h | grep "^$PG_VERSION *main " | grep -q online; then
     sudo pg_ctlcluster "$PG_VERSION" main start
 fi
 pg_lsclusters

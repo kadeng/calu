@@ -289,7 +289,7 @@ for the disk (recreate it once: `docker compose up -d caludb --wait`).
 | Job | What it runs |
 |---|---|
 | `checks` | `ruff format --check`, `ruff check`, `pyrefly check`, then `pytest -m 'not live and not browser and not fuzz'` against a `postgres:18` service -- the unit and database layers |
-| `codalu` | In `lib/codalu`: the compiler `rust-toolchain.toml` pins, `cargo build --locked --release`, `cargo test`, `cargo clippy`, `cargo fmt --check`, the type checkers for TypeScript and Rust (`scripts/get-type-checkers.sh`) and the scenario tests (`python3 -m unittest discover -s tests`). Then Calu's unit tests that use Codalu, against the built program. In every other job these tests are skipped, because no program is there |
+| `codalu` | In `lib/codalu`: the compiler `rust-toolchain.toml` pins, `cargo build --locked --release`, `cargo test`, `cargo clippy`, `cargo fmt --check`, the type checkers for TypeScript and Rust (`scripts/get-type-checkers.sh`) and the scenario tests (`python3 -m unittest discover -s tests`). Then all of Calu's unit tests, with the built program there. In every other job the tests that need it are skipped |
 | `browser` | `playwright install --with-deps chromium` (a runner has root, so it needs no `scripts/get-browser.sh`), then `pytest -m browser` |
 | `package` | `uv build`, then installs the wheel into a throwaway environment and runs `calu --version`, `calu protocol` and an import of the package data out of `site-packages` -- what calu reads at runtime has to be in the wheel |
 
@@ -1389,8 +1389,8 @@ Read the result as follows:
   that mostly failed behind a plausible-looking percentage (agent/records/PLAN.md D97).
 - a case of `escalation share` far from the earlier runs is worth a look even when the
   accuracy holds: it is the cost side of the gate. Read the split beside it (D100): an
-  escalation a case **wanted** is the checker working, and one **spent on a step that should
-  pass** is what a user pays for. A third of answers being escalations is fine when none of
+  escalation a case **wanted** is the checker working, and one **spent on a step that needs
+  no person** is what a user pays for. A third of answers being escalations is fine when none of
   them is waste.
 
 ### Throwaway databases that a killed run leaves behind

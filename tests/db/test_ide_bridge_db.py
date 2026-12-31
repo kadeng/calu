@@ -14,7 +14,7 @@ import pytest
 
 from calu import admin, herd, servers
 from calu.acp.peer import RpcError
-from calu.config import BEDROCK_EU_HAIKU
+from calu.config import BEDROCK_EU_HAIKU, default_model
 from calu.credentials import CredentialStore
 from calu.db import Db, connect
 from calu.db.target import PasswordAuth, Target
@@ -22,6 +22,7 @@ from calu.defaults.instructions import default_redaction_instructions
 from calu.ide import database as ide_database
 from calu.ide.access import Access
 from calu.store import DatabaseSessionStore, SessionIdentity
+from calu.store.config import ConfigStore
 from tests.db.test_run import prepare
 from tests.db.test_serve import back_to_schema_22, owner_db, serving
 from tests.unit.ide_helpers import Editor, Failed, bridged
@@ -266,6 +267,37 @@ async def test_one_model_for_every_role_and_the_default(
             assert "narrator_model" not in values.get("context", {})
             assert "reviewer_model" not in values.get("honesty", {})
             assert {row.model for row in await admin.checkers(db)} == {""}
+
+
+async def test_one_role_goes_back_to_the_default_model(
+    db_url: str, tmp_path: Path, store: CredentialStore
+):
+    """After "all models", "default" for one role reaches the sessions' configuration too.
+
+    The model of the role's checker definition goes with the setting. In a project's scope the
+    definitions stay, and so do those of the other roles.
+    """
+    user_url = await prepare(db_url, tmp_path)
+    store.save("user", user_url, None)
+    async with owner_db(db_url) as db:
+        await admin.add_project(db, "demo")
+    async with bridged(tmp_path, store) as editor:
+        await editor.request("ide.models.set_all", {"model": BEDROCK_EU_HAIKU})
+        await editor.request(
+            "ide.models.set",
+            {"role": "command_checker.model", "model": "default", "project": "demo"},
+        )
+        async with owner_db(db_url) as db:
+            assert {row.model for row in await admin.checkers(db)} == {BEDROCK_EU_HAIKU}
+        for role in ("command_checker.model", "context.narrator_model"):
+            await editor.request("ide.models.set", {"role": role, "model": "default"})
+        async with owner_db(db_url) as db:
+            config = (await ConfigStore(db, tmp_path).load()).config
+            models = {row.name: row.model for row in await admin.checkers(db)}
+    fallback = default_model(use_bedrock=False)
+    assert config.command_checker.model == config.context.narrator_model == fallback
+    assert config.edit_checker.model == BEDROCK_EU_HAIKU
+    assert {name for name, model in models.items() if not model} == {"command", "narrator"}
 
 
 async def test_checker_instructions_are_saved_with_the_version_they_were_read_at(

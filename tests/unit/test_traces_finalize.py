@@ -1,11 +1,13 @@
 """The final redaction pass before a commit and the pre-commit hook (PLAN.md D246)."""
 
+import errno
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
+import anyio
 import pytest
 from pydantic_ai import ModelResponse, ToolCallPart
 from pydantic_ai.messages import ModelMessage
@@ -210,6 +212,62 @@ def test_a_file_edited_by_hand_is_redacted_where_it_differs():
     segments = fin.segments_of(base, current)
     assert "".join(s.text for s in segments) == current
     assert [s.text for s in segments if s.redact] == ["> B fay@example.org\n", "> d\n\n"]
+
+
+async def test_the_time_limit_holds_for_all_stretches_of_a_file_together():
+    """Each of the two stretches is done within the limit, and both together are not."""
+
+    async def slow(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Return the excerpt as it is, after more than half of the limit."""
+        await anyio.sleep(0.6)
+        given = {"text": excerpt_of(_last_prompt(messages))}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, given)])
+
+    current = HEADER + "> a\n> B\n> c\n\n> d\n\n"
+    segments = fin.segments_of(HEADER + "> a\n> b\n> c\n\n", current)
+    assert sum(s.redact for s in segments) == 2
+    redactor = fin.final_redactor(final_redaction_instructions(), FunctionModel(slow), 1.0)
+    with pytest.raises(fin.FinalizeError, match="no answer within 1 s"):
+        await fin.finalized_text(fin.FilePlan(TRACE, current, segments), redactor, Secrets())
+
+
+@pytest.mark.parametrize(
+    ("change", "note"),
+    [
+        ("appended", ""),
+        ("edited", "differs from the staged one and was left as it is"),
+        ("deleted", "did not get the finalized text: cannot open .*No such file"),
+        ("full disk", "did not get the finalized text: cannot rewrite .*No space left"),
+    ],
+)
+async def test_the_note_of_a_staged_trace_says_why_the_file_on_disk_was_not_rewritten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str, note: str
+):
+    """The index gets the finalized text in every case. The user reads what became of the file,
+    and only a file that differs is said to differ."""
+    repo = make_repo(tmp_path)
+    path = write(repo, HEADER + "> one\n\n")
+    git(repo, "add", TRACE)
+    if change == "appended":
+        path.write_text(HEADER + "> one\n\n> two\n\n")
+    elif change == "edited":
+        path.write_text(HEADER + "> edited\n\n")
+    elif change == "deleted":
+        path.unlink()
+    else:
+
+        def full(*_args: object) -> int:
+            """Fail like a write to a full disk."""
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+        monkeypatch.setattr(os, "pwrite", full)
+
+    outcome = await fin.finalize(repo, "staged", None, Secrets())
+
+    (result,) = outcome.results
+    assert result.staged and not outcome.failures
+    assert re.search(note, result.note) if note else result.note == ""
+    assert result.note in outcome.summary()
 
 
 def test_a_copied_or_edited_marker_does_not_count():

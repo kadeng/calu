@@ -606,20 +606,23 @@ def _right_of(step: StepBlock, view: View) -> Text:
     return Text("")
 
 
-def held_text(model: SessionModel) -> str:
-    """Say why calu holds steps back, and what ends the hold.
+def held_text(step: StepBlock, model: SessionModel) -> str:
+    """Say why calu holds a step back.
 
     Args:
-        model: The model, for the open escalations.
+        step: The held step.
+        model: The model, for the open escalations and the reason the session gave.
 
     Returns:
         For example "calu approves no step while decision #4 is open", "... while
-        decisions #4, #5 are open"; "" if no escalation is open.
+        decisions #4, #5 are open". Without an open escalation the session's reason, e.g.
+        "held back by the user's pause", or "" if it gave none.
     """
     holding = model.holding()
     ids = ", ".join(f"#{decision.escalation_id}" for decision in holding)
     if not ids:
-        return ""
+        reason = model.hold_reason(step)
+        return f"held back by {reason}" if reason else ""
     if len(holding) == 1:
         return f"calu approves no step while decision {ids} is open"
     return f"calu approves no step while decisions {ids} are open"
@@ -732,8 +735,9 @@ def step_lines(step: StepBlock, model: SessionModel, view: View) -> list[Text]:
         label = "answer" if step.waiting == "answered" else "you"
         note = " · ".join(row.strip() for row in step.note.splitlines() if row.strip())
         lines.append(_under(label, note, palette.muted, view))
-    if held:
-        lines.append(_under("held", held_text(model), palette.muted, view, palette.orange))
+    why_held = held_text(step, model) if held else ""
+    if why_held:
+        lines.append(_under("held", why_held, palette.muted, view, palette.orange))
     # The result of an answered question is the session's text for Claude around the answer
     # shown above. It is no failure.
     if step.is_error and step.result and step.verdict not in {"DENY", "DENIED", "ANSWERED"}:

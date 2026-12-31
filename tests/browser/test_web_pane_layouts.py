@@ -439,13 +439,14 @@ async def test_the_pane_works_in_each_layout(
 
         # The source reference in Claude's text opens the file at its line.
         link = frame.locator("a", has_text="greeter.py:1").first
-        if await link.count():
-            await link.click()
-            await frame.locator(".pane-dialog").wait_for(timeout=10_000)
-            assert "Hello" in await frame.locator(".pane-dialog").inner_text()
-            await shots.take(page, "5-file")
-            await fits(frame, ".pane-dialog")
-            await page.keyboard.press("Escape")
+        await link.click(timeout=10_000)
+        await dialog.wait_for(timeout=10_000)
+        assert "Hello" in await dialog.inner_text()
+        marked = dialog.locator(".pane-line.marked .pane-code")
+        assert await marked.all_inner_texts() == ["def greet(name):"], "line 1 is marked"
+        await shots.take(page, "5-file")
+        await fits(frame, ".pane-dialog")
+        await page.keyboard.press("Escape")
 
         # The session menu fits as well.
         await frame.click('[data-testid="session-dropdown"]')

@@ -713,6 +713,19 @@ def test_a_staged_content_other_than_the_settled_one_is_unreviewed(repo: Path) -
     assert "not verified: README" in state.uncertified(commit_index(repo))
 
 
+def test_staging_is_not_named_as_the_remedy_for_a_file_away_from_its_settled_content(
+    repo: Path,
+) -> None:
+    """The working file's content is trusted, but it is not the settled one, and the index holds
+    a third content. Staging the file does not settle it, so it is not in `restage`."""
+    state = staged_case(repo, "# staged\n", "# working\n")
+    state.settled["README"] = sha("# settled\n")
+    found = state.unreviewed()
+    assert found.paths == ("README",) and found.restage == ()
+    git(repo, "add", "README")
+    assert state.unreviewed().paths == ("README",)
+
+
 def test_a_staged_content_verified_here_but_not_settled_is_unreviewed(repo: Path) -> None:
     """Section 8 names a gap. A content this session verified counted as reviewed when it was
     staged while the working file held the settled content. It no longer does."""

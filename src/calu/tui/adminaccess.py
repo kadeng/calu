@@ -448,11 +448,8 @@ class StoreAdmin:
         Returns:
             None with a database login or a stored `user` credential; `unavailable` if that
             was given; `calu.logins.old_logins` for a store that holds only the logins of
-            before D265; `NO_CREDENTIAL` without the credential; or the store's own message
-            if its file is damaged or has an unknown format.
-
-        Raises:
-            OSError: If the store's file exists but cannot be read.
+            before D265; `NO_CREDENTIAL` without the credential; or a sentence with the
+            error if the store's file cannot be read, is damaged or has an unknown format.
         """
         if self.database is not None:
             return None
@@ -463,7 +460,7 @@ class StoreAdmin:
                 return None
             old = [name for name in logins.OLD_ENTRIES if name in self.store]
             return logins.old_logins("admin" in old) if old else NO_CREDENTIAL
-        except CredentialError as error:
+        except (CredentialError, OSError) as error:
             return f"the credential store cannot be read: {error}"
 
     def sessions_problem(self) -> str | None:
@@ -487,17 +484,14 @@ class StoreAdmin:
 
         Returns:
             True if it does; False without a password, without the credential or when the
-            store's file is damaged or has an unknown format.
-
-        Raises:
-            OSError: If the store's file exists but cannot be read.
+            store's file cannot be read, is damaged or has an unknown format.
         """
         self._complete()
         if self.database is not None:
             return not _has_secret(self.database)
         try:
             return CREDENTIAL in self.store and self.store.needs_password(CREDENTIAL)
-        except CredentialError:
+        except CredentialError, OSError:
             return False
 
     @staticmethod

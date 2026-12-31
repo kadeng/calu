@@ -63,6 +63,13 @@ describe('moreRows', () => {
     expect(labels(moreRows(answer(), 'callers', shorten))).toEqual(['codalu found no callers.']);
     expect(labels(moreRows(answer(), 'callees', shorten))).toEqual(['It uses nothing else in the project.']);
   });
+
+  it('ends with the sentences that say where the answer is incomplete, also when there is nothing', () => {
+    const notes = ['Callers may be missing.', '3 more are not shown.'];
+    expect(labels(moreRows(answer({ notes }), 'callers', shorten))).toEqual(['codalu found no callers.', ...notes]);
+    expect(labels(moreRows(answer({ notes, callers: [caller()], unclear: [caller()] }), 'callers', shorten))).toEqual(['both', ['Unclear (1)', ['both']], ...notes]);
+    expect(labels(moreRows(answer({ notes: [notes[1]], callees: [{ name: 'dump', path: '/w/out.py', line: 7, signature: '' }] }), 'callees', shorten))).toEqual(['dump', notes[1]]);
+  });
 });
 
 describe('the context menu entry', () => {

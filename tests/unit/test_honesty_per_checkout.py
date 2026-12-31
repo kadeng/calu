@@ -483,10 +483,11 @@ def test_a_command_runs_the_paths_it_names_unless_it_only_reads_or_copies(
     tmp_path: Path,
 ) -> None:
     """Rule 6, the rule itself. A path argument of a program counts as what the command
-    runs, and so does a program written with a "/". Three kinds of arguments do not count:
-    those of the programs that read, compare or copy, those of git, and redirection
-    targets."""
+    runs, and so does a program written with a "/", also after an assignment. Three kinds of
+    arguments do not count: those of the programs that read, compare or copy, those of git,
+    and redirection targets. Neither does a word in the value of an assignment."""
     wt = tmp_path / "wt"
+    assert paths_run('MSG="a b" wt/run.sh', tmp_path) == [wt / "run.sh"]
     assert paths_run("pytest ../wt/tests -q", tmp_path / "p") == [wt / "tests"]
     assert paths_run("python wt/x.py", tmp_path) == [wt / "x.py"]
     assert paths_run("timeout 60 bash wt/run.sh", tmp_path)[-1] == wt / "run.sh"
@@ -501,6 +502,9 @@ def test_a_command_runs_the_paths_it_names_unless_it_only_reads_or_copies(
         "grep -r name wt",
         "ls wt",
         "pytest > wt/log.txt",
+        'FILES="a.py wt/x.py"',
+        'MSG="a wt/x.py c"; echo hi',
+        "FILES=(a.py wt/x.py)",
     ):
         assert not [path for path in paths_run(free, tmp_path) if wt in (path, *path.parents)], free
 

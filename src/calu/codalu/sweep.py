@@ -21,6 +21,7 @@ The rules that keep it sound:
 - **Kept unless dismissed.** The model lists what falls away, and says for each group
   that it does (`Dismissal.verdict`). A site it overlooks, an id it gets wrong, a group
   without a reason or with the verdict that keeps, a request that fails: the site stays.
+  A site that is in a group that keeps stays also when another group dismisses it.
 - **Dismissed for one ground only**: the code at the site does not use the unit. Whether
   the change matters to a real user is the honesty reviewer's question. The instructions
   say so (`defaults/checkers/system/site-sweep.md`).
@@ -422,13 +423,21 @@ class Sweep:
                     "output tokens)",
                     time.monotonic() - started,
                 )
+            kept = {
+                site
+                for group in run.output.dismiss
+                if group.verdict == KEEPS
+                for written in group.sites
+                for site in _named(written, ids)
+            }
             for group in run.output.dismiss:
                 reason = " ".join(group.reason.split())
                 if not reason or group.verdict != DISMISSES:
                     continue
                 for written in group.sites:
                     for site in _named(written, ids):
-                        dismissed.setdefault(site, reason)
+                        if site not in kept:
+                            dismissed.setdefault(site, reason)
 
         async with anyio.create_task_group() as running:
             for text, ids in requests:

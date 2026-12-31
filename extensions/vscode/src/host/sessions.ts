@@ -249,8 +249,10 @@ export class Sessions {
     if (chosen.choice.kind === 'older') await this.pickFrom(sessions.stored.length * OLDER_FACTOR);
     else if (chosen.choice.kind === 'new') await this.newSession();
     else if (chosen.choice.kind === 'attach') await this.open(chosen.choice.sessionId);
-    else if (chosen.fork) await this.fork(chosen.choice.conversationId);
-    else await this.resumeConversation(chosen.choice.conversationId);
+    else if (chosen.fork) {
+      const id = chosen.choice.conversationId;
+      await this.fork(id, sessions.stored.find((c) => c.conversation_id === id)?.name ?? '');
+    } else await this.resumeConversation(chosen.choice.conversationId);
   }
 
   /**
@@ -635,13 +637,13 @@ export class Sessions {
 
   /**
    * Ask where to cut a stored conversation of the workspace, then start a fork of it, named
-   * "fork of <folder>" after the workspace folder. The name that `ide.sessions` may give for
-   * the conversation (`StoredConversation.name`) is not used.
+   * "fork of <name>", or "fork of <folder>" after the workspace folder if it has no name.
    *
    * @param conversationId The conversation to fork.
+   * @param conversationName Its name (`StoredConversation.name`), "" for none.
    * @returns A promise that resolves when the fork started, failed or was cancelled.
    */
-  private async fork(conversationId: string): Promise<void> {
+  private async fork(conversationId: string, conversationName: string): Promise<void> {
     const turn = await this.ui.input({
       title: 'calu: fork conversation',
       prompt: 'Fork before which turn? (a turn number; leave empty to keep the whole conversation)',
@@ -649,7 +651,7 @@ export class Sessions {
     });
     if (turn === undefined) return;
     const directory = this.bridge.initializeResult?.workspace ?? '';
-    const name = derivedSessionName('fork', sessionTitle({ id: conversationId, name: '', directory }));
+    const name = derivedSessionName('fork', sessionTitle({ id: conversationId, name: conversationName, directory }));
     // calu takes the turn with the kind "resume" only (`ide.start`).
     const cut = turn.trim() ? { kind: 'resume' as const, fork_before_turn: Number(turn.trim()) } : { kind: 'fork' as const };
     await this.start({ ...cut, conversation_id: conversationId, name }, 'Forking the conversation');

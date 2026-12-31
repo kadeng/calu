@@ -132,7 +132,8 @@ def test_a_file_that_equals_the_last_commit_again_does_not_count(repo: Path):
 
 
 def test_files_beyond_the_limit_are_named_and_not_returned(repo: Path):
-    """With a limit of one file, the second changed file is in the list of the rest."""
+    """With a limit of one file, the second changed file is in the list of the rest. A look at
+    the second file alone returns it: the first does not count towards the limit then."""
     texts = Texts()
     before = seen(repo, texts)
     (repo / "src" / "a.py").write_text("a = 2\n", encoding="utf-8")
@@ -141,6 +142,9 @@ def test_files_beyond_the_limit_are_named_and_not_returned(repo: Path):
     files, left = written_between(before, after, texts, 1, FILE_BYTES)
     assert [path for path, _before, _now in files] == ["src/a.py"]
     assert left == ["src/b.py"]
+    files, left = written_between(before, after, texts, 1, FILE_BYTES, ["src/b.py"])
+    assert [path for path, _before, _now in files] == ["src/b.py"]
+    assert left == []
 
 
 def test_a_file_of_a_worktree_inside_the_project_gets_its_own_committed_text(repo: Path):

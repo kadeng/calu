@@ -330,7 +330,7 @@ but the calu checkout (read-only) is mounted.
 
 ```bash
 uitest/rootbox/run.sh              # build if missing, start, install calu inside (root and ada)
-uitest/rootbox/run.sh --rebuild    # after a change to the Dockerfile or the scripts beside it
+uitest/rootbox/run.sh --rebuild    # after a change to the Dockerfile or the scripts beside it; `docker rm -f` first (below)
 docker exec -it calu-rootbox bash                # a root shell
 docker exec -it -u ada calu-rootbox bash -l      # ada; also bob, carol
 docker exec calu-rootbox rootbox-install         # install calu again after a change to the checkout
@@ -410,7 +410,7 @@ container calu-uitest: ssh sshbox ───────────── sshbox
 
 ```bash
 uitest/sshbox/run.sh                  # key pair, image, network, container, calu inside, the desktop's key
-uitest/sshbox/run.sh --rebuild        # after a change to the Dockerfile or the scripts beside it
+uitest/sshbox/run.sh --rebuild        # after a change to the Dockerfile or the scripts beside it; `stop.sh --remove` first (below)
 uitest/sshbox/run.sh --reset-project  # install calu again and create /home/dev/project anew
 docker exec calu-sshbox /usr/local/sbin/sshbox-install    # install calu again after a change to the checkout
 docker exec -u dev calu-sshbox sshbox-server --stop       # stop the scripted servers ("no server answers")

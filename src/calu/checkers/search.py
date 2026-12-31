@@ -1,4 +1,4 @@
-"""Which files a search tool reads when it is pointed at a directory (agent/records/PLAN.md D146).
+r"""Which files a search tool reads when it is pointed at a directory (agent/records/PLAN.md D146).
 
 A `Read` of `.env` names the file, so the read deny list sees it. A `Grep` of the project
 directory names only the directory. Claude Code's Grep reads every file below it, hidden files
@@ -14,8 +14,10 @@ deny list to each of them.
         otherwise             ->  every file below D, hidden ones included, except `.git`
         then                  ->  keep the files that G matches (all of them without G)
 
-The listing errs towards too many files, except for the globs that `_glob_matches` names. A file
-listed that the search would skip only makes the step ask; a file missed would be read unchecked.
+The listing errs towards too many files. A file listed that the search would skip only makes the
+step ask; a file missed would be read unchecked. Three rare globs can miss files: one with an
+escaped brace (`\{`), because its braces are expanded all the same, one that names `..`, and one
+with "/" for a search that runs above the project (`searched_files`, `root`).
 """
 
 import fnmatch
@@ -67,6 +69,7 @@ def searched_files(
     hidden: bool = True,
     ignore_case: bool = False,
     named_ignored: bool = False,
+    root: Path | None = None,
 ) -> SearchedFiles:
     """List the files a search of `directory` reads.
 
@@ -84,9 +87,11 @@ def searched_files(
         directory: An absolute directory. A file lists itself, whatever the other arguments
             say: `rg x .env` reads it. Any other path lists nothing.
         globs: The search's file filters; a file has to match one. Each is a pattern for the
-            base name, or for the path relative to `directory` if it contains "/"; braces are
-            expanded (`*.{ts,tsx}`), more than `MAX_ALTERNATIVES` of them to every file. A
-            negated one ("!...") only takes files away and is not applied.
+            base name, or for the path if it contains "/". rg takes such a path relative to its
+            working directory, which is not known here, so it may start at `directory` or at
+            any directory above it, up to `root` (`_below`). Braces are expanded
+            (`*.{ts,tsx}`), more than `MAX_ALTERNATIVES` of them to every file. A negated one
+            ("!...") only takes files away and is not applied.
         git_ignore: Whether the search leaves out what git ignores.
         hidden: Whether the search reads files whose path has a part starting with ".".
         ignore_case: Whether the filters match without regard to case.
@@ -94,6 +99,8 @@ def searched_files(
             filter names it, as rg does (measured with rg 14.1): `rg -g '.e*'` reads an ignored
             `.env`. It enters an ignored directory only if a filter names the directory, so
             `rg -g '*.py'` leaves `.venv` alone and `rg -g '*'` does not.
+        root: The highest directory a glob with "/" may start at, usually the project. Without
+            it, or if `directory` is not in it, that is the root of the file system.
 
     Returns:
         The files, absolute, and whether the listing is complete.
@@ -105,8 +112,12 @@ def searched_files(
     found = SearchedFiles()
     deadline = time.monotonic() + TIME_LIMIT_S
     patterns = [p for glob in globs if not glob.startswith("!") for p in expand_braces(glob)]
+    inside = root is not None and directory.is_relative_to(root)
+    folders = directory.relative_to(root).parts if root and inside else directory.parts[1:]
     if ignore_case:
         patterns = [p.lower() for p in patterns]
+        folders = tuple(name.lower() for name in folders)
+    patterns = [rest for p in patterns for rest in _below(_without_escapes(p), folders)]
 
     def named(rel: str) -> bool:
         """Tell whether a filter names a path.
@@ -326,23 +337,76 @@ def expand_braces(glob: str) -> list[str]:
         forms = expanded
 
 
+def _without_escapes(pattern: str) -> str:
+    r"""Rewrite the backslash escapes of a glob, which `fnmatch` does not know.
+
+    Args:
+        pattern: One glob without braces, e.g. `\.env` or `a\*b`.
+
+    Returns:
+        The same glob for `fnmatch`: `.env`, `a[*]b`.
+    """
+    return re.sub(r"\\(.)", lambda m: f"[{m[1]}]" if m[1] in "*?[" else m[1], pattern)
+
+
+def _below(pattern: str, folders: Sequence[str]) -> list[str]:
+    """Rewrite a glob with "/" for the paths relative to the searched directory.
+
+    Args:
+        pattern: One glob without braces and escapes.
+        folders: The names of the directories from the highest one the glob may start at
+            down to the searched one, without the highest.
+
+    Returns:
+        A glob without "/" as it is. Otherwise what is left of the glob in the searched
+        directory if it starts there or in a directory above, each with a leading "/":
+        `src/*.py` gives `/src/*.py`, and in a directory `src` also `/*.py`.
+    """
+    if "/" not in pattern:
+        return [pattern]
+    whole = tuple(pattern.lstrip("/").split("/"))
+
+    def reached(rests: set[tuple[str, ...]]) -> set[tuple[str, ...]]:
+        """Add what is left when a leading `**` stands for no further directory.
+
+        Args:
+            rests: Path parts of the glob that are left.
+
+        Returns:
+            `rests` with these added.
+        """
+        found = set(rests)
+        for rest in rests:
+            while rest[0] == "**" and len(rest) > 1:
+                rest = rest[1:]
+                found.add(rest)
+        return found
+
+    active = reached({whole})
+    for name in folders:
+        entered = {
+            rest if rest[0] == "**" else rest[1:]
+            for rest in active
+            if rest[0] == "**" or (len(rest) > 1 and fnmatch.fnmatchcase(name, rest[0]))
+        }
+        active = reached(entered | {whole})
+    return sorted("/" + "/".join(rest) for rest in active)
+
+
 def _glob_matches(pattern: str, relative: str) -> bool:
     """Match a file against one Grep glob, approximately as ripgrep does.
 
-    It misses files that ripgrep reads if the glob starts with "/" or has a backslash escape. It
-    also misses some if the glob contains "/" and ripgrep runs in another directory than the
-    searched one, because ripgrep matches such a glob relative to its working directory.
-
     Args:
-        pattern: One glob without braces.
+        pattern: One glob without braces and escapes, as `_below` gives it.
         relative: The file's path relative to the searched directory.
 
     Returns:
         True if a glob without "/" matches the base name, or any glob matches the relative
-        path (`**/` also matching no directory at all).
+        path (`**/` also matching no directory at all; a leading "/" is that directory).
     """
     if "/" not in pattern and fnmatch.fnmatch(os.path.basename(relative), pattern):
         return True
+    pattern = pattern.removeprefix("/")
     return fnmatch.fnmatch(relative, pattern) or fnmatch.fnmatch(
         relative, pattern.replace("**/", "")
     )

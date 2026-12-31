@@ -12,7 +12,9 @@
 #      `sshbox`, port 22.
 #   4. Reuses a running container, starts a stopped one, or creates a new one: 2 GB memory,
 #      the calu checkout read-only at /src/calu, SSH published on 127.0.0.1:$CALU_SSHBOX_PORT
-#      (default 56522) for tests that run on the host.
+#      (default 56522) for tests that run on the host. An existing container keeps its old
+#      image, also with --rebuild; the script then says so. Delete it first
+#      (`stop.sh --remove`, for a second box `docker rm -f NAME`) to get the new image.
 #   5. Installs the public key for `dev`, then runs `sshbox-install` (calu, setup, project,
 #      scripted server) unless --no-install.
 #      With --reset-project, `sshbox-install` also deletes /home/dev/project in the box and
@@ -78,6 +80,9 @@ if [ "$NAME" = calu-sshbox ] && [ "$(docker container inspect -f '{{.State.Statu
 fi
 
 state="$(docker container inspect -f '{{.State.Status}}' "$NAME" 2>/dev/null || true)"
+if [ "$rebuild" = yes ] && [ -n "$state" ]; then
+    echo "note: $NAME exists and keeps its old image. For the new one: docker rm -f $NAME (deletes everything set up inside), then run this again" >&2
+fi
 case "${state:-missing}" in
     running) echo "$NAME is already running" ;;
     missing)

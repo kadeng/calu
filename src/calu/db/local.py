@@ -478,9 +478,12 @@ def up(
     Side effects: creates the network (`ensure_network`) before the start. A container
     created before the network existed is created again by `docker compose up` to join it;
     its files stay. After a start with an owner password the container is created a second
-    time without it, so the password is in the container's configuration only while the
-    cluster is being initialized. Once the server accepts connections, `harden` edits the
-    container's `pg_hba.conf` so that every login needs a password, and reloads the server.
+    time without it, so after a successful start the password is not in the container's
+    configuration. If the first of the two starts fails after Docker created the container
+    (a taken port, a server that is not ready in time), the container keeps the password in
+    its configuration, where `docker inspect` shows it, until a later start succeeds. Once
+    the server accepts connections, `harden` edits the container's `pg_hba.conf` so that every
+    login needs a password, and reloads the server.
 
     Args:
         port: Host port on 127.0.0.1.

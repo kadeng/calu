@@ -52,7 +52,10 @@ async def test_one_model_for_every_role_reaches_both_places_it_is_kept(
             == 0
         )
         said = capsys.readouterr().out
-        assert "every model role of the global scope now uses anthropic:claude-haiku-4-5" in said
+        assert (
+            "redaction agent of the global scope now use anthropic:claude-haiku-4-5 (as given); "
+            "the honesty reviewer and the appeal judge keep theirs:"
+        ) in said
 
         db = Db(conn)
         stored = await admin.settings(db)
@@ -71,6 +74,42 @@ async def test_one_model_for_every_role_reaches_both_places_it_is_kept(
         assert "effort" not in stored.get("command_checker", {}), (
             "'low' chosen for Haiku must not reach another model as a thinking setting"
         )
+    finally:
+        await conn.close()
+
+
+async def test_a_project_without_a_model_of_its_own_is_said_to_use_the_global_one(
+    db_url: str, tmp_path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`config models default --project` removes the project's values; the global model and
+    effort then apply, not the defaults. A model without an effort inherits the effort too."""
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "")
+        db = Db(conn)
+        await admin.add_project(db, "shop")
+        await admin.set_all_models(db, "anthropic:claude-sonnet-4-5", "low")
+        store = CredentialStore(tmp_path / "credentials.json")
+        store.save("user", db_url, None)
+
+        assert await _run(store, ["config", "models", "default", "--project", "shop"]) == 0
+        said = capsys.readouterr().out
+        assert "agent of the shop project now use the models of the global scope;" in said
+        assert "command_checker.model: the global scope's value applies" in said
+        assert "checker effort: the global scope's value applies" in said
+        assert "default" not in said
+
+        argv = ["config", "models", "mistral:mistral-small-2603", "--project", "shop"]
+        assert await _run(store, argv) == 0
+        said = capsys.readouterr().out
+        assert "command_checker.model = mistral:mistral-small-2603" in said
+        assert "checker effort: the global scope's value applies" in said
+
+        # In the global scope there is nothing to inherit.
+        assert await _run(store, ["config", "models", "default"]) == 0
+        said = capsys.readouterr().out
+        assert "command_checker.model: the default" in said
+        assert "checker effort: the provider's default" in said
     finally:
         await conn.close()
 

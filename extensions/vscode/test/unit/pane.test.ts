@@ -1,5 +1,6 @@
-// The browser pane of `calu web`: its login subprotocols, the diff of an edit, and that the
-// committed bundle matches the sources (PLAN.md D261).
+// The browser pane of `calu web`: its login subprotocols, the diff of an edit, Escape in a dialog
+// (in a headless browser, skipped without one), and that the committed bundle matches the
+// sources (PLAN.md D261).
 import { existsSync, readFileSync } from 'node:fs';
 import * as esbuild from 'esbuild';
 import { describe, expect, it } from 'vitest';
@@ -9,6 +10,7 @@ import { base64url, keptFragment, loginKey, loginProtocols, readPaneConfig } fro
 import { diffLineKind } from '../../pane/dialogs';
 import { unifiedDiff } from '../../pane/diff';
 import { PANE_OPTIONS, PANE_OUT } from '../../scripts/pane-options.mjs';
+import { BROWSER, PAGE_TIMEOUT, inPage } from './webviewPage';
 
 /** A storage in memory. */
 function memory(): Storage {
@@ -79,6 +81,26 @@ describe('unifiedDiff', () => {
     expect(diff).toContain('@@ -1,5 +1,5 @@');
     expect(diff).toContain('@@ -15,6 +15,6 @@');
     expect(diff).toContain('-l18\n+L18');
+  });
+});
+
+describe.skipIf(!BROWSER)('a dialog of the pane', () => {
+  it('closes on Escape after a click on its text took the focus from the button', { timeout: PAGE_TIMEOUT }, async () => {
+    const seen = await inPage(
+      `const { showText } = await import('./pane/dialogs');
+      let closed = false;
+      void showText('a log', { text: 'one' }).then(() => { closed = true; });
+      await frame();
+      const out = [document.activeElement.textContent];
+      // What a click on the text does: the focus leaves the button and goes to the nearest
+      // element around the text that can have it.
+      document.activeElement.blur();
+      for (let e = document.querySelector('.pane-code'); e && document.activeElement === document.body; e = e.parentElement) e.focus();
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await frame();
+      return [...out, closed, document.querySelectorAll('.pane-dialog').length];`,
+    );
+    expect(seen).toEqual(['Close', true, 0]);
   });
 });
 

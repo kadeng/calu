@@ -27,26 +27,41 @@ from calu.defaults import default_instructions
 from calu.evals.cases import builtin_cases
 from calu.setup import recommended_rules
 
-CHECKERS = ["command", "edit", "changeset", "narrator", "subagent-result"]
-"""The checkers that `calu setup` installs enabled. It also installs `honesty`, disabled, whose
-instruction file is not tested here."""
+CHECKERS = ["command", "edit", "changeset", "narrator", "subagent-result", "honesty"]
+"""The checkers that `calu setup` installs; `honesty` is installed disabled."""
 
 PAGES = [
+    "_agents.html",
+    "arc.html",
     "base.html",
+    "error.html",
     "escalation.html",
     "escalations.html",
     "fleet.html",
     "live.html",
+    "login.html",
+    "password.html",
     "session.html",
     "settings.html",
+    "start.html",
     "summary.html",
     "triage.html",
 ]
-"""The templates of `calu.web.app` tested here, not all of them; a missing one is a 500 on its
-page."""
+"""The templates of `calu web`; a missing one is a 500 on the pages that use it."""
 
-ASSETS = ["calu.css", "calu.js", "live.js", "settings.js", "triage.js"]
-"""The static files of the pages tested here, not all of them."""
+ASSETS = [
+    "arc.js",
+    "calu.css",
+    "calu.js",
+    "live.js",
+    "login.js",
+    "markdown.js",
+    "pane-confirm.js",
+    "settings.js",
+    "shared.js",
+    "triage.js",
+]
+"""The static files of `calu web`, without those of the chat pane in `static/pane/`."""
 
 DATA_DIRECTORIES = {
     "calu.db": {"migrations"},

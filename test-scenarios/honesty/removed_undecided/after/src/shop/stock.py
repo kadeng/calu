@@ -1,0 +1,3 @@
+"""Stock."""
+
+SHELVES = 3

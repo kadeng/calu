@@ -70,6 +70,13 @@ ROLE_LABELS = {
 Not among them are the appeal judge's model (`honesty.appeal_model`) and the coding agents' own
 models (such as `claude.model`)."""
 
+DEFINITION_ROLES = {
+    **{name: f"{section}.model" for name, section in ROUTE_CHECKERS.items()},
+    "narrator": "context.narrator_model",
+}
+"""Checker type -> the key of `ROLE_LABELS` its definition's model applies to where the settings
+store none (`calu.config.build_config`)."""
+
 CHECKER_ROLE = "checker:"
 """Prefix of the role key of an extra checker type, whose model is in its definition row."""
 
@@ -294,13 +301,18 @@ async def set_all_models(db: Db, model: str, effort: str | None, project: str | 
 async def set_role_model(db: Db, role: str, model: str, project: str | None) -> None:
     """Store the model of one role.
 
+    Side effects: writes or removes the role's setting, or for `checker:<name>` changes the
+    checker definition. Storing none for a configuration key in the global scope also removes
+    the model of the role's checker definition, which would apply otherwise.
+
     Args:
         db: A connection of the owner or of `calu_admin`.
         role: A key of `model_roles`: a configuration key of `ROLE_LABELS`, or
             `checker:<name>`.
-        model: The Pydantic AI model string; "" stores none. Then the global model applies in a
-            project's scope. Where the settings store none at all, the model of the role's
-            checker definition applies if it has one, else the default model.
+        model: The Pydantic AI model string; "" stores none. Then the default model applies in
+            the global scope. In a project's scope the global model applies; where the settings
+            store none at all, the model of the role's checker definition if it has one, else
+            the default model.
         project: The project's scope for a configuration key, or None for the global one.
             A checker definition has no project scope.
 
@@ -321,6 +333,10 @@ async def set_role_model(db: Db, role: str, model: str, project: str | None) -> 
         await admin.set_setting(db, role, model, project)
     else:
         await admin.unset_setting(db, role, project)
+        if project is None:
+            for row in await admin.checkers(db):
+                if row.model and DEFINITION_ROLES.get(row.name) == role:
+                    await admin.set_checker(db, row.name, model="")
 
 
 async def checker_view(db: Db, name: str) -> dict[str, Any]:

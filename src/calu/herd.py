@@ -1694,12 +1694,16 @@ def escalated_call(context: Mapping[str, Any]) -> ToolCall | None:
 
     Returns:
         The call, read with the vocabulary of the harness that made it (Claude Code's for a
-        context from before calu had others); None if the context names no tool.
+        context from before calu had others). None if the context names no tool, or a harness
+        this calu does not know: another version of calu may write to the same database.
     """
     name, given = context.get("tool_name"), context.get("tool_input")
     if not name:
         return None
-    harness = harness_registry.get(str(context.get("harness") or "claude"))
+    try:
+        harness = harness_registry.get(str(context.get("harness") or "claude"))
+    except harness_registry.UnknownHarness:
+        return None
     return harness.tools.call(str(name), given if isinstance(given, dict) else {})
 
 
@@ -1711,7 +1715,7 @@ async def open_questions(db: Db) -> dict[int, tuple[Question, ...]]:
 
     Returns:
         The questions of each such escalation, by its id. An open escalation of another kind
-        has no entry.
+        has no entry, and neither has one of a harness this calu does not know.
 
     Raises:
         psycopg.Error: On database errors.
@@ -1913,11 +1917,11 @@ class StepStats:
     slowest_gate_ms: int | None
     """The same measurement's maximum, which is the delay a user actually notices."""
     median_wait_s: int | None
-    """Median time from asking an escalation to resolving it, in seconds. Cancelled ones count
-    too, also those that calu closed because their session was gone. None when no escalation
-    was resolved in the window."""
+    """Median time from asking an escalation to its answer, in seconds, over those `resolved`
+    counts. None when there is none."""
     resolved: int
-    """Escalations resolved in the window (allowed, denied, answered or cancelled)."""
+    """Escalations allowed, denied or answered in the window. Cancelled ones do not count:
+    nobody answered them, for example because their session had ended."""
 
     @property
     def free_share(self) -> float | None:
@@ -2021,7 +2025,8 @@ async def step_stats(db: Db, since_days: int | None = None) -> StepStats:
         "SELECT percentile_disc(0.5) WITHIN GROUP ("
         "  ORDER BY extract(epoch FROM (resolved_at - created_at))::int),"
         " count(*)::int"
-        " FROM escalations WHERE resolved_at IS NOT NULL AND " + window.format(col="resolved_at"),
+        " FROM escalations WHERE resolved_at IS NOT NULL AND state <> 'cancelled' AND "
+        + window.format(col="resolved_at"),
         (since_days, since_days),
     )
     assert waits is not None  # as above
@@ -2121,10 +2126,11 @@ async def checker_stats(db: Db, since_days: int | None = None) -> list[CheckerSt
         " count(*) FILTER (WHERE decision = 'pass' AND human_denied)::int,"
         " percentile_disc(0.5) WITHIN GROUP (ORDER BY duration_ms),"
         # What the checkers cost, and whether the cached prefix is working (D63). The columns
-        # were recorded from the first version on and nothing read them before.
-        " coalesce(sum(input_tokens), 0)::int,"
-        " coalesce(sum(output_tokens), 0)::int,"
-        " coalesce(sum(cache_read_tokens), 0)::int"
+        # were recorded from the first version on and nothing read them before. The sums stay
+        # bigint: those of a much used checker do not fit into an int.
+        " coalesce(sum(input_tokens), 0),"
+        " coalesce(sum(output_tokens), 0),"
+        " coalesce(sum(cache_read_tokens), 0)"
         " FROM runs"
         " GROUP BY checker_name ORDER BY count(*) DESC, checker_name",
         (since_days, since_days),

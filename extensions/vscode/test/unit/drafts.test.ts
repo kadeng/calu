@@ -1,8 +1,8 @@
 // The composer's text when another session comes into view: a resumed conversation runs in a
 // new session and takes the unsent text along; every other session has a text of its own.
-// Two more tests check that a subagent's question does not change the tab while the user writes,
-// and that a high menu leaves its button free. The tests of the page run in a headless browser
-// (`inPage`) and are skipped without one.
+// More tests check that attached images are not lost, that a subagent's question does not change
+// the tab while the user writes, and that a high menu leaves its button free. The tests of the
+// page run in a headless browser (`inPage`) and are skipped without one.
 import { describe, expect, it } from 'vitest';
 import { draftFollows, draftOwner } from '../../src/shared/drafts';
 import { applyEvents, initialViewState, type ViewEvent, type ViewState } from '../../src/shared/viewState';
@@ -105,6 +105,61 @@ describe.skipIf(!BROWSER)('typing while a new session starts', () => {
     )) as { out: string[]; sent: string[] };
     expect(seen.out).toEqual(['for the old one', 'for the new one', 'for the new one', '']);
     expect(seen.sent).toEqual(['for the new one']);
+  });
+});
+
+/** Page code: `drop()` attaches an image, `images()` counts the thumbnails, `enter()` presses Enter. */
+const IMAGES = `
+  await import('./webview/main');
+  const box = () => document.querySelector('textarea');
+  const enter = async () => { box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await frame(); };
+  const images = () => document.querySelectorAll('.thumb').length;
+  const drop = async () => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array([1, 2, 3])], 'a.png', { type: 'image/png' }));
+    document.querySelector('.composer').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
+    for (let i = 0; i < 20 && images() === 0; i++) await frame();
+  };
+  const sent = () => posted.filter((m) => m.type === 'send').map((m) => [m.to, m.text, m.images.length]);
+  send(input.start); await frame();`;
+
+describe.skipIf(!BROWSER)('the images of a message', () => {
+  it('stay in the composer while a session starts, and go to the new session', { timeout: PAGE_TIMEOUT }, async () => {
+    const starting: ViewEvent = { method: 'ui.starting', params: { title: 'Starting a session', slow: false } };
+    const seen = await inPage(
+      `${IMAGES}
+      await drop();
+      send(input.starting); await frame();
+      await enter();
+      const out = [images(), sent()];
+      send(input.attached); await frame();
+      out.push(images());
+      await enter();
+      return [...out, images(), sent()];`,
+      {
+        start: { type: 'reset', state: after(attach('s1', 'C1')) },
+        starting: { type: 'event', event: starting },
+        attached: { type: 'reset', state: after(attach('s1', 'C1'), starting, attach('s2', null)) },
+      },
+    );
+    expect(seen).toEqual([1, [], 1, 0, [['main', '', 1]]]);
+  });
+
+  it('are not dropped on the way to a subagent: nothing is sent until they are removed', { timeout: PAGE_TIMEOUT }, async () => {
+    const agents: ViewEvent = { method: 'agents.update', params: { agents: [{ agent_id: 'a1', description: 'Job', background: true, status: 'running' }] } };
+    const seen = await inPage(
+      `${IMAGES}
+      await drop();
+      document.querySelector('[role="tab"][data-tab="a1"]').click(); await frame();
+      box().value = 'look'; box().dispatchEvent(new InputEvent('input', { bubbles: true }));
+      await enter();
+      const out = [images(), box().value, document.querySelector('.hint').textContent, sent()];
+      document.querySelector('[data-action="removeImage"]').click(); await frame();
+      await enter();
+      return [...out, box().value, sent()];`,
+      { start: { type: 'reset', state: after(attach('s1', 'C1'), agents) } },
+    );
+    expect(seen).toEqual([1, 'look', 'Images can only be sent to the main agent. Remove them, or switch to Main.', [], '', [['a1', 'look', 0]]]);
   });
 });
 

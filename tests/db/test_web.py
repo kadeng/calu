@@ -612,7 +612,7 @@ async def test_a_refused_value_is_reported_at_its_field_and_the_rest_is_saved(
         await conn.close()
 
 
-async def test_the_codalu_mode_is_chosen_among_its_four_values_on_the_settings_page(
+async def test_the_codalu_mode_is_chosen_among_its_three_values_on_the_settings_page(
     db_url: str,
 ) -> None:
     """`honesty.codalu.mode` is a select with the three modes and no empty entry, and
@@ -2347,6 +2347,29 @@ async def test_a_decision_that_comes_too_late_is_said_and_its_note_is_shown(db_u
             assert (
                 await client.post("/escalations/99/resolve", data={"decision": "deny"})
             ).status_code == 404
+    finally:
+        await conn.close()
+
+
+async def test_a_decision_for_a_gone_session_adds_no_rule(db_url: str) -> None:
+    """The escalation is still open when the form arrives; the decision itself closes it."""
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "test:model")
+        db = Db(conn)
+        session_id, escalation = await populate(db)
+        await db.execute("UPDATE sessions SET ended_at = now() WHERE id = %s::uuid", (session_id,))
+        before = await herd.escalation(db, escalation)
+        assert before is not None and before.state == "open"
+        async with await client_for(db) as client:
+            late = await client.post(
+                f"/escalations/{escalation}/resolve",
+                data={"decision": "allow", "create_rule": "1", "rule": "Claude may run ls."},
+            )
+        assert late.status_code == 409 and "was not recorded" in late.text
+        assert await db.scalar("SELECT count(*) FROM temporary_rules") == 0
+        after = await herd.escalation(db, escalation)
+        assert after is not None and after.state == "cancelled"
     finally:
         await conn.close()
 

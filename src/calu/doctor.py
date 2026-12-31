@@ -51,7 +51,14 @@ from calu.codalu.oracle import oracles
 from calu.codalu.scope import scope_of
 from calu.codalu.service import REQUEST_TIMEOUT_S as CODALU_REQUEST_TIMEOUT_S
 from calu.codalu.worker import CodaluError, CodaluRefused, Worker
-from calu.config import PROVIDER_KEYS_BY_PREFIX, SETTINGS_KEY, CodaluConfig, Config, user_env_file
+from calu.config import (
+    PROVIDER_KEYS_BY_PREFIX,
+    SETTINGS_KEY,
+    CodaluConfig,
+    Config,
+    claude_cli_path,
+    user_env_file,
+)
 from calu.credentials import CredentialStore
 from calu.db import Db, applied_versions, earlier_migrations, migrations
 from calu.db import place as db_place
@@ -97,18 +104,20 @@ class Finding:
 
 
 def claude_executable() -> str | None:
-    """Return the Claude Code executable a session starts when `CALU_CLAUDE_PATH` is not set.
+    """Return the Claude Code executable a session starts.
 
-    The same lookup as the session's (`calu.launch.claude_path`): the executable bundled with
-    the Agent SDK, else the `claude` on `PATH`. A check that looked at `PATH` alone called
-    Claude Code missing on a machine whose sessions run the bundled one. The bridge an editor
-    starts is one example: its `PATH` has no `~/.local/bin`.
+    The same lookup as the session's (`calu.launch.claude_path`): the path `CALU_CLAUDE_PATH`
+    names, else the executable bundled with the Agent SDK, else the `claude` on `PATH`. A
+    check that looked at `PATH` alone called Claude Code missing on a machine whose sessions
+    run the bundled one. The bridge an editor starts is one example: its `PATH` has no
+    `~/.local/bin`.
 
     Returns:
-        The path, or None when neither exists.
+        The path, or None when there is none of the three. A path from `CALU_CLAUDE_PATH` is
+        returned without a check that the file exists.
     """
     try:
-        return launch.claude_path(None)
+        return launch.claude_path(claude_cli_path())
     except launch.LaunchError:
         return None
 
@@ -1449,8 +1458,9 @@ def key_validity_findings(
         One finding per key of `KEY_PROBES` that is set: accepted, rejected with the provider's
         reason, or not checked. A key is not checked when the provider cannot be reached, limits
         the rate (429) or has an error of its own (5xx); that is not called a bad key. Providers
-        whose key is not set are left out; `key_findings` reports those. A key of a provider
-        that is not in `KEY_PROBES` (Google, Groq) is neither checked nor reported.
+        whose key is not set are left out; `key_findings` reports those. A key that is set
+        for a provider of `PROVIDER_KEYS_BY_PREFIX` without a probe (Google, Groq) gets a
+        finding that says it was not checked.
     """
     import httpx
 
@@ -1504,6 +1514,17 @@ def key_validity_findings(
     finally:
         if own:
             http.close()
+    probed = {variable for variable, _url, _headers in KEY_PROBES.values()}
+    for provider, names in PROVIDER_KEYS_BY_PREFIX.items():
+        given = next((name for name in names if (values.get(name) or "").strip()), None)
+        if given is not None and given not in probed:
+            found.append(
+                Finding(
+                    f"{provider} key",
+                    True,
+                    f"not checked: calu has no check for {given}",
+                )
+            )
     return found
 
 

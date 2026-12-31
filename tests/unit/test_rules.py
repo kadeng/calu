@@ -1116,9 +1116,12 @@ def test_a_secret_in_an_uninitialised_submodule_is_not_skipped(tmp_path: Path) -
     assert outcome.ask and "sub/.env" in outcome.ask[0]
 
 
-def test_diffs_are_stripped_the_way_the_tool_strips_them(tmp_path: Path) -> None:
-    """D173: D172 checked every suffix of a diff path. That was slow on big diffs and wrong for
-    a nested `docs/CLAUDE.md`. Quoted names, `git apply` from stdin and heredocs were missed."""
+def test_a_diff_asks_for_a_protected_file_at_any_strip_level(tmp_path: Path) -> None:
+    """Quoted names, `git apply` from stdin and heredocs are read (D173).
+
+    Every strip level up to a limit is tried (D174), so a nested `docs/CLAUDE.md` asks like the
+    root one, on purpose. A diff of 6000 files is judged in under 3 seconds.
+    """
     import time
 
     (tmp_path / "nested.diff").write_text(
@@ -1725,9 +1728,19 @@ def test_the_container_switch_covers_the_compose_file(tmp_path: Path, command: s
         ("pdm run -g calu resolve 5", True),
         ("pdm run -p sub calu resolve 5", True),
         ("pdm run -p calu pytest", False),
+        ("memray run .venv/bin/calu resolve 5", True),
+        ("uv run memray run -o out.bin .venv/bin/calu", True),
+        ("memray run -o calu script.py", False),
+        ("memray flamegraph calu", False),
+        ("py-spy record -o p.svg -- .venv/bin/calu resolve 5", True),
+        ("py-spy top -- python src/calu", True),
+        ("py-spy record -o calu -- python script.py calu", False),
+        ("py-spy dump --pid 5", False),
     ],
 )
 def test_attached_modules_and_pdm_flags_before_calu(command: str, runs: bool) -> None:
+    """calu is found behind an attached `-m`, a program that runs scripts and the flags of a
+    launcher. A calu that is only an argument or an option's value does not count."""
     from calu.checkers.rules import runs_calu
 
     assert runs_calu(command) is runs
@@ -1778,6 +1791,79 @@ def test_a_glob_with_two_brace_groups_meets_the_read_deny_list(tmp_path: Path) -
     rules = Rules.from_texts(tmp_path, {"read-deny": r"\.pem$"})
     assert rules.evaluate(bash("rg -g '{a,k}.{py,pem}' KEY .", str(tmp_path))).ask
     assert not rules.evaluate(bash("rg -g '{a,k}.{py,js}' KEY .", str(tmp_path))).ask
+
+
+@pytest.mark.parametrize(
+    ("path", "glob", "asks"),
+    [
+        ("secrets", "secrets/*.key", True),
+        ("secrets", "/secrets/*.key", True),
+        ("secrets", "secrets/**/*.key", True),
+        ("secrets", "**/secrets/*.key", True),
+        ("secrets/deep", "secrets/*/*.key", True),
+        ("secrets/deep", "secrets/**/deep/*.key", True),
+        ("secrets", "secrets/*.txt", False),
+        ("secrets", "other/*.key", False),
+        (".", "secrets/*.key", True),
+        (".", "/.env", True),
+        (".", r"\.env", True),
+        (".", r"\*.env", False),  # the name begins with a star
+        (".", "/env", False),
+    ],
+)
+def test_a_glob_with_a_path_or_an_escape_meets_the_read_deny_list(
+    tmp_path: Path, path: str, glob: str, asks: bool
+) -> None:
+    """rg matches a glob with "/" from its working directory, which can be above the searched
+    one, and it knows a leading "/" and backslash escapes. Holds for the Grep tool, which an
+    allow rule would let run without a checker, and for `rg`."""
+    (tmp_path / "secrets" / "deep").mkdir(parents=True)
+    for name in (".env", "secrets/prod.key", "secrets/deep/old.key", "secrets/a.txt"):
+        (tmp_path / name).write_text("KEY\n", encoding="utf-8")
+    rules = Rules.from_texts(tmp_path, {"read-allow": ".*", "read-deny": "(^|/)\\.env$\n\\.key$"})
+    outcome = rules.evaluate(_grep(tmp_path, path=path, glob=glob))
+    assert (bool(outcome.ask), outcome.allowed) == (asks, not asks)
+    command = f"rg --hidden -g '{glob}' KEY {path}"
+    assert bool(rules.evaluate(bash(command, str(tmp_path))).ask) is asks
+
+
+def test_a_glob_does_not_start_above_the_project(tmp_path: Path) -> None:
+    """In a project below a directory `src`, the glob `src/**` means the project's own `src`.
+    A protected file beside that does not make the search ask, and one in it does."""
+    project = tmp_path / "src" / "project"
+    for name in ("src/a.py", "other/prod.key"):
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
+        (project / name).write_text("KEY\n", encoding="utf-8")
+    rules = Rules.from_texts(project, {"read-deny": "\\.key$"})
+    grep = _grep(project, path=".", glob="src/**")
+    rg = bash("rg -g 'src/**' KEY .", str(project))
+    assert not rules.evaluate(grep).ask and not rules.evaluate(rg).ask
+    (project / "src" / "own.key").write_text("KEY\n", encoding="utf-8")
+    assert rules.evaluate(grep).ask and rules.evaluate(rg).ask
+
+
+@pytest.mark.parametrize(
+    ("command", "asks"),
+    [
+        ("rg -U KEY .", False),  # --multiline
+        ("rg -nU KEY .", False),
+        ("rg --no-ignore KEY .", True),
+        ("ag -U KEY .", True),  # --skip-vcs-ignores
+        ("ag -nU KEY .", True),
+        ("ag KEY .", False),
+    ],
+)
+def test_only_ag_reads_ignored_files_with_a_capital_u(
+    tmp_path: Path, command: str, asks: bool
+) -> None:
+    """`-U` makes ag read what git ignores, also inside combined options; in rg it does not.
+
+    Runs `git init` in a temporary directory."""
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".gitignore").write_text("k.pem\n", encoding="utf-8")
+    (tmp_path / "k.pem").write_text("KEY\n", encoding="utf-8")
+    rules = Rules.from_texts(tmp_path, {"read-deny": r"\.pem$"})
+    assert bool(rules.evaluate(bash(command, str(tmp_path))).ask) is asks
 
 
 @pytest.mark.parametrize(("path", "expected"), [(".env", "deny"), ("notes.txt", None)])

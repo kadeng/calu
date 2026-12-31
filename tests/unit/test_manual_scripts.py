@@ -1,4 +1,4 @@
-"""What the scripts below `scripts/` do, without a build, a container, a key or a paid model.
+"""What the scripts below `scripts/` do, without a container, a key or a paid model.
 
 A Python script is loaded from its file, and the models it asks are played. A shell script runs
 in bash below the test's directory, with a stand-in for `jq` and the machine's own `git` and
@@ -24,6 +24,8 @@ from pydantic_ai.usage import RequestUsage
 
 from calu.defaults.instructions import compose_instructions
 from calu.evals.cases import EvalCase
+from tests.unit.scenarios import copy_scenario
+from tests.unit.test_codalu_real import BINARY
 
 SCRIPTS = Path(__file__).parents[2] / "scripts"
 
@@ -219,6 +221,37 @@ def test_a_late_answer_does_not_end_the_reading_of_a_peer(
         return answers
 
     assert asyncio.run(talk()) == ["one", "two"]
+
+
+# ---------------------------------------------------------------------- sweep_against_trace.py
+
+
+def test_the_sweep_is_told_the_file_that_defines_the_unit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """In the scenario `unknown_sites` every place that may use `Store.save` is in another file
+    than its definition. The request names the file of the definition. codalu is the real
+    program (skipped when it was not built), and the model is played and dismisses nothing."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario("codalu/unknown_sites", tmp_path)
+    script = load("manual/sweep_against_trace.py")
+    requests: list[str] = []
+
+    def keep(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Record the request and dismiss no place."""
+        requests.append(str(messages[-1]))
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"dismiss": []})])
+
+    monkeypatch.setattr(script, "ROOT", tmp_path)
+    monkeypatch.setattr(script, "ANALYSIS", ["src/shop"])
+    monkeypatch.setattr(script, "resolve_model", lambda name: FunctionModel(keep))
+    observed = {"shop.store.Store.save": {("src/shop/jobs.py", 8)}}
+    (row,) = asyncio.run(asyncio.wait_for(script.swept(observed, "played", None), 60))
+    assert (row["asked"], row["dismissed"], row["problem"]) == (6, 0, "")
+    (request,) = requests
+    assert "`shop.store.Store.save`, defined in `src/shop/store.py`" in request
+    assert "1 unit(s) have an observed call" in capsys.readouterr().out
 
 
 # -------------------------------------------------------------------------------- worktrees.sh

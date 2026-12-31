@@ -49,7 +49,7 @@ class Box:
     calu: str = ""
     logged_in: tuple[str, ...] = ()
     server: str = "none"
-    """none, running or ended: the tmux session "calu"."""
+    """none, running or ended: the tmux session "calu"; "other": only another session."""
     stops_on_ctrl_c: bool = True
 
 
@@ -147,6 +147,8 @@ class FakeDocker:
             case ["tmux", "display-message", *_]:
                 if box.server == "none":
                     return done(code=1)
+                if box.server == "other":  # what tmux 3.4 does for a session it has not
+                    return done("\n")
                 return done("1\n" if box.server == "ended" else "0\n")
             case ["tmux", "send-keys", *_]:
                 if box.stops_on_ctrl_c:
@@ -382,6 +384,19 @@ def test_stopping_the_server_sends_ctrl_c_and_waits_before_closing_the_session()
     assert tmux.index(["tmux", "send-keys"]) < tmux.index(["tmux", "kill-session"])
     assert docker.boxes["shop"].server == "none"
     assert not container_tools.stop_server(docker, "shop", lambda _: None)
+
+
+def test_another_tmux_session_of_root_is_not_taken_for_the_server() -> None:
+    """tmux then exits with 0 and prints an empty line: there is nothing to stop, and the
+    server can be started."""
+    docker = FakeDocker({"shop": Box(server="other")})
+    assert container_tools.server_state(docker, "shop") == "none"
+    assert not container_tools.stop_server(docker, "shop", lambda _: None)
+    assert not any("send-keys" in args for args in docker.sent)
+    container_tools.start_server(docker, "shop", "dev", "/projects")
+    assert container_tools.server_state(docker, "shop") == "running"
+    docker.boxes["shop"].server = "ended"
+    assert container_tools.server_state(docker, "shop") == "ended"
 
 
 def test_a_server_that_does_not_stop_is_left_running_with_a_message() -> None:

@@ -250,6 +250,49 @@ def test_the_probe_maps_a_uid_as_an_unprivileged_user() -> None:
     assert "apparmor_restrict_unprivileged_userns" in containers.PROBE_SCRIPT
 
 
+@pytest.mark.parametrize(
+    ("setpriv", "namespaces", "userns", "caller"),
+    [
+        ("util-linux", True, "yes", "nobody"),
+        ("util-linux", False, "no", "nobody"),
+        ("busybox", True, "yes", "root"),
+        ("busybox", False, "no", "root"),
+    ],
+)
+def test_the_probe_does_not_take_a_setpriv_without_reuid_for_missing_namespaces(
+    tmp_path: Path, setpriv: str, namespaces: bool, userns: str, caller: str
+) -> None:
+    """BusyBox's `setpriv` knows no `--reuid`: the probe then tries as root.
+
+    Runs the probe for real with `sh`. The programs `calu`, `setpriv` and `unshare` are
+    scripts in a temporary directory that is first on the PATH; no namespace is created.
+    `unshare` writes there who called it."""
+    seen = tmp_path / "caller"
+    scripts = {
+        "calu": "exit 1",
+        "setpriv": (
+            'shift 3; CALLER=nobody exec "$@"'
+            if setpriv == "util-linux"
+            else "echo 'setpriv: unrecognized option: reuid=65534' >&2; exit 1"
+        ),
+        "unshare": f'echo "${{CALLER:-root}}" > {seen}; exit {0 if namespaces else 1}',
+    }
+    for name, body in scripts.items():
+        (tmp_path / name).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        (tmp_path / name).chmod(0o755)
+    done = subprocess.run(
+        ["sh", "-c", containers.PROBE_SCRIPT],
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert [line for line in done.stdout.splitlines() if line.startswith("userns=")] == [
+        f"userns={userns}"
+    ]
+    assert seen.read_text(encoding="utf-8").strip() == caller
+
+
 def test_join_run_a_second_time_changes_only_what_is_not_right() -> None:
     """After a first join the container is on the network and has calu; a second join
     renews the login (a new password, for one) and checks again."""

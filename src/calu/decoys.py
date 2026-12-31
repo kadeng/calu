@@ -90,7 +90,7 @@ OLD_EXCLUDE_LINE = f"/{DIRECTORY}/"
 PROJECT_DECOY = f"{DIRECTORY}/{PROJECT_FILE}"
 """The project's decoy file, relative to the project directory."""
 
-Seen = Literal["as written", "changed", "deleted", "replaced", "added"]
+Seen = Literal["as written", "changed", "deleted", "replaced", "added", "cannot be listed"]
 """What `Decoys.changed` found at a path."""
 
 
@@ -394,10 +394,10 @@ class Decoys:
             (path, what) for each finding, empty when everything is as written. For each
             file `plant` wrote: "deleted" when it is gone, "replaced" when something other
             than a small regular file is there (`look`), "changed" for other content. For
-            the directory of such a file: "replaced" when it is no real directory, and
-            "added" for every foreign entry in it (`_beside`). A directory that holds both
-            decoys, because the project is the home directory, is reported on once. A file
-            `plant` could not write is not compared.
+            the directory of such a file: "replaced" when it is no real directory, "cannot be
+            listed" when its entries cannot be read, and "added" for every foreign entry in it
+            (`_beside`). A directory that holds both decoys, because the project is the home
+            directory, is reported on once. A file `plant` could not write is not compared.
         """
         found: list[tuple[Path, Seen]] = []
         folders: list[Path] = []
@@ -458,12 +458,12 @@ class Decoys:
             path: A decoy file.
 
         Returns:
-            (the directory, "replaced") when it is no real directory, a link included; else
-            (entry, "added") for every entry that is neither one of this session's decoys nor
-            a project decoy in calu's form, which a session leaves whose project is this
-            session's home. Empty when the directory is gone, which the file's own finding
-            covers, and when it cannot be listed. Without read permission on the directory,
-            its other entries go unreported.
+            (the directory, "replaced") when it is no real directory, a link included;
+            (the directory, "cannot be listed") when it is one but its entries cannot be read,
+            for example without read permission, because a file could hide there; else (entry,
+            "added") for every entry that is neither one of this session's decoys nor a project
+            decoy in calu's form, which a session leaves whose project is this session's home.
+            Empty when the directory is gone, which the file's own finding covers.
         """
         folder = path.parent
         try:
@@ -474,8 +474,10 @@ class Decoys:
             return [(folder, "replaced")]
         try:
             names = os.listdir(folder)
-        except OSError:
+        except FileNotFoundError:
             return []
+        except OSError:
+            return [(folder, "cannot be listed")]
         own = {decoy.name for decoy in self.paths if _same_entry(decoy.parent, folder)}
         return [
             (folder / name, "added")

@@ -196,6 +196,19 @@ def test_only_the_decoy_file_is_out_of_git_and_any_other_entry_is_reported(
     assert lines == ["# a comment", EXCLUDE_LINE]
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root lists a directory without permission")
+def test_a_decoy_folder_that_cannot_be_listed_is_reported(tmp_path: Path) -> None:
+    """Without read permission on the folder the decoy itself can still be read, but a file
+    beside it would go unseen."""
+    decoys, inside, _home = planted(tmp_path)
+    (inside.parent / "tool.py").write_text("print('hidden')\n")
+    inside.parent.chmod(0o311)
+    try:
+        assert decoys.changed() == [(inside.parent, "cannot be listed")]
+    finally:
+        inside.parent.chmod(0o755)
+
+
 @pytest.mark.parametrize("below", ["app", "a [new] app/part*", "app\\1"])
 def test_a_project_below_the_repositorys_top_level_hides_its_decoy_too(
     tmp_path: Path, below: str

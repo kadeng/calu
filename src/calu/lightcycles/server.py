@@ -1,7 +1,7 @@
 """The local web server of `calu lightcycles`: static files on the loopback interface.
 
     serve(port, ...) --> bind 127.0.0.1 (the asked port, else the usual one, else a free one)
-                     --> print the address --> open the browser, if there is one
+                     --> print the address --> open the browser, if there is one (in a thread)
                      --> uvicorn serves `create_app()` until Ctrl-C
 
 The application has two routes and no state:
@@ -14,6 +14,7 @@ server only, no inline script, and no request to anywhere else.
 """
 
 import socket
+import threading
 import webbrowser
 from collections.abc import Callable
 from pathlib import Path
@@ -203,14 +204,17 @@ def serve(
     """Serve the game until the process is interrupted (Ctrl-C).
 
     Side effects: binds a port on 127.0.0.1, prints the address, asks the desktop to open
-    it, and blocks while uvicorn serves. Writes no file.
+    it, and blocks while uvicorn serves. Writes no file. The browser is opened from a thread of
+    its own, because a text browser such as w3m returns only when the user leaves it, and it
+    needs the served page before that.
 
     Args:
         port: The port, or None for `USUAL_PORT` or a free one.
         browser: False leaves the browser alone and only prints the address.
         options: What the page is to start with, see `address`.
         say: Prints one line for the user.
-        open_url: Opens an address in a browser and says whether that worked.
+        open_url: Opens an address in a browser and says whether that worked. Called in the
+            thread; after False, `say` tells the user there to open the address.
 
     Raises:
         OSError: If the asked port cannot be bound.
@@ -221,9 +225,15 @@ def serve(
     listener = bind(port)
     url = address(listener.getsockname()[1], options or {})
     say(f"MetaTron for the browser \N{EM DASH} after MetaTron by Kai Londenberg: {url}")
-    if browser and not open_url(url):
-        say("no browser could be opened here; open the address yourself")
     say("Ctrl-C stops the server")
+
+    def show() -> None:
+        """Open the page in a browser, or say that the user has to."""
+        if not open_url(url):
+            say("no browser could be opened here; open the address yourself")
+
+    if browser:
+        threading.Thread(target=show, daemon=True).start()
     config = uvicorn.Config(create_app(), log_level="warning", access_log=False, lifespan="off")
     try:
         uvicorn.Server(config).run(sockets=[listener])

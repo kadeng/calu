@@ -536,6 +536,41 @@ def test_start_through_a_relay_names_the_harness(monkeypatch: pytest.MonkeyPatch
     assert "harness" not in asked
 
 
+def test_start_through_a_relay_attaches_as_the_user_the_client_works_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`--sudo` and `--user` count with `--relay` too: they are decided before the relay is
+    asked, and the client that attaches gets the user."""
+    from calu import cli
+    from calu.launch import RunAs
+
+    ada = RunAs(uid=1000, gid=1000, home="/home/ada")
+    order: list[str] = []
+    attached: list[object] = []
+
+    async def call(address: str, token: str, method: str, params: dict, wait: float):
+        """Answer `relay.start` with a session id."""
+        order.append(method)
+        return None, {"calu_session_id": "aaaa1111"}
+
+    def client_user(args: object) -> RunAs:
+        """Record the question and answer with ada."""
+        order.append("user")
+        return ada
+
+    target = RelayTarget("ws://127.0.0.1:1", "tok")
+    monkeypatch.setattr(
+        cli, "_reach", lambda endpoint, pick: cli.Endpoint(target.address, "tok", relay=target)
+    )
+    monkeypatch.setattr(cli, "relay_call", call)
+    monkeypatch.setattr(cli, "_client_user", client_user)
+    monkeypatch.setattr(cli, "_attach", lambda *args: attached.append(args[5]))
+    given = ["start", "--relay", "ws://127.0.0.1:1", "--user", "ada", "/srv/p"]
+    cli._start_through_relay(cli.build_parser().parse_args(given), None)  # type: ignore[arg-type]
+    assert order == ["user", "relay.start"]
+    assert attached == [ada]
+
+
 def test_start_through_a_relay_refuses_a_prompt_file_it_cannot_use(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

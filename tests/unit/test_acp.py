@@ -394,6 +394,30 @@ async def test_a_tool_call_keeps_its_content_across_updates() -> None:
     await run_adapter(calu, body)
 
 
+@pytest.mark.parametrize(
+    ("named", "sent"),
+    [
+        ("src/a.py", str(WORKSPACE / "src/a.py")),
+        ("/etc/hosts (OUTSIDE THE WORKSPACE)", "/etc/hosts"),  # an edit tool's file
+        ("/etc/hosts", "/etc/hosts"),  # a file found changed after a command
+    ],
+)
+async def test_a_diff_names_its_file_by_the_absolute_path(named: str, sent: str) -> None:
+    """ACP requires an absolute path, and the session names a file of the project without it."""
+    calu = FakeCalu({"state.get": {"state": "running", "calu_session_id": "s1"}})
+
+    async def body(h: Harness) -> None:
+        await handshake(h.editor, h.calu)
+        await h.adapter.on_event("tool.use", {"tool_use_id": "t1", "name": "Edit", "input": {}})
+        await h.adapter.on_event(
+            "edit.diff", {"tool_use_id": "t1", "path": named, "before": "old", "after": "new"}
+        )
+        updates = await h.editor.wait_updates(2)
+        assert updates[1]["content"][0]["path"] == sent
+
+    await run_adapter(calu, body)
+
+
 async def test_a_denied_step_is_shown_as_a_failed_tool_call() -> None:
     calu = FakeCalu({"state.get": {"state": "running", "calu_session_id": "s1"}})
 
@@ -1432,6 +1456,49 @@ async def test_an_editor_that_attaches_to_an_escalated_session_gets_the_dialog(
             bridged = await run_bridge(run.address, run.token, tmp_path, body)
         assert bridged.code == 0
         assert [row.state for row in run.store.escalations.values()] == ["allowed"]
+
+
+async def test_a_diff_from_before_the_attach_is_sent_with_the_absolute_path(
+    tmp_path: Path,
+) -> None:
+    """`calu acp` learns the project directory only after the past events were replayed.
+
+    An edit that waits for a decision then has its diff already, and the result of the call
+    sends that diff to the editor.
+    """
+    (tmp_path / "a.py").write_text("x = 1\n")
+    change = {
+        "file_path": str(tmp_path / "a.py"),
+        "old_string": "x = 1",
+        "new_string": "x = 2  # calu:escalate",
+    }
+    async with served(tmp_path, [[{"tool": "Edit", "input": change, "result": "ok"}]]) as run:
+        from tests.unit.test_protocol_server import Events
+
+        events = Events()
+        async with connect(run.address, run.token, "the night before", events) as first:
+            await first.request("session.start", {})
+            await first.request("chat.send", {"text": "change it"})
+            asked = (await events.wait_for("escalation.request"))[0]
+            await events.wait_for("edit.diff")
+
+            async def body(b: Bridged) -> None:
+                await b.editor.call("initialize", {"protocolVersion": 1})
+                await b.editor.call("session/new", {"cwd": str(tmp_path), "mcpServers": []})
+                await first.request(
+                    "escalation.decide",
+                    {"escalation_id": asked["escalation_id"], "decision": "allow"},
+                )
+                await events.wait_for("turn.result")
+                paths: set[str] = set()
+                while not paths:
+                    sent = (await b.editor.expect("session/update"))["params"]["update"]
+                    content = sent.get("content")
+                    entries = content if isinstance(content, list) else []
+                    paths = {entry["path"] for entry in entries if entry["type"] == "diff"}
+                assert paths == {str(tmp_path / "a.py")}
+
+            await run_bridge(run.address, run.token, Path("."), body)
 
 
 async def test_the_adapter_ends_and_answers_the_prompt_when_the_session_goes_away(

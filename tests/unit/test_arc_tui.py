@@ -14,6 +14,7 @@ import pytest
 pytest.importorskip("textual")
 
 from textual.command import CommandPalette
+from textual.containers import VerticalScroll
 from textual.widgets import OptionList, RichLog, Static
 
 from calu.arc.memory import MemoryArcStore
@@ -239,6 +240,30 @@ async def test_the_app_shows_the_channel_and_sends_what_is_typed() -> None:
         assert app.query_one("#arc-channels", OptionList).option_count == 2
         assert "ARC  #ops" in str(app.query_one("#arc-title", Static).render())
         await pilot.press("ctrl+q")
+
+
+async def test_a_long_answer_is_shown_whole_and_a_very_long_one_scrolls() -> None:
+    """`/info` answers with a line per field, and `/help` with a line longer than the
+    terminal is wide. The next short answer gives the space back to the messages."""
+    store = MemoryArcStore()
+    await store.join("#dev", "backend", by="cli:kai", conversation="conv-b")
+    app = ArcApp(client_for(store), anyio.sleep_forever)
+    async with app.run_test(size=(80, 40), notifications=False) as pilot:
+        await pilot.pause()
+        shown = app.query_one("#arc-answer", VerticalScroll)
+        for line, least in (("/info backend", 10), ("/help", 2)):
+            await pilot.press(*line, "enter")
+            await pilot.pause(0.1)
+            assert shown.size.height >= least and shown.max_scroll_y == 0, line
+        await pilot.press(*"hello", "enter")
+        await pilot.pause(0.1)
+        assert shown.size.height == 1
+        await pilot.resize_terminal(80, 12)
+        await pilot.press(*"/info backend", "enter")
+        await pilot.pause(0.1)
+        assert shown.size.height == 6 and shown.max_scroll_y > 0
+        assert app.focused is app.query_one("#arc-input")
+        assert shown.region.bottom == 12, "the input line above it stays on the screen"
 
 
 async def test_a_message_is_whole_in_a_narrow_terminal_and_after_a_resize() -> None:

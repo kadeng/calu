@@ -672,6 +672,14 @@ async def test_the_relay_reaches_every_session_with_one_server_token(db_url: str
             used = await db.one("SELECT last_used_at FROM server_tokens WHERE id = %s", (token_id,))
             assert used is not None and used[0] is not None
 
+            # After a suspend of the machine the server's last heartbeat is old. A client that
+            # asks before the next one is not refused: the server runs.
+            await db.execute(
+                "UPDATE servers SET last_seen = now() - interval '2 minutes' WHERE id = %s",
+                (server.server_id,),
+            )
+            await relay_call(relay.address, token, "relay.sessions")
+
             # A revoked token is refused at once.
             assert await servers.revoke(db, token_id)
             with pytest.raises(RequestFailed):

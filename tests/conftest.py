@@ -56,7 +56,11 @@ def pytest_configure(config: pytest.Config) -> None:
     A run that selects the live tests (`-m live`) copies every variable of
     `~/.config/calu/.env` into `os.environ`, without replacing one that is set. Every other
     run removes the provider keys and `ANTHROPIC_API_KEY` from `os.environ`, so that a test
-    which reaches a real provider by mistake has no key to spend.
+    which reaches a real provider by mistake has no key to spend. Such a run also sets
+    `XDG_CONFIG_HOME` to a directory that does not exist: `calu.cli.main` loads calu's env file
+    before most commands, and a test that calls it, or a `calu` process a test starts, would
+    otherwise get the keys back. A test that needs calu's configuration directory sets the
+    variable itself.
 
     Args:
         config: The run's configuration.
@@ -66,6 +70,7 @@ def pytest_configure(config: pytest.Config) -> None:
     else:
         for name in (*PROVIDER_KEYS, "ANTHROPIC_API_KEY"):
             os.environ.pop(name, None)
+        os.environ["XDG_CONFIG_HOME"] = "/nonexistent/calu-tests/config"
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

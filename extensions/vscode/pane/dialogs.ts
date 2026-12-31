@@ -10,7 +10,9 @@
  *     notify(level, text, ...buttons)     a toast in the corner; resolves the clicked button
  *     showText(title, body)               modal with read-only text (log, context, file, diff)
  *
- * At most one modal is open; a second one waits until the first is closed. Escape cancels.
+ * At most one modal is open; a second one waits until the first is closed. Escape cancels while
+ * the focus is in the dialog, also after a click on its text. A click beside the dialog takes the
+ * focus away.
  */
 
 import type { InputOptions } from '../src/host/sessions';
@@ -41,6 +43,8 @@ function modal<T>(build: (box: HTMLElement, close: () => void) => Promise<T>): P
     const box = node('div', 'pane-dialog');
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-modal', 'true');
+    // A click on the dialog's text focuses the box, so that `onEscape` still gets the keys.
+    box.tabIndex = -1;
     backdrop.append(box);
     document.body.append(backdrop);
     const close = (): void => backdrop.remove();

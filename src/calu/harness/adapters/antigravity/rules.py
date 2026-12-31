@@ -42,7 +42,18 @@ HEAD = (
     "it, as it was when this session started. It replaces every earlier copy in this "
     "conversation.\n\n"
 )
-"""Stands before a file that calu passes on."""
+"""Stands before a file that calu passes on whole."""
+
+HEAD_CUT = (
+    "# The beginning of the project's instructions: {name}\n\n"
+    "Antigravity CLI shows you only the beginning of this file, or only its path. This is more of "
+    "it, as it was when this session started, but the end is missing. It replaces every earlier "
+    "copy in this conversation.\n\n"
+)
+"""Stands before a file that is too long to be passed on whole."""
+
+CUT = "\n\n[cut here; read the rest in {name} and in the files it includes]"
+"""Stands after the part of such a file that calu passes on."""
 
 NO_LONGER = (
     "The copy of the project's instructions that you got earlier in this conversation is out of "
@@ -84,6 +95,24 @@ def _expanded(path: Path, root: Path, depth: int = INCLUDE_DEPTH) -> str:
     return INCLUDE.sub(included, text)
 
 
+def _passed_on(name: str, text: str) -> str:
+    """Word one instruction file for the system prompt.
+
+    Args:
+        name: The file.
+        text: Its text with the includes.
+
+    Returns:
+        The text behind `HEAD`, or its first `project_docs.MAX_DOC_BYTES` bytes between
+        `HEAD_CUT` and `CUT` if it is longer.
+    """
+    data = text.encode()
+    if len(data) <= project_docs.MAX_DOC_BYTES:
+        return HEAD.format(name=name) + text.strip()
+    beginning = data[: project_docs.MAX_DOC_BYTES].decode(errors="ignore").strip()
+    return HEAD_CUT.format(name=name) + beginning + CUT.format(name=name)
+
+
 def whole_rules(workspace: Path) -> str:
     """Return the instruction files that `agy` would not show in full.
 
@@ -91,15 +120,14 @@ def whole_rules(workspace: Path) -> str:
         workspace: The project directory.
 
     Returns:
-        Each such file behind `HEAD`, up to `project_docs.MAX_DOC_BYTES`; "" if `agy` shows
-        everything.
+        Each such file behind `HEAD`. Of a file above `project_docs.MAX_DOC_BYTES` only so much,
+        between `HEAD_CUT` and `CUT`. "" if `agy` shows everything.
     """
     texts = {name: _expanded(workspace / name, workspace) for name in NAMES}
     others = [_expanded(p, workspace) for p in sorted((workspace / ".agents/rules").glob("*.md"))]
     in_all = sum(len(text.encode()) for text in (*texts.values(), *others))
     return "\n\n".join(
-        HEAD.format(name=name)
-        + text.encode()[: project_docs.MAX_DOC_BYTES].decode(errors="ignore").strip()
+        _passed_on(name, text)
         for name, text in texts.items()
         if text and (len(text.encode()) > SHOWN_BYTES or in_all > SHOWN_IN_ALL_BYTES)
     )

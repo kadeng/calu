@@ -1438,7 +1438,7 @@ async def _follow_unit_contracts(session: Session, outcome: ReviewOutcome) -> tu
     failed: set[str] = set()
     for contract in outcome.contracts:
         # `Parser::parse` and `parser.parse` name the unit `parse` of `Parser`.
-        name = ".".join(re.findall(r"[A-Za-z_$][\w$]*", contract.symbol))
+        name = ".".join(re.findall(r"(?:[^\W\d]|\$)[\w$]*", contract.symbol))
         change = ContractChange(
             contract.path, name, 0, contract.before or name, contract.now, "answer"
         )

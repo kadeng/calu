@@ -144,6 +144,31 @@ def test_install_sh_asks_nothing_with_a_source_and_warns_when_piped(tmp_path: Pa
     assert "cannot tell where it came from" in piped.stderr
 
 
+def test_a_piped_install_sh_takes_no_file_named_main_for_itself(tmp_path: Path) -> None:
+    """Inside a function bash calls a piped script `main`. A file `main` in the directory it
+    runs in, here a checkout of another project, is not the script: the default source stays."""
+    project = checkout(tmp_path, FORK).parent
+    (project / "main").write_text("a compiled program\n")
+    steps = SCRIPT.read_text()
+    for step in ("require_root", "need_tools", "get_uv", "record_source", "build_codalu"):
+        steps = steps.replace(f"\n    {step}", f"\n    : {step}")
+    for step in ("add_sandbox", "offer_harnesses", "say_next", "offer_setup"):
+        steps = steps.replace(f"\n    {step}\n", "\n")
+    steps = steps.replace("\n    install_calu\n", '\n    echo "$SOURCE $REF"\n')
+    done = subprocess.run(
+        ["bash"],
+        input=steps,
+        cwd=project,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"PATH": "/usr/bin:/bin", "HOME": "/x", "CALU_INSTALL_NONINTERACTIVE": "1"},
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == [upgrade.DEFAULT_SOURCE, "main"]
+    assert "cannot tell where it came from" in done.stderr
+
+
 @pytest.mark.parametrize(
     ("root", "own", "options", "goes_on", "says"),
     [
@@ -555,6 +580,31 @@ def test_clear_stale_commands_removes_calus_links_only(tmp_path: Path) -> None:
     refused = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=False)
     assert refused.returncode != 0
     assert "calu-claude" in refused.stderr and foreign.exists()
+
+
+@pytest.mark.parametrize("works", [True, False])
+def test_a_failed_update_as_root_keeps_the_commands(tmp_path: Path, works: bool) -> None:
+    """`install_calu` deletes calu's links before uv runs. When uv fails, the link whose
+    program is still there comes back, and the stale one does not. When uv succeeds, the links
+    are the ones uv made. A stand-in for uv plays both, and nothing needs root."""
+    root_home, root_bin = tmp_path / "root_home", tmp_path / "root_bin"
+    write_calu(root_home / "calu" / "bin", "old")
+    write_calu(root_home / "new", "new")
+    root_bin.mkdir()
+    old = root_home / "calu" / "bin" / "calu"
+    (root_bin / "calu").symlink_to(old)
+    (root_bin / "calu-claude").symlink_to(root_home / "gone" / "calu-claude")
+    uv = tmp_path / "uv"
+    installs = f'ln -s "{root_home}/new/calu" "$UV_TOOL_BIN_DIR/calu"' if works else "exit 2"
+    uv.write_text(f"#!/bin/sh\n{installs}\n")
+    uv.chmod(0o755)
+    functions = SCRIPT.read_text().replace('\nmain "$@"\n', "\n")
+    setup = [f'ROOT_HOME="{root_home}" ROOT_BIN="{root_bin}" UV="{uv}"', "SOURCE=x REF=main"]
+    body = "\n".join([functions, "is_root() { return 0; }", *setup, "install_calu"])
+    done = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=False)
+    assert done.returncode == (0 if works else 2), done.stderr
+    assert (root_bin / "calu").readlink() == (root_home / "new" / "calu" if works else old)
+    assert not (root_bin / "calu-claude").is_symlink()
 
 
 def finish_with_install_sh(

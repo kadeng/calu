@@ -20,18 +20,16 @@ def at_word(text: str, column: int) -> tuple[int, str] | None:
         column: The cursor's column in that line.
 
     Returns:
-        `(start, partial)`: the column of the last `@` before the cursor and what follows it
-        up to the cursor; text after the cursor is ignored. None if there is no such `@`, if
-        it is not at the start of the line or after a space, or if a space lies between it
-        and the cursor.
+        `(start, partial)`: the column of the `@` the word begins with and what follows it up
+        to the cursor, which may contain further `@`; text after the cursor is ignored. None
+        if the word before the cursor does not begin with `@`. Words are separated by white
+        space.
     """
-    start = text.rfind("@", 0, column)
-    if start < 0 or (start > 0 and not text[start - 1].isspace()):
-        return None
-    partial = text[start + 1 : column]
-    if any(char.isspace() for char in partial):
-        return None
-    return start, partial
+    start = column
+    while start > 0 and not text[start - 1].isspace():
+        start -= 1
+    word = text[start:column]
+    return (start, word[1:]) if word.startswith("@") else None
 
 
 def complete_path(workspace: str, partial: str, limit: int = 50) -> list[str]:

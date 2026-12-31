@@ -41,7 +41,8 @@ function readSchema() {
 
 /**
  * Remove `title` keys from property schemas, so that json-schema-to-typescript does not emit a
- * type alias per titled property (e.g. `type AgentId = string`). Model titles stay.
+ * type alias per titled property (e.g. `type AgentId = string`). Model titles stay, and so does
+ * a field that is itself named `title`.
  *
  * @param node Any JSON value of the schema; modified in place.
  * @param isModel True if `node` is a model definition (its own `title` is kept).
@@ -55,8 +56,9 @@ function stripPropertyTitles(node, isModel = false) {
   if (node === null || typeof node !== 'object') return;
   if (!isModel) delete node.title;
   for (const [key, value] of Object.entries(node)) {
-    if (key === '$defs') {
-      for (const def of Object.values(value)) stripPropertyTitles(def, true);
+    if (key === '$defs' || key === 'properties') {
+      // A map of names to schemas: its keys are names, also the key `title`.
+      for (const schema of Object.values(value)) stripPropertyTitles(schema, key === '$defs');
     } else {
       stripPropertyTitles(value);
     }

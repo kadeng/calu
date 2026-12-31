@@ -331,8 +331,9 @@ def parse_arc(arguments: str, agent: bool) -> Command:
             the message says that only a person can do that.
     """
     usage = AGENT_USAGE if agent else PERSON_USAGE
-    head, _, rest = arguments.strip().partition(" ")
-    rest = rest.strip()
+    # Split at any white space: `arc_lines` accepts a tab too, and an error below quotes `head`.
+    head, *after = arguments.strip().split(None, 1) or [""]
+    rest = after[0] if after else ""
     if head.startswith("#"):
         if not rest:
             raise ArcError(f"the message for {head} is missing: {usage}")

@@ -525,6 +525,18 @@ def test_no_hold_is_placed_on_a_session_that_holds_everything_already() -> None:
     assert hold.release(run.HOLD_ALL) is None
 
 
+def test_a_level_lowered_from_everything_during_the_streak_stands() -> None:
+    """The session held everything by a person's choice when the reloads began to fail. A
+    level the person then chooses stands for the rest of the streak, and the next streak
+    holds again."""
+    hold = run.ReloadHold()
+    assert hold.place(run.HOLD_ALL) is False
+    chosen = AutoEscalate(edits=True)
+    assert hold.place(chosen) is False, "a later failure of the same streak"
+    assert hold.release(chosen) is None
+    assert hold.place(chosen) is True, "a new streak"
+
+
 class _TakenPortServer:
     """Stands in for `SessionServer` in `_listen`: its `listen` binds a port that is taken.
 
@@ -706,18 +718,25 @@ async def test_a_missing_fork_point_is_explained_without_a_migration_number(
     quiet: bool,
 ):
     """The message gives the possible reasons. It names no migration: their numbers were given
-    out again, so a number would lead the reader to an unrelated file."""
+    out again, so a number would lead the reader to an unrelated file. The message is an error
+    line, so `calu serve` collects it (`ERRORS`) as the reason for the client that asked."""
 
     async def nothing(_db: object, _conversation: str, _turn: int) -> None:
         """Stand for a database without a fork point for the turn."""
 
     monkeypatch.setattr(run.herd, "fork_point", nothing)
     options = run.RunOptions(workspace=tmp_path, resume_id="conv-a", fork_before_turn=3)
-    assert await run._fork_point(None, options, Console(quiet)) is None  # type: ignore[arg-type]
-    printed = " ".join(capsys.readouterr().out.split())
+    collected: list[str] = []
+    token = run.ERRORS.set(collected)
+    try:
+        assert await run._fork_point(None, options, Console(quiet)) is None  # type: ignore[arg-type]
+    finally:
+        run.ERRORS.reset(token)
+    printed = " ".join(capsys.readouterr().err.split())
     assert "no fork point for turn 3 of conv-a" in printed
     assert "calu records them only for turns it saw itself" in printed
     assert "migration" not in printed
+    assert collected == [printed]
 
 
 def test_a_process_started_with_nohup_outlives_its_terminal() -> None:

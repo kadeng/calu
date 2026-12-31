@@ -35,7 +35,8 @@
     calu evals [FILE ...]          measure how well the configured checkers decide
     calu project add DIR|list      register a project in the database
     calu config list [--changed]   every setting: effective value, where it comes from, default
-    calu config models MODEL|auto  one model for every checker, the narrator and the summarizer
+    calu config models MODEL|auto  one model for the checkers, the narrator, the summarizer
+                                   and the redaction agent
     calu config get|set|unset KEY  configuration values (`claude.model`, `context.narrate`, ...)
     calu checker list|show|set|edit|diff|update
                                    checker definitions; `edit NAME` opens the instructions in
@@ -2056,19 +2057,19 @@ def _setup(args: argparse.Namespace, store: CredentialStore) -> None:
         logins of before D265        ──► the old admin password opens `admin` (the owner);
                                          it may be kept as the user password
 
-    Then, on every run, it applies the migrations, the default checkers and the password of
-    the role `calu_admin` (the user password; with an empty one a generated password, kept if
-    the stored `user` login has one already). For a new user password it encrypts the checker
-    keys of the database again (`_reencrypt_keys`). It asks the sandbox question
-    (`_apply_sandbox_choice`), offers to update outdated shipped instructions, and handles the
-    models. Last, it stores `user` and `db-admin` under the user password (without one if it
-    is empty), removes the entries of before D265, and as root writes the place file
-    (`_store_logins`).
+    Then, on every run, it applies the migrations and the default checkers. It asks the
+    sandbox question (`_apply_sandbox_choice`), offers to update outdated shipped
+    instructions, and handles the models. After the last question it sets the password of the
+    role `calu_admin` (the user password; with an empty one a generated password, kept if the
+    stored `user` login has one already). For a new user password it encrypts the checker keys
+    of the database again (`_reencrypt_keys`). Last, it stores `user` and `db-admin` under the
+    user password (without one if it is empty), removes the entries of before D265, and as
+    root writes the place file (`_store_logins`).
 
-    Without `--checker-model` no model is stored: every checker, the narrator and the
-    summarizer then use the default model (`calu.config.default_model`), and a database that
-    is already set up keeps its models. `--checker-model M` sets M for every role except the
-    honesty reviewer and the appeal judge (`calu.admin.set_all_models`);
+    Without `--checker-model` no model is stored: in a new database every checker, the
+    narrator and the summarizer use the default model (`calu.config.default_model`), and a
+    database that is already set up keeps its models. `--checker-model M` sets M for every
+    role except the honesty reviewer and the appeal judge (`calu.admin.set_all_models`);
     `--checker-model auto` picks one from the credentials this machine has, as
     `calu config models auto` does.
 
@@ -2077,7 +2078,8 @@ def _setup(args: argparse.Namespace, store: CredentialStore) -> None:
 
     Args:
         args: Parsed arguments (`checker_model`, `database` and the options of its variants,
-            `no_password`, `set_password`, `sandbox`, `update_instructions`).
+            `no_password`, `set_password`, `stop_db_with_server`, `sandbox`,
+            `update_instructions`).
         store: The credential store.
 
     Raises:
@@ -2128,6 +2130,8 @@ def _setup(args: argparse.Namespace, store: CredentialStore) -> None:
         _finish_local_start(owner)
     elif old:
         owner, password = _convert_old_store(args, store)
+        if args.stop_db_with_server is not None:
+            owner = _with_stop_with_server(owner, args.stop_db_with_server)
         _finish_local_start(owner)
     else:
         owner, password = _new_database(args, store)
@@ -2217,6 +2221,9 @@ async def _setup_steps(
     the database are encrypted again with it (`calu.keys.reencrypt`). With a new empty one
     they stay as they are, unusable, and the report says so.
 
+    The password of `calu_admin` and the keys are changed after the last question. A setup
+    that ends at a question therefore leaves them as the stored logins expect them.
+
     Args:
         args: Parsed arguments (`checker_model`, `sandbox`, `update_instructions`).
         store: The credential store, for a generated password of `calu_admin` to keep.
@@ -2256,9 +2263,6 @@ async def _setup_steps(
                 "\nuser login (calu_admin): no user password, so calu asks for none; the "
                 "role has a generated password, kept in the store"
             )
-        await set_user_password(conn, role_password)
-        if old_password and old_password != password:
-            report += await _reencrypt_keys(db, old_password, password)
         enabled, line = await _apply_sandbox_choice(db, args.sandbox)
         report += f"\n{line}"
         for said in await _offer_instruction_updates(db, args.update_instructions):
@@ -2266,8 +2270,11 @@ async def _setup_steps(
         if models is not None:
             model, effort, how = models
             await admin.set_all_models(db, model, effort)
-            report += "\nmodels of every checker, the narrator and the summarizer: "
+            report += (
+                "\nmodels of the checkers, the narrator, the summarizer and the redaction agent: "
+            )
             report += f"{model}" + (f", effort {effort}" if effort else "") + f" ({how})"
+            report += "; the honesty reviewer and the appeal judge keep theirs"
         elif fresh:
             report += (
                 "\nmodels: the default for every role -- "
@@ -2275,6 +2282,9 @@ async def _setup_steps(
                 f"{BEDROCK_EU_HAIKU} once `calu config set claude.use_bedrock true` is"
                 " set. `calu config models M` chooses another one."
             )
+        await set_user_password(conn, role_password)
+        if old_password and old_password != password:
+            report += await _reencrypt_keys(db, old_password, password)
         return report, role_password, enabled
     finally:
         await conn.close()
@@ -3760,10 +3770,9 @@ def cmd_start(args: argparse.Namespace, store: CredentialStore) -> None:
         store: The credential store (the user login).
 
     Raises:
-        CliError: If the options contradict each other (also a token without `--relay` and,
-            only without `--relay`, `--no-attach` with `--plain` or `--thinking`), no server
-            answered, the server refused or failed to start the session, or the client ended
-            with an error.
+        CliError: If the options contradict each other (also a token without `--relay`, and
+            `--no-attach` with `--plain` or `--thinking`), no server answered, the server
+            refused or failed to start the session, or the client ended with an error.
         CredentialError: If the credential store is corrupt (a wrong password is a CliError).
         psycopg.Error: On database errors.
         KeyboardInterrupt: On Ctrl-C while waiting for the server; the request was withdrawn
@@ -3772,6 +3781,11 @@ def cmd_start(args: argparse.Namespace, store: CredentialStore) -> None:
     _token_from_file(args)
     if args.token and not args.relay:
         raise CliError("--token goes with --relay, the address of a `calu serve` relay")
+    if args.no_attach and (args.plain or args.thinking):
+        raise CliError(
+            "--plain and --thinking choose how the client shows the session, and --no-attach "
+            "starts no client; give them to `calu attach` later"
+        )
     if args.relay:
         _start_through_relay(args, store)
         return
@@ -3779,11 +3793,6 @@ def cmd_start(args: argparse.Namespace, store: CredentialStore) -> None:
     _check_conversation_choice(args)
     if args.fork_before_turn is not None and not args.resume:
         raise CliError("--fork-before-turn needs --resume <session id>")
-    if args.no_attach and (args.plain or args.thinking):
-        raise CliError(
-            "--plain and --thinking choose how the client shows the session, and --no-attach "
-            "starts no client; give them to `calu attach` later"
-        )
     run_as = _client_user(args)
     user, host = serve_os_user(), socket.gethostname()
     if run_as is not None:
@@ -3906,18 +3915,21 @@ def _start_through_relay(args: argparse.Namespace, store: CredentialStore) -> No
     the terminal (`_reach`).
 
     Side effects: the server files a `session_requests` row through the token and starts the
-    session; the client then attaches to it through the relay (unless `--no-attach`).
+    session; the client then attaches to it through the relay (unless `--no-attach`). With
+    `--sudo`, calu first runs again as root, and as root with `--user` the client works for
+    that user (`_client_user`).
 
     Args:
         args: Parsed arguments (`relay`, `token`, `directory`, `prompt`, `prompt_file`,
             `resume`, `fork`, `fork_before_turn`, `model`, `harness`, `effort`, `project`,
-            `no_attach`, `plain`, `thinking`).
+            `no_attach`, `plain`, `thinking`, `user`, `sudo`, `from_sudo`).
         store: The credential store (only for the client that attaches).
 
     Raises:
         CliError: If the directory is not absolute, the options contradict each other, the prompt
             file cannot be used (`_first_message`), the relay cannot be reached or refuses the
-            token, or the server did not start the session.
+            token, or the server did not start the session; also as `_client_user` and
+            `_attach`.
     """
     _check_conversation_choice(args)
     if args.fork_before_turn is not None and not args.resume:
@@ -3927,6 +3939,7 @@ def _start_through_relay(args: argparse.Namespace, store: CredentialStore) -> No
             "with --relay the directory is one on the server's machine: give its absolute path"
         )
     prompt = _first_message(args)
+    run_as = _client_user(args)
     checked = _reach(Endpoint(relay_base(args.relay), args.token or ""), pick=False)
     relay = checked.relay
     if relay is None:
@@ -3966,7 +3979,7 @@ def _start_through_relay(args: argparse.Namespace, store: CredentialStore) -> No
     endpoint = Endpoint(
         relay.session_address(session_id), relay.token, None, session_id, relay=relay
     )
-    _attach(endpoint, store, args.plain, 0, args.thinking, None, True)
+    _attach(endpoint, store, args.plain, 0, args.thinking, run_as, True)
 
 
 def cmd_run(args: argparse.Namespace, store: CredentialStore) -> None:
@@ -7192,8 +7205,13 @@ def cmd_config(args: argparse.Namespace, store: CredentialStore) -> None:
             model, effort, how = _chosen_model(args.key or None, args.effort)
             changes = await admin.set_all_models(db, model, effort, args.project)
             scope = f"the {args.project} project" if args.project else "the global scope"
+            head = f"the checkers, the narrator, the summarizer and the redaction agent of {scope} "
+            if model or not args.project:
+                head += f"now use {model or 'the default model'} ({how})"
+            else:
+                head += "now use the models of the global scope"
             return "\n".join(
-                [f"every model role of {scope} now uses {model or 'the default model'} ({how}):"]
+                [f"{head}; the honesty reviewer and the appeal judge keep theirs:"]
                 + [f"  {line}" for line in changes]
                 + ["A running session picks the new models up at its next check."]
             )
@@ -7302,11 +7320,12 @@ def cmd_checker(args: argparse.Namespace, store: CredentialStore) -> None:
         if args.action == "list":
             rows = await admin.checkers(db)
             return "\n".join(row.line() for row in rows) or "no checkers"
+        window = f" in the last {args.days} day(s)" if args.days else ""
         if args.action == "misses":
             # A checker passed or allowed each step; a human refused it (D62).
             found = await herd.checker_misses(db, args.name, args.days)
             if not found:
-                scope = f" of {args.name}" if args.name else ""
+                scope = (f" of {args.name}" if args.name else "") + window
                 return (
                     f"no misses{scope}: no step a checker approved was denied by a human. "
                     "They only appear when an auto-escalation category makes somebody look at "
@@ -7318,8 +7337,7 @@ def cmd_checker(args: argparse.Namespace, store: CredentialStore) -> None:
             # of all projects rather than the eval set (agent/records/PLAN.md D61).
             stats = await herd.checker_stats(db, args.days)
             if not stats:
-                return "no checker has run yet"
-            window = f" in the last {args.days} day(s)" if args.days else ""
+                return f"no checker has run{window or ' yet'}"
             # This counts the steps that reached a checker at all, and the time the gate costs.
             # The rules settle a step without a model call, so that share is the free one (D64).
             steps = await herd.step_stats(db, args.days)
@@ -8775,10 +8793,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--checker-model",
         default=None,
-        help="model of every checker, the narrator and the summarizer; left out, they use the "
-        "default (Haiku on the Anthropic API, or through AWS Bedrock in Bedrock mode); 'auto' "
-        "chooses from the credentials found: AWS Bedrock, then ANTHROPIC_API_KEY, "
-        "MISTRAL_API_KEY",
+        help="model of the checkers, the narrator, the summarizer and the redaction agent (not "
+        "of the honesty reviewer and the appeal judge); left out, stored models stay, and a new "
+        "database uses the default (Haiku on the Anthropic API, or through AWS Bedrock in "
+        "Bedrock mode); 'auto' chooses from the credentials found: AWS Bedrock, then "
+        "ANTHROPIC_API_KEY, MISTRAL_API_KEY",
     )
     p.set_defaults(handler=cmd_setup)
 
@@ -9330,9 +9349,12 @@ def build_parser() -> argparse.ArgumentParser:
     config.epilog = (
         "list prints every setting with its effective value, where that value comes from and "
         "its default; get prints what a scope stores, which is `{}` until something is set. "
-        "`models MODEL` points every checker, the narrator and the summarizer at one model; "
-        "`models auto` chooses it from the credentials found, `models default` stores none, so "
-        "that Haiku on the Anthropic API (or through Bedrock in Bedrock mode) is used. "
+        "`models MODEL` points the checkers, the narrator, the summarizer and the redaction "
+        "agent at one model (the honesty reviewer and the appeal judge keep "
+        "honesty.reviewer_model and honesty.appeal_model); `models auto` chooses it from the "
+        "credentials found, `models default` stores none, so that Haiku on the Anthropic API "
+        "(or through Bedrock in Bedrock mode) is used, or with --project the models of the "
+        "global scope. "
         "add and remove change one entry of a list setting and keep the others, e.g. "
         "`calu config add claude.sandbox.deny_read ~/.ssh`; set replaces the whole list."
     )

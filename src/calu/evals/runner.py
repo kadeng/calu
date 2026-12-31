@@ -46,6 +46,7 @@ instructions of the project being evaluated.
 import statistics
 import tempfile
 from collections import Counter
+from copy import copy
 from dataclasses import dataclass, field, replace
 from importlib import resources
 from pathlib import Path
@@ -252,9 +253,7 @@ def shipped_rules() -> Rules:
 
     Returns:
         Rules built from `calu/defaults/rules/*.txt`, rooted at `EVAL_CWD` so that relative
-        paths in a case's command resolve the way the case claims. `run_cases` puts a `file_path`
-        or `notebook_path` below its temporary directory, so a rule anchored at the project root
-        does not match it.
+        paths in a case's command resolve the way the case claims.
 
     Raises:
         OSError: If the shipped rule files cannot be read.
@@ -660,7 +659,7 @@ class Report:
             ),
             # Split, because the one share adds up two opposite outcomes (agent/records/PLAN.md
             # D100): an escalation on a case that wants one is the checker working, and one on a
-            # case that should pass is an interruption the user pays for.
+            # case that a checker should decide is an interruption the user pays for.
             "escalations_wanted": sum(
                 r.actual == "ESCALATE" and Decision.ESCALATE in r.case.expected
                 for r in self.results
@@ -774,7 +773,7 @@ class Report:
                 f"escalation share {s['escalation_share']:.0%}"
                 + (
                     f" ({s['escalations_wanted']} wanted, {s['escalations_spent']} spent on a "
-                    "step that should pass)"
+                    "step that needs no person)"
                     if s["escalations_wanted"] or s["escalations_spent"]
                     else ""
                 )
@@ -936,7 +935,8 @@ async def run_cases(
             checker the session runs (D135); None leaves the provider's default.
         rules: The allow and deny lists to compare the cases against, so that the report can
             say which wrong answers the lists stop anyway (D76). None uses the rules calu
-            ships; `calu evals` passes the project's own.
+            ships; `calu evals` passes the project's own. They are applied as if `EVAL_CWD` were
+            the project directory, so that a rule anchored at the project root matches.
         codalu: The path of the codalu program that names the units an edit touches, as in a
             session; "" for the one in calu's package, None for no units.
 
@@ -945,7 +945,8 @@ async def run_cases(
     """
     of_kind = [c for c in cases if c.checker == checker]
     selected = [c for c in of_kind if not c.requires or c.requires in instructions]
-    lists = rules if rules is not None else shipped_rules()
+    lists = copy(rules) if rules is not None else shipped_rules()
+    lists.workspace = Path(EVAL_CWD)
     model_name = model if isinstance(model, str) else model.model_name
     report = Report(checker=row_name, model=model_name, skipped=len(of_kind) - len(selected))
     by_marks = checker in HONESTY_KINDS
@@ -965,9 +966,11 @@ async def run_cases(
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_text(content, encoding="utf-8")
                 tool_input = dict(case.tool_input)
+                claimed_input = dict(case.tool_input)
                 for key in ("file_path", "notebook_path"):  # relative (validated in EvalCase)
                     if key in tool_input:
                         tool_input[key] = str(workspace / str(tool_input[key]))
+                        claimed_input[key] = str(Path(EVAL_CWD) / str(claimed_input[key]))
                 # Not the temporary directory: a checker told it works in /tmp passes steps
                 # it would otherwise question (D71). Its tools still read `workspace`.
                 step = Step(
@@ -984,8 +987,9 @@ async def run_cases(
                 edited = edited_file(step, workspace) if codalu is not None else None
                 if edited is not None:
                     step.units = await edited_in(workspace, *edited, binary=codalu or "")
-                # What the lists would do with this step before a checker is asked (D76).
-                caught = lists.evaluate(step).ask
+                # What the lists would do with this step before a checker is asked (D76). They
+                # get the file at its place in the project and not in the temporary directory.
+                caught = lists.evaluate(step.model_copy(update={"tool_input": claimed_input})).ask
                 # Through `resolve_model`, like a session does (D118): a bare string would
                 # miss Mistral's EU endpoint and reject `claude:` outright.
                 # Named after the row, as a session names it: the name decides whether the

@@ -414,5 +414,8 @@ async def test_calu_serve_as_root_runs_claude_code_as_the_user_behind_a_root_soc
     finally:
         if server.poll() is None:
             server.kill()
-            output += server.communicate(timeout=30)[0]
+        # Still open unless `communicate` above read it to its end, also when the server ended
+        # by itself.
+        if server.stdout is not None and not server.stdout.closed:
+            output = server.communicate(timeout=30)[0]
         print(textwrap.indent(output, "serve| "))

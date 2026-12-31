@@ -1036,8 +1036,9 @@ class Controller(
      * End the wish for a connection with a failure only the user can fix, and show it ([askUser],
      * which notifies the user if the app is not visible). It clears [AppState.loaded], so the
      * connection screen comes back in place of the tabs. The next connection may be to another
-     * server, so it closes the open step and gives up all that [forgetAll] names: the connection,
-     * the chat, the web interface, the terminal, the password in memory and the unsent texts.
+     * server, so it closes the open step and the history view, and gives up all that [forgetAll]
+     * names: the connection, the chat, the web interface, the terminal, the password in memory and
+     * the unsent texts.
      *
      * @param message Why, for the user.
      */
@@ -1046,7 +1047,9 @@ class Controller(
         forgetAll()
         askUser(Link.Failed(message, retrying = false))
         resumed = false
-        current.update { it.copy(loaded = false, tab = Tab.WAITING, step = null, chat = null) }
+        current.update {
+            it.copy(loaded = false, tab = Tab.WAITING, step = null, history = null, chat = null)
+        }
     }
 
     /**

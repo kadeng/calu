@@ -739,7 +739,7 @@ class Rules:
         """
         glob = call.read.only_files if call.read is not None else None
         globs = [glob] if glob else []
-        listed = searched_files(directory, globs)
+        listed = searched_files(directory, globs, root=self.workspace)
         denied = self._read_denied_among(
             listed.files, decoys=self._aims_at_decoys(directory, globs)
         )
@@ -872,6 +872,7 @@ class Rules:
                 hidden=spec.hidden,
                 ignore_case=spec.ignore_case,
                 named_ignored=spec.named_ignored,
+                root=self.workspace,
             )
             globs = [g.lower() for g in spec.globs] if spec.ignore_case else spec.globs
             aims = not used.left_out and self._aims_at_decoys(directory, globs)
@@ -1373,9 +1374,7 @@ def runs_calu(command: str) -> bool:
       `calu.<module>`, or whose `-m` names another module that runs calu
       (`python -m coverage run -m calu`, `python -m pdb src/calu`; `_python_module_calu`);
     - or it is a program that runs modules (`MODULE_RUNNERS`) and it runs calu
-      (`coverage run -m calu`, `coverage run .venv/bin/calu`; `_module_runs_calu`). For
-      `py-spy` and `memray`, which are not in `SCRIPT_RUNNERS`, only `-m calu` is recognised,
-      not a calu script;
+      (`coverage run -m calu`, `coverage run .venv/bin/calu`; `_module_runs_calu`);
     - or it is a launcher (`LAUNCHERS`): its leading words are read until the run verb (`run`,
       `exec`, `x`, `tool run`; none for `uvx` and `pipx run`). A known non-running
       subcommand (`NON_RUN_SUBCOMMANDS`: `uv add`, `uv pip`, `poetry install`) ends the check.
@@ -1479,8 +1478,9 @@ def _module_runs_calu(module: str, arguments: list[str]) -> bool:
         True if `module` is calu or `calu.<module>`, if `-m calu` appears among `arguments`, or
         if `module` runs a script or a module (`SCRIPT_RUNNERS`, `runpy`) and that is calu: a
         script with the base name `calu` (`python -m pdb src/calu`), or a module for which this
-        function returns True. False for a calu among the arguments of any other module
-        (`python -m pytest tests/calu`) or of the script that is run.
+        function returns True. For py-spy, which runs a command line, `runs_calu` decides about
+        that (`py-spy top -- python src/calu`). False for a calu among the arguments of any other
+        module (`python -m pytest tests/calu`) or of the script that is run.
     """
     if re.fullmatch(r"calu(\.\w+)*", module) or _mentions_module_calu(arguments):
         return True
@@ -1488,8 +1488,8 @@ def _module_runs_calu(module: str, arguments: list[str]) -> bool:
         return bool(arguments) and _module_runs_calu(arguments[0], arguments[1:])
     if module not in SCRIPT_RUNNERS:
         return False
-    if module == "coverage":
-        if arguments[:1] != ["run"]:
+    if module in RUN_SUBCOMMANDS:
+        if not arguments or arguments[0] not in RUN_SUBCOMMANDS[module]:
             return False  # `coverage report` and the like run nothing
         arguments = arguments[1:]
     skip = names_module = False
@@ -1504,6 +1504,8 @@ def _module_runs_calu(module: str, arguments: list[str]) -> bool:
             # A flag of cProfile and coverage (`-pm`): the module can follow further options.
             names_module = names_module or bool(re.fullmatch(r"-[A-Za-z]*m|--module", word))
             continue
+        if module == "py-spy":
+            return runs_calu(shlex.join(arguments[index:]))
         return _is_calu_script(word) or (
             names_module and _module_runs_calu(word, arguments[index + 1 :])
         )
@@ -1587,6 +1589,13 @@ def _python_module_calu(rest: list[str]) -> bool:
 MODULE_RUNNERS = frozenset({"coverage", "ipython", "pdb", "cProfile", "py-spy", "memray"})
 """Programs that run a Python module given with `-m` (D175)."""
 
+RUN_SUBCOMMANDS: dict[str, frozenset[str]] = {
+    "coverage": frozenset({"run"}),
+    "memray": frozenset({"run"}),
+    "py-spy": frozenset({"record", "top"}),
+}
+"""The programs of `SCRIPT_RUNNERS` that run something only with one of these subcommands."""
+
 _PROFILE_OPTIONS = frozenset({"-o", "--outfile", "-s", "--sort"})
 _IPYTHON_OPTIONS = frozenset({"-c", "--profile", "--profile-dir", "--ipython-dir", "--ext"})
 
@@ -1601,9 +1610,14 @@ SCRIPT_RUNNERS: dict[str, frozenset[str]] = {
     ),
     "ipython": _IPYTHON_OPTIONS,
     "IPython": _IPYTHON_OPTIONS,
+    "memray": frozenset({"-o", "--output", "-p", "--live-port"}),
+    "py-spy": frozenset(
+        {"-o", "--output", "-d", "--duration", "-r", "--rate", "-f", "--format", "-p", "--pid"}
+    ),
 }
-"""Python modules that run the script their first argument names, each with its options that take
-a separate value, which is not the script. For coverage this is its command `run`."""
+"""Python modules and programs that run the script their first argument names (py-spy: the command
+line that starts there), each with its options that take a separate value, which is not the script.
+For those in `RUN_SUBCOMMANDS` this is the first argument after the subcommand."""
 
 COMMON_VALUE_OPTIONS = frozenset(
     {

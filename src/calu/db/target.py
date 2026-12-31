@@ -156,16 +156,16 @@ class Target(_Model):
             and "require_auth" not in params
             and (params.get("port") or "5432").isdigit()
         )
-        if legacy_docker:
-            docker = DockerBlock(port=int(params.get("port") or 5432), data=VOLUME_DATA)
         try:
+            if legacy_docker:
+                docker = DockerBlock(port=int(params.get("port") or 5432), data=VOLUME_DATA)
             return cls(
                 variant="docker" if docker else "server",
                 conninfo=params,
                 auth=PasswordAuth(password=password),
                 docker=docker,
             )
-        except ValidationError as exc:
+        except ValueError as exc:  # pydantic's ValidationError, or `int` on digits like "²"
             raise TargetError(f"the stored database record is invalid: {exc}") from exc
 
     @classmethod

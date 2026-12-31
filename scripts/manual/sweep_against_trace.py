@@ -154,19 +154,20 @@ async def swept(
             undecided = impact.undecided()
             seen = {(site.path, site.line) for site in undecided} & observed[target]
             if seen:
-                candidates.append((target, impact, undecided, seen))
+                candidates.append((target, undecided, seen))
         print(f"{len(candidates)} unit(s) have an observed call at an undecided place")
         if units is not None:
             random.Random(20261218).shuffle(candidates)
             candidates = candidates[:units]
-        for target, impact, undecided, seen in candidates:
+        for target, undecided, seen in candidates:
             contract = await lookups.contract_of(ledger, view, target)
             lineage = await lookups.lineage(ledger, view, target)
             lines = {
                 name: (ROOT / name).read_text(encoding="utf-8", errors="replace").split("\n")
                 for name in {site.path for site in undecided}
             }
-            path = next((site.path for site in impact.sites), "")
+            defined = await lookups.definition_of(ledger, view, target)
+            path = str(defined["path"]) if defined else ""
             answer = await sweep.triage(
                 Target(target, path, contract, contract + ADDED, lineage), undecided, lines.get
             )

@@ -53,6 +53,9 @@ def test_an_agent_posts_lists_and_asks_who() -> None:
     assert parse_arc("list", agent=True) == ListChannels()
     assert parse_arc("who #calu-dev", agent=True) == Who("#calu-dev")
     assert parse_arc("who calu-dev", agent=True) == Who("#calu-dev")
+    # A tab separates the words as a space does.
+    assert parse_arc("#calu-dev\tpushed to main", agent=True) == Say("#calu-dev", "pushed to main")
+    assert parse_arc("who\t#calu-dev", agent=True) == Who("#calu-dev")
 
 
 @pytest.mark.parametrize(

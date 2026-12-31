@@ -991,6 +991,15 @@ async def test_checker_token_totals_show_whether_the_cache_is_working(db_url: st
         assert "40k in / 100 out" in line
         assert "48% of the input from cache" in line
 
+        # The totals of a much used checker do not fit into a 32-bit integer.
+        much = 2_000_000_000
+        await db.execute(
+            "UPDATE checker_runs SET input_tokens = %s, output_tokens = %s, cache_read_tokens = %s",
+            (much, much, much),
+        )
+        (large,) = await herd.checker_stats(db)
+        assert large.input_tokens == large.output_tokens == large.cache_read_tokens == 2 * much
+
         # A checker whose model reports no usage says nothing about tokens instead of "0% cached".
         await db.execute("UPDATE checker_runs SET input_tokens = NULL, cache_read_tokens = NULL")
         (none,) = await herd.checker_stats(db)
@@ -1074,6 +1083,14 @@ async def test_step_stats_say_how_many_steps_were_free_and_how_long_the_gate_too
         assert answered.resolved == 1
         assert answered.median_wait_s == 90
         assert any("after ~90 s of waiting for a person" in line for line in answered.lines())
+
+        # Cancelled escalations have an end too, but nobody answered them: they change neither
+        # the count nor the median.
+        for _ in range(2):
+            gone = await store.open_escalation("why", {}, escalated)
+            assert await herd.resolve(db, gone, "cancel") is True
+        with_cancelled = await herd.step_stats(db)
+        assert (with_cancelled.resolved, with_cancelled.median_wait_s) == (1, 90)
 
         # A window that excludes everything reports zeroes rather than failing.
         await db.execute("UPDATE steps SET created_at = now() - interval '30 days'")

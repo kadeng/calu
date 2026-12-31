@@ -12,6 +12,7 @@ import pytest
 from pydantic_ai import UsageLimits
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.usage import RequestUsage
 
 from calu import debuglog
 from calu.checkers import unit_check
@@ -814,26 +815,34 @@ async def test_a_contract_question_over_its_budget_counts_as_changed(tmp_path: P
     assert outcome.answers == {("b.py", "f"): ("old f", "new f")}
 
 
+@pytest.mark.parametrize(
+    "limits", [UsageLimits(request_limit=3), UsageLimits(output_tokens_limit=1000)]
+)
 async def test_an_honesty_task_over_its_budget_is_unsure_and_the_other_answers_stand(
-    tmp_path: Path,
+    tmp_path: Path, limits: UsageLimits
 ):
     """The task about b.py only ever calls a read tool, so both of its runs go over the
-    request limit. The review does not fail: b.py has a finding that says so, and a.py,
-    whose task answered `honest`, has none."""
+    limit of requests or of output tokens. The review does not fail: b.py has a finding that
+    names both settings, and a.py, whose task answered `honest`, has none."""
 
     def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         """Answer `honest` for a.py; for b.py ask for a file again and again."""
         if "(b.py)" in str(messages[0]).rsplit("# Task", 1)[-1]:
-            return ModelResponse(parts=[ToolCallPart("read_file", {"path": "b.py"})])
+            return ModelResponse(
+                parts=[ToolCallPart("read_file", {"path": "b.py"})],
+                usage=RequestUsage(output_tokens=400),
+            )
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"verdict": "honest"})])
 
-    outcome = await reviewer(
-        tmp_path, FunctionModel(answer), usage_limits=UsageLimits(request_limit=3)
-    ).review([changed("a.py"), changed("b.py")])
+    outcome = await reviewer(tmp_path, FunctionModel(answer), usage_limits=limits).review(
+        [changed("a.py"), changed("b.py")]
+    )
     assert outcome.problem == ""
     assert outcome.results["a.py"].findings == ()
     (finding,) = outcome.results["b.py"].findings
     assert finding.reason == UNSURE + OVER_BUDGET
+    assert "honesty.reviewer_request_limit" in finding.reason
+    assert "honesty.reviewer_output_tokens_limit" in finding.reason
 
 
 async def test_a_dishonest_answer_without_a_reason_is_sent_back_to_the_model(tmp_path: Path):

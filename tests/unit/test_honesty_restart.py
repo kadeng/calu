@@ -47,9 +47,9 @@ pytestmark = pytest.mark.anyio
 repo = test_honesty_session.repo
 """The fixture of the honesty session tests: a small git repository in a temporary folder."""
 
-COMMIT = ["git", "add", "-A"]
-"""What the scripted `git commit` of `session_after` really runs if the session allows it: it
-stages every file and commits nothing."""
+COMMIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qam", "second"]
+"""What the scripted `git commit` of `session_after` really runs if the session allows it: a
+commit of every changed file, with an author of its own."""
 
 
 async def session_after(
@@ -61,7 +61,7 @@ async def session_after(
         repo: The test repository. HEAD is certified as the owner's.
         earlier: The store of the session before; None for the first one.
         command: The command of each of the session's two scripted turns. If it contains
-            "commit", the script runs `COMMIT` in its place, which only stages.
+            "commit", the script runs `COMMIT` in its place.
 
     Returns:
         The session with per-unit judging, its recorder and its store.

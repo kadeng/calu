@@ -206,6 +206,40 @@ async def test_follow_prints_the_newest_lines_and_then_each_new_one(db_url: str)
         await listening.close()
 
 
+@pytest.mark.parametrize("broken", ["listening", "reading"])
+async def test_follow_raises_the_database_error_itself_when_a_connection_breaks(
+    db_url: str, broken: str
+) -> None:
+    """`calu.cli.main` reports a `psycopg.Error` as one line. In an exception group, as the
+    task group raises it, the error would end the command with a traceback.
+
+    The test ends one of its own two connections from a third one, on the server."""
+    reading, listening, other = [await connect(db_url) for _ in range(3)]
+    printed: list[str] = []
+    try:
+        await migrate(other)
+        store = DatabaseArcStore(Db(other))
+        backend = await store.join("#dev", "backend", by="cli:kai", conversation="conv-a")
+        ended = listening if broken == "listening" else reading
+        pid = ended.info.backend_pid
+
+        async def end_it() -> None:
+            """End the connection once `follow` prints, then post a line that makes it read."""
+            while not printed:
+                await anyio.sleep(0.02)
+            await other.execute("SELECT pg_terminate_backend(%s)", (pid,))
+            await store.post(backend.id, "one")
+
+        with anyio.fail_after(10):
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(end_it)
+                with pytest.raises(psycopg.Error):
+                    await arc_cli.follow(Db(reading), listening, "dev", 1, printed.append)
+    finally:
+        for conn in (reading, listening, other):
+            await conn.close()
+
+
 @pytest.mark.usefixtures("prepared")
 async def test_calu_arc_runs_through_the_real_command_line(
     capsys: pytest.CaptureFixture[str],

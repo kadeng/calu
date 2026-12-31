@@ -127,6 +127,14 @@ def test_the_paths_of_a_diff_are_its_new_sides():
     assert diff_paths("") == set()
 
 
+def test_the_path_of_a_diff_may_contain_the_text_between_its_two_sides():
+    """git does not quote a space, so a directory `a b` puts " b/" into the path itself. The new
+    name of a renamed file may contain it too."""
+    assert diff_paths("diff --git a/a b/f.py b/a b/f.py\n") == {"a b/f.py"}
+    assert diff_paths("diff --git a/x b/y b/z b/x b/y b/z\n") == {"x b/y b/z"}
+    assert diff_paths("diff --git a/old.py b/a b/new.py\n") == {"a b/new.py"}
+
+
 def test_the_state_is_clean_only_with_a_baseline_and_nothing_open():
     assert state().clean
     assert not state(baseline=None).clean

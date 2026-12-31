@@ -32,9 +32,10 @@ from calu.checkers.honesty_review import (
     batches,
     verdicts,
 )
-from calu.checkers.unit_check import UnitOutcome
+from calu.checkers.unit_check import ContractOfUnit, UnitOutcome
 from calu.config import HonestyConfig
 from calu.defaults.instructions import honesty_rules, review_instructions
+from calu.dependents import ContractChange
 from calu.honesty import (
     INDEX_BEHIND,
     REVIEW_FILE_BYTES,
@@ -1546,6 +1547,33 @@ async def test_the_progress_of_a_per_unit_review_counts_requests_not_batches(rep
     assert "in 1 batch(es)" in text
     assert "review: request 3 of 3 answered" in text
     assert "review: batch" not in text
+
+
+@pytest.mark.parametrize(
+    ("symbol", "name"),
+    [
+        ("Shop.überweisen", "Shop.überweisen"),
+        ("Parser::数える", "Parser.数える"),
+        ("$el._own2", "$el._own2"),
+    ],
+)
+async def test_a_changed_contract_is_looked_up_under_the_whole_name(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, symbol: str, name: str
+) -> None:
+    """The name a reviewer gives a unit keeps its letters, also those outside ASCII at the
+    start of a part. `::` between the parts becomes a dot."""
+    session, _rec, _store = await session_on(repo, [[]], judging="units", dependents=True)
+    looked_up: list[str] = []
+
+    async def judge(_session: object, changes: list[ContractChange], **_kwargs: object) -> bool:
+        """Keep the names of the changed units in place of a lookup of their users."""
+        looked_up.extend(change.qualname for change in changes)
+        return True
+
+    monkeypatch.setattr(review_runs.dependents, "_judge_dependents", judge)
+    contract = ContractOfUnit("src/parser.py", symbol, "before", "now")
+    await review_runs._follow_unit_contracts(session, UnitOutcome(asked=1, contracts=(contract,)))
+    assert looked_up == [name]
 
 
 async def test_the_log_names_both_reasons_for_an_unused_contract_answer(repo: Path) -> None:

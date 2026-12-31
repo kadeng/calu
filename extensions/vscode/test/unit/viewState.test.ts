@@ -44,6 +44,10 @@ describe('applyEvent', () => {
     expect(applyEvent(s0, ev('session.state', {}))).toBe(s0);
     expect(applyEvent(s0, ev('escalation.resolved', { escalation_id: 'x', decision: 'allow' }))).toBe(s0);
     expect(applyEvent(s0, { method: 'tool.use', params: null as unknown as Record<string, unknown> })).toBe(s0);
+    // Settings that are no object count as no settings.
+    for (const settings of ['abc', 7, true, null]) {
+      expect(applyEvent(s0, ev('conversation_settings.changed', { settings })), String(settings)).toEqual(s0);
+    }
   });
 
   it('tracks bridge status, session state, sequence numbers and messages', () => {

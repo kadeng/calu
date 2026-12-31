@@ -220,7 +220,7 @@ async def test_attach_answers_an_escalation_and_the_session_continues(tmp_path: 
 
                 # `/why` shows what the checker saw, which is what the decision rests on.
                 await process.stdin.send(f"/why {escalation_id}\n".encode())
-                await _read_until(process, "calu:escalate", seen, errors)
+                await _read_until(process, "the conversation the checker saw", seen, errors)
 
                 # `/allow` resolves it and Claude goes on: the answer reaches the session, the
                 # step runs, and the turn ends.

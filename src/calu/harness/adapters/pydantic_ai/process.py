@@ -115,6 +115,9 @@ STOP_S = 10.0
 VARIABLE_FAMILIES = {"bedrock": "AWS", "cohere": "CO", "huggingface": "HF"}
 """How the variables of a provider start whose own name they don't start with."""
 
+GATEWAY_VARIABLES = ("PYDANTIC_AI_GATEWAY_", "PAIG_")
+"""How the variables of the Pydantic AI Gateway start, which serves the `gateway/...` models."""
+
 
 def provider_environment(model: str, environ: Mapping[str, str]) -> dict[str, str]:
     """Pick the variables that a model's provider needs.
@@ -122,7 +125,8 @@ def provider_environment(model: str, environ: Mapping[str, str]) -> dict[str, st
     They are chosen by name. A provider's variables start with the part of its prefix before
     the first hyphen, in capitals, or with the name in `VARIABLE_FAMILIES`. The variables of
     its key in `PROVIDER_KEYS_BY_PREFIX` are added, and for Azure `OPENAI_API_VERSION`, which
-    Pydantic AI reads for it.
+    Pydantic AI reads for it. A model of the Pydantic AI Gateway, such as `gateway/openai:gpt-5`,
+    gets the gateway's own variables (`GATEWAY_VARIABLES`) and none of the provider behind it.
 
     Args:
         model: A Pydantic AI model string, for example "mistral:mistral-small-2603".
@@ -131,10 +135,12 @@ def provider_environment(model: str, environ: Mapping[str, str]) -> dict[str, st
     Returns:
         The provider's key and its other variables, such as `MISTRAL_BASE_URL`; for both
         Bedrock providers the `AWS_*` variables. No key of another provider, and nothing of
-        calu's own. Empty for a prefix with other signs than letters, digits and hyphens, such
-        as `gateway/openai`.
+        calu's own. Empty for any other prefix with other signs than letters, digits and
+        hyphens.
     """
     prefix = model.partition(":")[0]
+    if prefix.startswith("gateway/"):
+        return {n: v for n, v in environ.items() if n.startswith(GATEWAY_VARIABLES)}
     base = prefix.partition("-")[0]
     family = VARIABLE_FAMILIES.get(base, base.upper())
     if not family.isalnum() or family == "CALU":

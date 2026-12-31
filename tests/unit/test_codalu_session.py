@@ -139,7 +139,7 @@ async def test_two_requests_without_a_reply_end_codalu_for_the_checkout(
     await codalu_link._close(session)
 
 
-async def test_a_failure_that_is_no_lost_worker_is_only_logged(
+async def test_a_lost_worker_before_the_ledger_gives_up_warns_nobody(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`_failed` with a lost worker that did not make the ledger give up warns nobody."""

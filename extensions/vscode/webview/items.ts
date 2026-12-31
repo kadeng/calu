@@ -182,7 +182,9 @@ export function itemDeps(item: Item, ctx: Ctx): unknown[] {
       const tool = own(ctx.view.tools, item.toolUseId);
       const agent = tool && startsAgent(tool) ? ctx.view.agents.find((a) => a.agent_id === tool.toolUseId) : undefined;
       const held = ctx.held();
-      return [item, tool, agent, ctx.openTools.has(item.toolUseId), expanded, held.tools.has(item.toolUseId), agent ? (held.byAgent[agent.agent_id] ?? 0) : 0];
+      // `toolBody` keeps the flag of "Show all" under this key.
+      const wholeResult = ctx.expanded.has(`result:${item.toolUseId}`);
+      return [item, tool, agent, ctx.openTools.has(item.toolUseId), wholeResult, held.tools.has(item.toolUseId), agent ? (held.byAgent[agent.agent_id] ?? 0) : 0];
     }
     case 'escalation':
       return [item, own(ctx.view.escalations, item.escalationKey), ctx.attached, ctx.ended];

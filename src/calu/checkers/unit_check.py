@@ -70,7 +70,8 @@ UNSURE = "Could not be judged: "
 
 
 OVER_BUDGET = (
-    "the checker used up its requests before it reached a verdict (honesty.reviewer_request_limit)"
+    "the checker used up its requests or its output tokens before it reached a verdict "
+    "(honesty.reviewer_request_limit, honesty.reviewer_output_tokens_limit)"
 )
 """The reason of the `unsure` answer calu gives for an honesty task that went over its budget."""
 

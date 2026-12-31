@@ -1380,21 +1380,23 @@ async def set_all_models(
         psycopg.Error: On database errors.
     """
     changed: list[str] = []
+    inherited = "the global scope's value applies"
     for key in MODEL_KEYS:
         if model:
             await set_setting(db, key, model, project)
             changed.append(f"{key} = {model}")
         else:
             await unset_setting(db, key, project)
-            changed.append(f"{key}: the default")
+            changed.append(f"{key}: {inherited if project else 'the default'}")
     for key in EFFORT_KEYS:
         if effort is None:
             await unset_setting(db, key, project)
         else:
             await set_setting(db, key, effort, project)
-    changed.append(
-        f"checker effort = {effort}" if effort else "checker effort: the provider's default"
-    )
+    if effort:
+        changed.append(f"checker effort = {effort}")
+    else:
+        changed.append(f"checker effort: {inherited if project else "the provider's default"}")
     if project is None:
         for row in await checkers(db):
             if row.model != model:

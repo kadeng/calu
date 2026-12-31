@@ -209,7 +209,7 @@ class FileResult:
     """Pieces replaced by `WITHHELD_PART`."""
     staged: bool = False
     note: str = ""
-    """A sentence about the file on disk if it was left as it was, else ""."""
+    """What happened to the file on disk if it did not get the finalized text, else ""."""
 
 
 @dataclass
@@ -566,8 +566,34 @@ async def finalized_text(
         newlines before the marker are replaced by one blank line (`with_blank_line`).
 
     Raises:
-        FinalizeError: If the redaction agent could not be reached or took too long
-            (`RedactionFailed`); nothing is to be written then.
+        FinalizeError: If the redaction agent could not be reached (`RedactionFailed`) or took
+            longer than its `timeout_s` for all segments together; nothing is to be written
+            then.
+    """
+    limit = None if redactor is None else redactor.timeout_s
+    try:
+        with anyio.fail_after(limit):
+            return await _redacted(file, redactor, secrets)
+    except TimeoutError as exc:
+        raise FinalizeError(f"the redaction agent failed: no answer within {limit:g} s") from exc
+
+
+async def _redacted(
+    file: FilePlan, redactor: Redactor | None, secrets: Secrets
+) -> tuple[str, int, int]:
+    """Do the work of `finalized_text`, without a limit for the file as a whole.
+
+    Args:
+        file: As for `finalized_text`.
+        redactor: As for `finalized_text`.
+        secrets: As for `finalized_text`.
+
+    Returns:
+        As `finalized_text`.
+
+    Raises:
+        FinalizeError: If the redaction agent could not be reached or took too long for one
+            segment (`RedactionFailed`).
     """
     parts: list[str] = []
     redacted = withheld = 0
@@ -606,8 +632,7 @@ def final_redactor(instructions: str, model: str | Model, timeout_s: float) -> R
     Args:
         instructions: `calu.defaults.instructions.final_redaction_instructions(...)`.
         model: A Pydantic AI model string or `Model`.
-        timeout_s: Seconds the redaction of one stretch may take (`traces.final_timeout_s`). A
-            file that was edited by hand can have several stretches, each with its own limit.
+        timeout_s: Seconds the redaction of one trace file may take (`traces.final_timeout_s`).
 
     Returns:
         A `Redactor` that reads pieces of `FINAL_CHUNK_CHARS` characters.
@@ -718,7 +743,8 @@ def apply(repo: Path, file: FilePlan, text: str, mode: Mode, staging: bool) -> F
         text: The finalized text (`finalized_text`).
         mode: "worktree": the file on disk is rewritten (it must still start with what was
             read); "staged": the index gets the text, and the file on disk is rewritten too
-            if it starts with the staged text (an appended tail is kept), else left alone.
+            if it starts with the staged text (an appended tail is kept), else left alone. If
+            that rewrite fails, the result's `note` has the reason.
         staging: In "worktree" mode, also put the text into the index.
 
     Returns:
@@ -753,12 +779,11 @@ def apply(repo: Path, file: FilePlan, text: str, mode: Mode, staging: bool) -> F
     stage(repo, file, text)
     result.staged = True
     try:
-        rewritten = disk.exists() and rewrite_locked(disk, file.current, text)
+        if not rewrite_locked(disk, file.current, text):
+            result.note = "the file on disk differs from the staged one and was left as it is"
     except FinalizeError as exc:
-        rewritten = False
+        result.note = f"the file on disk did not get the finalized text: {exc}"
         log.warning("%s", exc)
-    if not rewritten:
-        result.note = "the file on disk differs from the staged one and was left as it is"
     return result
 
 

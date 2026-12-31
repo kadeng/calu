@@ -195,6 +195,22 @@ def test_a_change_of_the_same_length_in_the_same_moment_is_found(
     assert [file.path for file in changes.changed(None).files] == ["a.txt"]
 
 
+def test_a_snapshot_leaves_no_file_in_a_repository_with_a_split_index(
+    repo: Path, changes: GitChanges
+) -> None:
+    """With `core.splitIndex` git keeps a part of each index it writes in the git directory. The
+    snapshot's index is one whole file, although it begins as a copy of a split one."""
+    git(repo, "config", "core.splitIndex", "true")
+    (repo / "a.txt").write_text("one\n")
+    commit(repo, "base")
+    (repo / "a.txt").write_text("two\n")
+    (repo / "b.txt").write_text("new\n")
+    before = sorted((repo / ".git").rglob("*"))
+    assert [path for path in before if path.name.startswith("sharedindex.")]
+    assert [file.path for file in changes.changed(None).files] == ["a.txt", "b.txt"]
+    assert sorted((repo / ".git").rglob("*")) == before
+
+
 def test_a_commit_is_compared_with_its_first_parent(repo: Path, changes: GitChanges) -> None:
     (repo / "a.txt").write_text("one\n")
     root = commit(repo, "root")

@@ -274,6 +274,43 @@ def test_a_message_for_a_subagent_that_names_its_target_needs_no_queue_entry() -
     assert (echo.text, echo.agent_id, echo.echo) == ("also check docs/", "a1", True)
 
 
+def test_a_message_to_the_main_agent_is_not_taken_for_a_queued_one_of_a_subagent() -> None:
+    """A session that names the target is believed, also if the text has the queued one in it."""
+    model = SessionModel()
+    feed(model, scenarios.two_subagents())
+    queued = {"id": "q1", "text": "continue", "delivery": "inject", "to": "a1"}
+    model.apply("chat.queue", {"messages": [queued]}, 1.0)
+    model.apply("user.input", {"text": "continue with the tests", "to": "main"}, 2.0)
+    block = model.blocks[-1]
+    assert isinstance(block, UserBlock) and not block.echo
+    assert (block.text, block.relayed_to) == ("continue with the tests", None)
+
+
+@pytest.mark.parametrize("known_from", ["replay", "snapshot"])
+def test_a_turn_that_began_before_the_attach_ends_without_a_duration(known_from: str) -> None:
+    """A live return to "running" within that turn is not its beginning. The next turn, which
+    the client saw begin, has a duration although the session did not turn idle between."""
+    model = SessionModel()
+    if known_from == "replay":
+        model.apply("user.input", {"text": "go"}, None)
+        model.apply("session.state", {"state": "running"}, None)
+    else:
+        session = FakeSession()
+        session.record("session.state", {"state": "running"})
+        model.load_snapshot(session.snapshot(), 5.0)
+    model.apply("session.state", {"state": "checking"}, 10.0)
+    model.apply("session.state", {"state": "running"}, 12.0)
+    model.apply("turn.result", {}, 15.0)
+    first = model.blocks[-1]
+    assert isinstance(first, TurnEndBlock) and first.duration is None
+    model.apply("user.input", {"text": "go on"}, 20.0)
+    model.apply("session.state", {"state": "checking"}, 21.0)
+    model.apply("session.state", {"state": "running"}, 22.0)
+    model.apply("turn.result", {}, 27.0)
+    second = model.blocks[-1]
+    assert isinstance(second, TurnEndBlock) and second.duration == pytest.approx(7)
+
+
 def test_a_snapshot_opens_escalations_the_events_did_not_carry_and_closes_stale_ones() -> None:
     session = FakeSession()
     scenarios.preload(session, scenarios.escalation_scenario())

@@ -8,7 +8,7 @@
 #      checkout is mounted read-only at /src/calu; nothing else of the host is mounted,
 #      no port is published, and the container is not privileged. An existing container
 #      keeps its old image, also with --rebuild, and the checkout it was created from.
-#      Delete it first (see below) to change either.
+#      Delete it first (see below) to change either. With --rebuild the script says so.
 #   3. Waits for PostgreSQL inside, then runs `rootbox-install` (calu for root and for ada).
 #
 # Afterwards:  docker exec -it calu-rootbox bash            (root)
@@ -35,6 +35,9 @@ if [ "$rebuild" = yes ] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
 fi
 
 state="$(docker container inspect -f '{{.State.Status}}' "$NAME" 2>/dev/null || true)"
+if [ "$rebuild" = yes ] && [ -n "$state" ]; then
+    echo "note: $NAME exists and keeps its old image. For the new one: docker rm -f $NAME (deletes everything set up inside), then run this again" >&2
+fi
 case "${state:-missing}" in
     running) echo "$NAME is already running" ;;
     missing)

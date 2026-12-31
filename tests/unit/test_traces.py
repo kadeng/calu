@@ -974,6 +974,24 @@ async def test_a_file_that_got_no_block_is_removed_when_it_is_closed(tmp_path: P
     assert follower.path is not None and "the steps before" not in follower.path.read_text()
 
 
+async def test_a_file_that_got_only_thinking_is_kept_and_named_by_the_next(tmp_path: Path):
+    """The trace began in the middle of a session, and thinking is written only at the end."""
+    first = writer_for(tmp_path, None)
+    second = writer_for(tmp_path, None, after=first)
+    async with anyio.create_task_group() as tg:
+        first.start(tg)
+        first.feed(AssistantDelta(message_id="m", text="only a thought", thinking=True))
+        await first.close()
+        second.start(tg)
+        second.feed(UserInput(text="and on"))
+        await second.close()
+    assert not first.removed and "only a thought" in body_of(first)
+    assert second.path is not None
+    assert "the steps before are in `agent/traces/2026-11-18/kai/session_001.md`" in (
+        second.path.read_text()
+    )
+
+
 async def test_a_secret_named_after_the_start_is_replaced_from_then_on(tmp_path: Path):
     secrets = Secrets()
     writer = writer_for(tmp_path, None, secrets=secrets)
@@ -1213,6 +1231,7 @@ async def test_a_flat_layout_with_random_names_is_found_and_keeps_the_trace_root
     root.mkdir(parents=True)
     earlier.write_text(f"{session_marker('c-1')}\n")
     assert find_trace_of(root, "c-1") == earlier
+    earlier.unlink()  # the root is empty from here on, so only the writer's check keeps it
 
     writer = TraceWriter(
         tmp_path,

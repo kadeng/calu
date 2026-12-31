@@ -19,6 +19,7 @@ import hashlib
 import os
 import re
 import subprocess
+import venv
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -68,6 +69,8 @@ def install(
     builds: bool = True,
     root: bool = False,
     wrong_hash: bool = False,
+    python: str = "",
+    cwd: Path | None = None,
 ) -> Installed:
     """Run `check_system`, `record_source` and `build_codalu` of `install.sh` with stand-ins.
 
@@ -83,6 +86,9 @@ def install(
         builds: Whether cargo succeeds, whichever stand-in runs it.
         root: Whether the script takes itself for root, with `tmp_path/root` as ROOT_HOME.
         wrong_hash: Whether the script's pinned hash differs from the download's.
+        python: The shell line that stands for the tool environment's `python`; "" for one that
+            prints the made-up package's directory whatever it is asked.
+        cwd: The directory the script runs in; None for this process's.
 
     Returns:
         The process, the log, and the places a test looks at.
@@ -131,7 +137,7 @@ def install(
     download = tmp_path / "rustup-init.download"
     programs = {
         tmp_path / "uv": f'echo "{tmp_path / "tools"}"',
-        tools / "calu" / "bin" / "python": f'echo "{package}"',
+        tools / "calu" / "bin" / "python": python or f'echo "{package}"',
         path / "cc": "exit 0",
         path / "curl": f'echo "curl $3" >>"{log}"\ncp "{download}" "$2"',
         own: a_rustup("own-rustup"),
@@ -175,6 +181,7 @@ def install(
         text=True,
         check=False,
         env=environ,
+        cwd=cwd,
     )
     calls = log.read_text().replace(str(tmp_path), "TMP").splitlines()
     return Installed(
@@ -312,3 +319,22 @@ def test_the_type_checkers_go_beside_the_program_and_are_optional(tmp_path: Path
     assert again.done.returncode == 0
     assert again.program.is_file() and not placed.exists()
     assert "without the type checkers that are missing" in again.done.stderr
+
+
+def test_a_calu_in_the_working_directory_is_not_imported(tmp_path: Path) -> None:
+    """The script asks the tool environment's python where calu's package is. A `calu.py` in the
+    directory the script runs in is neither run nor taken for that package. The python is a
+    real one, in an environment of its own that has only a made-up package `calu`."""
+    environment = tmp_path / "environment"
+    venv.create(environment, with_pip=False, symlinks=True)
+    (packages,) = environment.glob("lib/python*/site-packages")
+    (packages / "calu").mkdir()
+    (packages / "calu" / "__init__.py").touch()
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "calu.py").write_text('open("imported", "w").close()\n')
+    python = f'exec "{environment / "bin" / "python"}" "$@"'
+    result = install(tmp_path / "run", rustup=True, python=python, cwd=work)
+    assert result.done.returncode == 0, result.done.stderr
+    assert [entry.name for entry in work.iterdir()] == ["calu.py"]
+    assert (packages / "calu" / "_bin" / "codalu").read_text() == "built from the source\n"

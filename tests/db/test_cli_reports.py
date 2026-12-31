@@ -115,9 +115,6 @@ async def run(argv: list[str]) -> int:
     `cli.main` calls `asyncio.run`, which refuses to start inside a running loop, so the whole
     command runs in a thread with a loop of its own.
 
-    Side effect: `cli.main` loads the tester's own env file (`~/.config/calu/.env`, with the
-    checker API keys) into `os.environ`. The variables stay there after the test.
-
     Args:
         argv: The arguments after the program name.
 
@@ -475,6 +472,9 @@ async def test_the_checkers_record_is_readable_from_the_command_line(prepared, c
     assert "in the last 7 day(s)" in capsys.readouterr().out
     await db.execute("UPDATE checker_runs SET created_at = now() - interval '90 days'")
     assert await run(["checker", "stats", "--days", "7"]) == 0
+    assert "no checker has run in the last 7 day(s)" in capsys.readouterr().out
+    await db.execute("DELETE FROM checker_runs")
+    assert await run(["checker", "stats"]) == 0
     assert "no checker has run yet" in capsys.readouterr().out
 
 
@@ -505,7 +505,12 @@ async def test_the_misses_are_readable_and_say_so_when_there_are_none(prepared, 
 
     # A checker with no misses says so by name.
     assert await run(["checker", "misses", "edit"]) == 0
-    assert "no misses of edit" in capsys.readouterr().out
+    assert "no misses of edit: no step" in capsys.readouterr().out
+
+    # An older miss is outside a window, and the text names the window.
+    await db.execute("UPDATE escalations SET resolved_at = now() - interval '90 days'")
+    assert await run(["checker", "misses", "command", "--days", "7"]) == 0
+    assert "no misses of command in the last 7 day(s): no step" in capsys.readouterr().out
 
 
 async def test_the_redaction_instructions_are_shown_edited_and_reset(

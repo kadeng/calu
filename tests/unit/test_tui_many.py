@@ -159,6 +159,21 @@ def test_a_step_held_after_its_approval_was_recorded_shows_held_until_the_sessio
     assert plain(render.step_lines(step, model, view(100)))[0].startswith("  ALLOW     Bash")
 
 
+def test_the_held_line_names_the_sessions_reason_without_an_open_decision() -> None:
+    """A pause holds an approved step. Without a reason there is no line, not an empty one."""
+    model, _ = swarm(1)
+    feed(model, [tool_use("t1", "a1", "make test")])
+    step = model.step("t1")
+    assert step is not None
+    held = {"tool_use_id": "t1", "agent_id": "a1", "tool_name": "Bash", "held": True}
+    model.apply("step.held", {**held, "reason": "the user's pause"}, 1.0)
+    lines = plain(render.step_lines(step, model, view(100)))
+    assert lines[1] == "    held    held back by the user's pause"
+    model.apply("step.held", held, 2.0)
+    lines = plain(render.step_lines(step, model, view(100)))
+    assert len(lines) == 1 and lines[0].startswith("  held      Bash")
+
+
 def test_a_question_holds_nothing_and_an_agent_call_with_its_subagent_is_not_held() -> None:
     model, _ = swarm(2)
     feed(model, scenarios.question("9", "q1", scenarios.RUNNER_QUESTIONS, agent="a1"))
@@ -739,15 +754,14 @@ async def test_a_token_that_ended_with_the_only_row_known_leaves_the_client_deta
 
 
 async def test_the_stored_history_is_listed_in_plain_columns() -> None:
-    """`/history` opens a text page without `::`.
-
-    The scripted session has no stored history, so the test checks no row or column.
-    """
+    """`/history` opens a text page with a row per stored step, its columns apart by spaces."""
     session = FakeSession()
+    session.results["session.history"] = scenarios.stored_history()
     async with running("simple_turn", session=session) as run:
         await command(run, "/history")
         page = run.app.screen
         assert isinstance(page, TextScreen)
+        assert "PASS      Grep   searched for the definition of check_step" in page.text
         assert "::" not in page.text
 
 

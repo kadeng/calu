@@ -291,7 +291,7 @@ def _known_secrets(session: Session) -> Secrets:
 
 
 def _arc_leaks(session: Session, text: str) -> bool:
-    """Tell whether a channel message would carry a secret out (`calu.arc.link`).
+    """Tell whether an agent's text for a channel would carry a secret out (`calu.arc.link`).
 
     The test is the first stage of the trace redaction (`redact_deterministic`): the
     secret values calu knows (`_known_secrets`) and the shapes of keys and tokens. No
@@ -301,7 +301,8 @@ def _arc_leaks(session: Session, text: str) -> bool:
 
     Args:
         session: The session.
-        text: The message an agent wants to post.
+        text: The message an agent wants to post, or the text of the information it wants to
+            attach to itself.
 
     Returns:
         True if that stage would replace anything in the text.

@@ -82,14 +82,17 @@ def mark(number: int, path: str, symbol: str, reason: str = "says sorted") -> Ho
 
 def test_only_the_units_that_changed_are_named(tmp_path: Path) -> None:
     """A changed doc comment and body name the function. A new class is named once, without
-    its methods. An untouched function is not named. A file that is not Python, and a new
-    file, are one node each."""
+    its methods. An untouched function is not named. A file that is not Python, and a file
+    without a known earlier text, are one node each. The latter need not be new, and the words
+    say so."""
     (tmp_path / "parser.py").write_text(AFTER, "utf-8")
     assert changed_units(tmp_path, "parser.py", BEFORE) == [
         ("fields", "The docstring and body changed; the signature did not."),
         ("Table", "New."),
     ]
-    assert changed_units(tmp_path, "parser.py", None) == [("", "The file is new.")]
+    assert changed_units(tmp_path, "parser.py", None) == [
+        ("", "The file is new, or its earlier text is not known.")
+    ]
     (tmp_path / "run.sh").write_text("echo hi\n", "utf-8")
     assert changed_units(tmp_path, "run.sh", "echo\n") == [("", "The file changed.")]
 

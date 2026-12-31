@@ -141,9 +141,6 @@ FOLLOW_PAUSE_S = 0.5
 REPORT_WAIT_S = 2.0
 """How long a file request waits for the session's answer to `files.user_edit`."""
 
-VERSION_TIMEOUT_S = 5.0
-"""How long `uv --version` may take before uv is reported without a version."""
-
 Handler = Callable[[dict[str, Any]], Awaitable[Any]]
 """Answers one request: takes its params, returns its result."""
 
@@ -445,9 +442,10 @@ class Bridge:
         await self.callers.close()
         await self.questions.close()
         await self.files.close()
-        await self.access.close()
         async with self._attaching:
             await self._detach()
+        # Last: revoking the token uses the kept connection.
+        await self.access.close()
 
     async def _from_session(self, method: str, params: dict[str, Any]) -> None:
         """Take a notification of the session link: for the file requests, then the editor.
@@ -1498,7 +1496,7 @@ class Bridge:
         """Replace the attached session by the one at `endpoint`.
 
         The caller holds `_attaching`. Side effects: detaches first; starts the link's task;
-        if the connection fails, revokes the token minted for it.
+        if the connection fails or the attach is cancelled, revokes the token minted for it.
 
         Args:
             endpoint: Where to connect.
@@ -1518,6 +1516,8 @@ class Bridge:
             await link.started.wait()
         except anyio.get_cancelled_exc_class():
             link.stop()
+            with anyio.CancelScope(shield=True):
+                await self._revoke(endpoint)
             raise
         if link.error is not None:
             await self._revoke(endpoint)

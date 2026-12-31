@@ -619,6 +619,10 @@ async def test_an_all_commit_follows_the_line_ending_setting_of_the_repository(t
     (root / "app.py").write_bytes(b"def hello():\r\n    return 1\r\n")
     same = await changeset(root, "git commit -am x")
     assert same.text == "" and not same.problem
+    # A later number overrides the word before it, as for git: the commit records the CRLF.
+    git(root, "config", "--add", "core.autocrlf", "0")
+    changed = await changeset(root, "git commit -am x")
+    assert "+    return 1" in changed.text and not changed.problem
 
 
 async def test_a_commit_goes_to_the_command_and_the_changeset_checker_with_its_diff(tmp_path: Path):

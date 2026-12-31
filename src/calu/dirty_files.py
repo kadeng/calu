@@ -17,7 +17,7 @@ itself.
 import hashlib
 import threading
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -187,7 +187,12 @@ def committed_text(root: Path, path: str, file_bytes: int) -> str | None:
 
 
 def written_between(
-    before: Look, after: Look, texts: Texts, most: int, file_bytes: int
+    before: Look,
+    after: Look,
+    texts: Texts,
+    most: int,
+    file_bytes: int,
+    only: Collection[str] | None = None,
 ) -> tuple[list[tuple[str, str, str]], list[str]]:
     """Name the files whose content changed between two looks, with both texts.
 
@@ -209,6 +214,8 @@ def written_between(
         texts: The store both looks put their texts into.
         most: How many files to return.
         file_bytes: The largest committed content that is read as a text before.
+        only: The paths to look at; every other file is left out and does not count towards
+            `most`. None for every file.
 
     Returns:
         ((path relative to the session directory, text before, text now) of at most `most`
@@ -219,7 +226,7 @@ def written_between(
     left: list[str] = []
     for key, digest in after.digests.items():
         earlier = before.digests.get(key)
-        if earlier == digest:
+        if earlier == digest or (only is not None and key not in only):
             continue
         now = texts.get(digest)
         if now is None:

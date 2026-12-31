@@ -22,7 +22,7 @@ from calu.db.target import Target
 from calu.tui import adminaccess, gittool
 from calu.tui.actions import Actions
 from calu.tui.adminaccess import CREDENTIAL, AdminFailed, PasswordNeeded, StoreAdmin, weakens
-from calu.tui.app import describe_commit
+from calu.tui.app import describe_commit, worktree_directory
 from calu.tui.connection import Link
 from calu.tui.fake import FakeAdmin, FakeSession, fake_connector
 from calu.tui.model import SessionModel, honesty_from
@@ -206,6 +206,16 @@ async def test_without_the_user_login_nothing_is_changed(tmp_path: Path) -> None
     assert str(missing.value) == adminaccess.NO_CREDENTIAL
     with pytest.raises(AdminFailed, match="one of off, track, enforce"):
         await access.set_honesty_mode("strict", None, None)
+
+
+def test_a_store_file_that_cannot_be_read_is_a_problem_and_not_an_error(tmp_path: Path) -> None:
+    """A directory at the file's place fails for every user, root included."""
+    (tmp_path / "c.json").mkdir()
+    access = StoreAdmin(store_at(tmp_path / "c.json"))
+    problem = access.problem()
+    assert problem is not None and problem.startswith("the credential store cannot be read: ")
+    assert access.sessions_problem() == problem
+    assert access.needs_password() is False
 
 
 async def test_a_protected_user_login_needs_the_right_password(tmp_path: Path) -> None:
@@ -400,6 +410,30 @@ async def test_edited_instructions_are_saved_with_the_credential_and_not_by_the_
         assert "v13" in screen.text and "Never allow a force push." in screen.text
         methods = {method for method, _ in run.session.requests}
         assert not {name for name in methods if "checker" in name and name != "checkers.get"}
+
+
+async def test_typing_or_a_failed_save_after_the_warning_makes_escape_warn_again() -> None:
+    """One Escape drops the text only directly after the warning, which then still stands."""
+    session = FakeSession()
+    access = FakeAdmin(session)
+    access.fail = "the database refused: permission denied"
+    async with running("simple_turn", session=session, admin=access) as run:
+        await command(run, "/checkers")
+        screen = run.app.screen
+        assert isinstance(screen, CheckersScreen)
+        await run.press("e", "x", "escape")
+        assert screen.editing and "esc again drops the change" in screen.message
+        await run.press("y")
+        assert screen.message == "editing the instructions of command"
+        await run.press("escape")
+        assert screen.editing and "esc again drops the change" in screen.message
+        await run.press("ctrl+s")
+        await run.pilot.pause()
+        assert "not saved: " in screen.message
+        await run.press("escape")
+        assert screen.editing and "esc again drops the change" in screen.message
+        await run.press("escape")
+        assert not screen.editing
 
 
 async def test_unchanged_and_empty_instructions_are_not_stored() -> None:
@@ -619,6 +653,21 @@ async def test_trust_in_a_worktree_completes_its_name_and_names_the_checkout() -
         assert "trusted: 4f2a9c1d07 (worktree agent-a1b2) is certified" in run.line("composer-head")
         await command(run, "/trust a b c")
         assert "usage: /trust [worktree] [commit or branch]" in run.line("composer-head")
+
+
+def test_a_worktree_name_without_a_slash_finds_the_checkout_in_either_place(
+    tmp_path: Path,
+) -> None:
+    """A plain directory of the project is no checkout, and `.claude/worktrees` goes first."""
+    project = str(tmp_path)
+    usual = tmp_path / ".claude" / "worktrees" / "wt"
+    direct = tmp_path / "wt"
+    direct.mkdir()
+    assert worktree_directory(project, "wt") == str(usual)
+    (direct / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    assert worktree_directory(project, "wt") == str(direct)
+    usual.mkdir(parents=True)
+    assert worktree_directory(project, "wt") == str(usual)
 
 
 async def test_trust_of_an_outside_worktree_by_its_path_and_a_path_with_a_space() -> None:
@@ -899,10 +948,14 @@ async def test_fork_asks_calu_serve_and_ends_the_client_to_switch() -> None:
 
 
 async def test_new_needs_no_conversation_and_says_why_nothing_started() -> None:
+    """`/new` in a session without a conversation asks `calu serve`. The scripted request is
+    refused: the client shows the reason and stays."""
     session = FakeSession()
+    session.conversation_id = None
     access = FakeAdmin(session)
     access.fail = "no `calu serve` answered for ada on box"
     async with running("simple_turn", session=session, admin=access) as run:
+        assert run.app.model.conversation_id is None
         await command(run, "/new")
         await run.pilot.pause()
         assert access.requests == [] and run.app.switch_to is None
@@ -1070,6 +1123,61 @@ async def test_switch_refuses_what_calu_attach_would_not_attach_to_and_stays() -
         await command(run, "/switch ok01")
         await run.pilot.pause()
         assert run.app.switch_to == "ok01"
+
+
+@pytest.mark.parametrize(
+    ("line", "target"),
+    [
+        ("/switch ok01", "ok01"),
+        ("/new", "started-1"),
+        ("/fork", "started-1"),
+        ("/rewind 2", "started-1"),
+    ],
+)
+async def test_leaving_for_another_session_with_held_drafts_asks_first(
+    line: str, target: str
+) -> None:
+    """After a no the client stays, keeps the drafts and has asked for no session.
+
+    With a scripted session and a stand-in for the database; nothing is started.
+    """
+    session = FakeSession()
+    access = FakeAdmin(session)
+    access.running = [running_row("ok01", "/w/four")]
+    async with running("simple_turn", session=session, admin=access) as run:
+        run.app.run_command("hold", "do not lose me")
+        await command(run, line)
+        await run.pilot.pause()
+        assert "1 held draft is not sent and will be lost" in run.line("composer-head")
+        await run.press("n")
+        assert run.app.switch_to is None and access.requests == []
+        assert run.app.held == ["do not lose me"]
+        await command(run, line)
+        await run.pilot.pause()
+        await run.press("y")
+        await run.pilot.pause()
+        assert run.app.switch_to == target
+
+
+async def test_held_drafts_are_asked_about_after_the_question_about_a_running_turn() -> None:
+    """Drafts are usually held while a turn runs, so `/new` then asks both questions in a row.
+
+    With a scripted session and a stand-in for the database; nothing is started.
+    """
+    session = FakeSession()
+    access = FakeAdmin(session)
+    async with running("escalation", session=session, admin=access) as run:
+        run.app.run_command("hold", "do not lose me")
+        await command(run, "/new")
+        assert isinstance(run.app.screen, ConfirmScreen)
+        await run.press("y")
+        await run.pilot.pause()
+        assert not isinstance(run.app.screen, ConfirmScreen)
+        assert "1 held draft is not sent and will be lost" in run.line("composer-head")
+        assert access.requests == []
+        await run.press("y")
+        await run.pilot.pause()
+        assert len(access.requests) == 1 and run.app.switch_to == "started-1"
 
 
 async def test_a_session_request_carries_project_model_effort_and_the_user() -> None:

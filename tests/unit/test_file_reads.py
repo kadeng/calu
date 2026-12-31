@@ -75,6 +75,10 @@ def lines(command: str, work: Path) -> list[tuple[str, int, int | None]]:
         ("awk 'NR>=3 && NR<=9' a.py", [("a.py", 3, 9)]),
         ("awk 'NR==12' a.py", [("a.py", 12, 12)]),
         ("awk 'NR>5 && NR<8' a.py", [("a.py", 6, 7)]),
+        ("awk 'NR==5,NR==10' a.py", [("a.py", 5, 10)]),
+        ("awk 'NR == 5 , NR == 10 {print NR}' a.py", [("a.py", 5, 10)]),
+        ("awk 'NR==10,NR==5' a.py", [("a.py", 10, None)]),  # never meets its end
+        ("awk 'NR>5,NR==10' a.py", [("a.py", 6, None)]),  # starts again at line 11
         ("bat -r 4:8 a.py", [("a.py", 4, 8)]),
         ("cat -n a.py", [("a.py", 1, None)]),
         ("nl -ba src/calu/homes.py | head -n 40", [("src/calu/homes.py", 1, 40)]),

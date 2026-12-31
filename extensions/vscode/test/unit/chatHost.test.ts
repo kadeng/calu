@@ -951,10 +951,13 @@ describe('ChatHost', () => {
   });
 
   it("names a fork made with the picker's Fork button, and cuts it before the turn that was typed", async () => {
-    const answers = {
+    /** A bridge that lists the conversations C6 and C7 with these names. */
+    const named = (...names: string[]) => ({
       'ide.initialize': () => ({ bridge_version: '1', protocol_version: undefined, workspace: '/home/me/demo' }),
+      'ide.sessions': () => ({ running: [], stored: names.map((name, n) => ({ conversation_id: `C${n + 6}`, name, last_input: 'x', turns: 1, age_s: 1, running: false, outside: false })) }),
       'ide.start': () => ({ ...ATTACH, session_id: 's2' }),
-    };
+    });
+    const answers = named('other', '');
     const whole = await started(answers, { forkOf: 'C7', inputs: [''] });
     await whole.host.sessions.pick();
     expect(whole.bridge.last('ide.start')).toEqual({ kind: 'fork', conversation_id: 'C7', name: 'fork of demo' });
@@ -965,6 +968,12 @@ describe('ChatHost', () => {
     await cut.host.sessions.pick();
     expect(cut.bridge.last('ide.start')).toEqual({ kind: 'resume', conversation_id: 'C7', fork_before_turn: 3, name: 'fork of demo' });
     cut.host.dispose();
+
+    // A conversation with a name gives it to its fork.
+    const own = await started(named('other', 'parser work'), { forkOf: 'C7', inputs: [''] });
+    await own.host.sessions.pick();
+    expect(own.bridge.last('ide.start')).toEqual({ kind: 'fork', conversation_id: 'C7', name: 'fork of parser work' });
+    own.host.dispose();
   });
 
   it('lists more stored conversations each time older ones are asked for, until there are no more', async () => {

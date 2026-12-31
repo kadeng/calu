@@ -158,12 +158,13 @@ export function rootRows(answer: IdeCodaluUsesResult, shorten: (path: string) =>
  * @param direction The direction asked for.
  * @param shorten Makes an absolute path relative to the workspace.
  * @returns The rows, without the group of that direction; one note if there is nothing. The
- *   answer's `notes` and `unresolved` are left out, so nothing says that a list is incomplete.
+ *   answer's `notes`, which say where the list is incomplete, come last. `unresolved` is left out.
  */
 export function moreRows(answer: IdeCodaluUsesResult, direction: Direction, shorten: (path: string) => string): CallerRow[] {
   const rows = direction === 'callees' ? calleeRows(answer, shorten) : answer.callers.map((c) => usingRow(c, 'caller', shorten));
   if (direction === 'callers' && answer.unclear.length) rows.push(unclearGroup(answer, shorten));
-  return rows.length ? rows : [noteRow(direction === 'callees' ? 'It uses nothing else in the project.' : 'codalu found no callers.')];
+  if (!rows.length) rows.push(noteRow(direction === 'callees' ? 'It uses nothing else in the project.' : 'codalu found no callers.'));
+  return [...rows, ...answer.notes.map(noteRow)];
 }
 
 /** Builds the closed group of the unclear places of an answer. */

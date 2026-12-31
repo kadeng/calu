@@ -158,6 +158,8 @@ def test_the_at_word_is_found_only_at_the_cursor_and_after_a_space() -> None:
     assert completion.at_word("@", 1) == (0, "")
     assert completion.at_word("mail me@example", 15) is None
     assert completion.at_word("@src and more", 13) is None
+    assert completion.at_word("see @packages/@scope/x", 22) == (4, "packages/@scope/x")
+    assert completion.at_word("me@example/@scope", 17) is None
 
 
 def test_project_paths_are_offered_directories_first_and_never_outside(tmp_path: Path) -> None:

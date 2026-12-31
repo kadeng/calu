@@ -264,7 +264,10 @@ let announced = new Set<string>();
 let focusCard: string | true | undefined;
 /** The session the composer text currently belongs to. */
 let composerOwner: DraftOwner = { key: '_', conversation: null };
-/** True if the user typed while a session request waited: that text is for the session to come. */
+/**
+ * True if the user typed or tried to send while a session request waited: what the composer
+ * holds is for the session to come.
+ */
 let typedAhead = false;
 
 // ------------------------------------------------------------------ skeleton
@@ -854,7 +857,7 @@ function renderHeader(): void {
     const anchor = sessionSlot.querySelector('button');
     if (anchor) refreshPopup('sessions', buildSessionMenu(), { anchor });
   }
-  const quickSig = JSON.stringify([view.honesty, view.honestyStored, view.conversation, view.reviewAsked, view.checkHumanEdits, view.autoEscalate, view.permissionMode, isAttached(view), ui.graph]);
+  const quickSig = JSON.stringify([view.honesty, view.honestyStored, view.conversation, view.reviewAsked, view.checkHumanEdits, view.autoEscalate, view.permissionMode, view.session.agent.name, view.session.agent.modes, answersRequests(view), ui.graph]);
   if (setSection(quickSlot, quickSig, buildQuickRow)) {
     const anchor = quickSlot.querySelector('[data-testid="header-honesty"]');
     if (anchor) refreshPopup('honesty', buildHonestyMenu(), { anchor });
@@ -1317,7 +1320,8 @@ function nearBottom(): boolean {
  */
 function renderList(hidden: boolean): void {
   if (renderedTab !== ui.tab) {
-    scrollPos.set(renderedTab, stick ? 'bottom' : list.scrollTop);
+    // Behind the honesty graph the list is hidden and its `scrollTop` is 0.
+    scrollPos.set(renderedTab, stick ? 'bottom' : graphSlot.hidden ? list.scrollTop : chatScroll);
     renderedTab = ui.tab;
     const saved = scrollPos.get(ui.tab) ?? 'bottom';
     stick = saved === 'bottom';
@@ -1656,7 +1660,7 @@ function buildFooterControls(): HTMLElement[] {
       : `Thinking effort "${effort}" applies when this conversation is resumed or forked; it runs with "${running}" now.`;
   const reportings: [string, string][] = REPORT_VERBOSITIES.map((r) => [r, r === 'default' ? 'reporting: default' : r]);
   const reportTitle =
-    'Report verbosity of this conversation: default (as for a product owner), technical (for a tech lead), detailed (for a pair programmer). The running session hears of a change at once; other sessions keep the default in Settings.';
+    'Report verbosity of this conversation: default (as for a product owner), technical (for a tech lead), detailed (for a pair programmer). The running agent hears of a change with its next checked tool call; other sessions keep the default in Settings.';
   const phase = sessionPhase(view.session.state);
   const meter = usageMeter(view.usage, attached && (phase === 'busy' || phase === 'waiting'));
   const usage = actionButton('', 'usage', {
@@ -1857,9 +1861,10 @@ function renderComposer(): void {
   sideButton.classList.toggle('has-waiting', waiting > 0);
   renderStatusbar(attached);
 
+  const { agent } = view.session;
   setSection(
     footerSlot,
-    JSON.stringify([view.session.model, view.session.effort, view.conversation.own, view.session.reportVerbosity, view.usage, attached, busy]),
+    JSON.stringify([agent.harness, agent.models, agent.efforts, view.session.model, view.session.effort, view.conversation.own, view.session.reportVerbosity, view.usage, attached, busy]),
     buildFooterControls,
   );
   if (openPopupId() === 'usage') refreshPopup('usage', buildUsagePopover());
@@ -1941,8 +1946,8 @@ function storeDraft(): void {
  * After the state changed: if another session is in view (`draftOwner`), keep the text written
  * for the previous one, show the draft of the new one and drop the images attached to the
  * previous one's message. If the new session continues the same conversation (`draftFollows`), or
- * the user typed while it was starting, the text and the images stay in the composer and belong
- * to the new session.
+ * the user typed or tried to send while it was starting, the text and the images stay in the
+ * composer and belong to the new session.
  *
  * @returns Nothing.
  */
@@ -1983,16 +1988,18 @@ function syncDraft(): void {
  * @param delivery "queued" (Enter: for the next turn) or "inject" (Ctrl/Cmd+Enter: into the
  *   running turn).
  * @returns Nothing. Empty input is ignored; the composer is cleared after a send. While a session
- *   request waits, nothing is sent: the session in view is the one that is about to stop. A message or
- *   a side question to a stopped session (`stoppedMessage`) is not sent: the text stays, and
- *   the line below the composer says what to do.
+ *   request waits, nothing is sent: the session in view is the one that is about to stop, and the
+ *   text and the images stay for the new one (`typedAhead`). A message or a side question to a
+ *   stopped session (`stoppedMessage`) and a message with images to a subagent are not sent
+ *   either: the composer keeps them, and the line below it says why.
  */
 function sendInput(delivery: 'queued' | 'inject'): void {
   const text = input.value.trim();
   const stopped = stoppedMessage(view);
   if (!isAttached(view) && !stopped && !text.startsWith('/')) return;
-  if (view.starting && text) {
-    showNotice('The new session is still starting. Your text stays here; send it when the session is there.');
+  if (view.starting && (text || attachments.length > 0)) {
+    typedAhead = true;
+    showNotice('The new session is still starting. Your message stays here; send it when the session is there.');
     return;
   }
   if (ui.side) {
@@ -2037,7 +2044,11 @@ function sendInput(delivery: 'queued' | 'inject'): void {
     showNotice('No session is attached.');
     return;
   }
-  vscode.postMessage({ type: 'send', text, delivery, to: target.to, images: target.to === MAIN ? attachments : [] });
+  if (target.to !== MAIN && attachments.length > 0) {
+    showNotice('Images can only be sent to the main agent. Remove them, or switch to Main.');
+    return;
+  }
+  vscode.postMessage({ type: 'send', text, delivery, to: target.to, images: attachments });
   attachments = [];
   stick = true;
   setInput('');

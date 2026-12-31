@@ -1376,9 +1376,10 @@ async def ask(session: Session, step: Step) -> HumanAnswer:
     (`found_changes._add_remark`), because this answer has no place for it.
 
     Side effects on the locks and the write set: the call gives its locks back before the
-    question and takes them again when the human allows it; a call that is not allowed
-    gives up its turn in the lock order (`CallLocks.withdraw`). Its "before" snapshot
-    (D31) is dropped before the question and taken again once the human allows it.
+    question and takes them again when the human allows it. A call that does not run in the
+    end gives them back and gives up its turn in the lock order (`CallLocks.withdraw`). Its
+    "before" snapshot (D31) is dropped before the question and taken again once the human
+    allows it.
 
     Returns:
         The human's answer. An escalation that ended without a human decision (stop,
@@ -1468,9 +1469,12 @@ async def ask(session: Session, step: Step) -> HumanAnswer:
                 )
     finally:
         if not allowed:
-            # Denied, refused, or this call was cancelled: the call's turn is given up, so
-            # that its agent's later calls need not wait for it.
+            # Denied, refused, or this call was cancelled: the call does not run. It gives
+            # back the locks it may hold and its turn, so that no other call waits for it.
+            session.locks.release(step)
             session.locks.withdraw(step)
+            # A second check that approved the call has marked it as running.
+            session._run_state.peek(key).running = False
             session._run_state.release(key)
     if step.tool_use_id:
         session._run_state.call(step.tool_use_id).running = True

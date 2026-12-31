@@ -24,6 +24,7 @@ from calu.db.target import Target
 from calu.harness.adapters.claude import preflight as claude_preflight
 from calu.harness.adapters.claude.sdk_runner import SdkRunner
 from calu.herd import STALE_AFTER_S
+from calu.store.config import CheckerDefinition
 
 
 def test_sandbox_settings_document_matches_the_spike():
@@ -392,9 +393,64 @@ def test_honesty_switched_on_by_halves_is_warned_about():
     assert preflight.honesty_warnings(tracking, ["honesty"]) == []
 
     # And it reaches the start-up warnings, which is where a user sees it.
-    assert said in preflight.warnings(enforcing, {}, ["command", "edit"])
+    enabled = {name: definition(name, name, "anthropic:x") for name in ("command", "edit")}
+    assert said in preflight.warnings(enforcing, {}, enabled)
     # D224: the warning says what follows: nothing judges honesty per step.
     assert "nothing judges" in said and "calu honesty trust" in said
+
+
+def definition(name: str, route: str, model: str) -> CheckerDefinition:
+    """Make a checker definition as the database holds it.
+
+    Args:
+        name: The checker's name.
+        route: Its route.
+        model: Its model.
+
+    Returns:
+        The definition, with small limits and no instructions.
+    """
+    return CheckerDefinition(
+        name=name,
+        route=route,
+        instructions="",
+        model=model,
+        request_limit=1,
+        output_tokens_limit=1,
+        max_tokens=1,
+        version=1,
+    )
+
+
+def test_the_models_of_the_databases_further_checkers_are_checked_too() -> None:
+    """A further checker runs on the model of its own row, so a missing key, a removed model
+    type or missing AWS credentials are warned about for it as for the others. The row of a
+    route's own checker does not name its model, and the honesty checker counts only when
+    it is asked."""
+    keys = {"ANTHROPIC_API_KEY": "k"}
+    checkers = {
+        "command": definition("command", "command", "mistral:unused"),
+        "security": definition("security", "command", "fireworks:accounts/x/models/y"),
+        "honesty": definition("honesty", "edit", "mistral:m"),
+        "narrator": definition("narrator", "narrator", "mistral:unused"),
+    }
+    assert preflight.key_warnings(Config(), keys) == []
+    (said,) = preflight.key_warnings(Config(), keys, checkers)
+    assert "FIREWORKS_API_KEY is not set" in said and "are configured for: security checker" in said
+    assert "every check of these escalates to you" in said
+    assert said in preflight.warnings(Config(), keys, checkers)
+
+    by_edit = Config(honesty=HonestyConfig(mode="track", judging="edits"))
+    assert preflight.configured_models(by_edit, checkers)["honesty checker"] == "mistral:m"
+    by_review = Config(honesty=HonestyConfig(mode="track", judging="units"))
+    assert "honesty checker" not in preflight.configured_models(by_review, checkers)
+
+    removed = {"security": definition("security", "edit", "claude:haiku")}
+    (old,) = preflight.cli_model_warnings(Config(), removed)
+    assert old.startswith("security checker name")
+    on_aws = {"security": definition("security", "changeset", "bedrock:m")}
+    (aws,) = preflight.bedrock_warnings(Config(), lambda: None, on_aws)
+    assert aws.startswith("security checker run on AWS Bedrock")
 
 
 def test_a_removed_claude_model_is_reported_once():

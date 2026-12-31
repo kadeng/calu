@@ -276,7 +276,9 @@ def server_state(run: Runner, name: str) -> str:
     done = run(_exec(name, "tmux", "display-message", "-p", "-t", SESSION, "#{pane_dead}"), None)
     if done.returncode != 0:
         return "none"
-    return "ended" if done.stdout.strip() == "1" else "running"
+    # Without the session, tmux still exits with 0 and prints an empty line when its server
+    # runs for another session.
+    return {"0": "running", "1": "ended"}.get(done.stdout.strip(), "none")
 
 
 def claude_login(run: Runner, name: str, user: str) -> bool:

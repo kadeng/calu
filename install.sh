@@ -44,7 +44,8 @@
 #                       `uv tool install` does not read calu's uv.lock. As root, everything
 #                       goes into /usr/local/lib/calu and the command into /usr/local/bin;
 #                       links there into /usr/local/lib/calu are deleted first, since uv
-#                       refuses to replace a command its receipt does not name.
+#                       refuses to replace a command its receipt does not name. If the
+#                       installation fails, those whose program is still there come back.
 #                       Root owns it, and only root can write to it; `calu ... --sudo` checks
 #                       this before it runs calu as root. As a user it goes where uv puts tools
 #                       (the command into ~/.local/bin, unless UV_TOOL_BIN_DIR, XDG_BIN_HOME
@@ -127,6 +128,10 @@
 
 set -euo pipefail
 
+# The path this script was started with, "" when bash reads it from a pipe. It is taken here,
+# because inside a function bash gives a piped script the name "main", which may be a file here.
+SCRIPT_PATH="${BASH_SOURCE[0]:-}"
+
 CALU_SOURCE_DEFAULT="https://github.com/kadeng/calu"
 CALU_SOURCE_DEFAULT_RAW="https://raw.githubusercontent.com/kadeng/calu/main/install.sh"
 ROOT_HOME="/usr/local/lib/calu"      # the root installation (agent/records/PLAN.md D212, D264)
@@ -164,7 +169,7 @@ fail() { say "error: $*"; exit 1; }
 is_root() { [ "$(id -u)" -eq 0 ]; }
 
 usage() {
-    sed -n '2,/^$/p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//' || true
+    sed -n '2,/^$/p' "${SCRIPT_PATH:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//' || true
     cat >&2 <<'EOF'
 Usage: install.sh [--without-root] [--ref REF] [--source URL] [--with-sandbox] [--without-codalu | --with-codalu] [--no-harnesses]
   curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | sudo bash
@@ -227,8 +232,8 @@ has_own_calu() {
     [ -x "$uv" ] && [ -d "$("$uv" tool dir 2>/dev/null)/calu" ]
 }
 
-# Step 1b. Arguments: the script's path, then its arguments. For a script read from a pipe, bash
-# gives "main" or "" as the path; it counts as a pipe unless a file of that name exists here.
+# Step 1b. Arguments: the script's path ("" for a script read from a pipe), then its arguments.
+# A path that names no file counts as a pipe.
 # Root needs nothing here. A user must have asked for an installation without root, or have one
 # already, which `calu upgrade` updates; the script then says what it means. Otherwise it fails
 # before anything was downloaded or written, and prints the whole command for both ways, with
@@ -298,11 +303,10 @@ https_url() {
     esac
 }
 
-# Step 1a. Only when neither --source nor --ref was given. Argument: the script's path, "main" or
-# "" for a script read from a pipe (see `require_root`). A path that names no file counts as a
-# pipe, which cannot tell where it came from: then the default stays and a message says so. For a
-# script inside a git checkout it asks on the terminal where to install from, and sets SOURCE and
-# REF:
+# Step 1a. Only when neither --source nor --ref was given. Argument: the script's path, ""
+# for a script read from a pipe. A path that names no file counts as a pipe, which cannot tell
+# where it came from: then the default stays and a message says so. For a script inside a git
+# checkout it asks on the terminal where to install from, and sets SOURCE and REF:
 #   1  origin's URL (SSH forms as https) at the current branch (detached: the commit); the
 #      default, and the answer without a terminal or with CALU_INSTALL_NONINTERACTIVE
 #   2  the checkout itself (file://) at its HEAD commit, unpushed commits included; it also
@@ -413,16 +417,19 @@ get_uv() {
 # Step 4, before the installation as root. uv refuses to replace a command in ROOT_BIN that
 # its receipt in ROOT_HOME/calu does not name ("Executable already exists"). A link into
 # ROOT_HOME is calu's own, so it is deleted, also when it belongs to a working installation
-# that is being updated. uv writes it again; if uv fails, the command stays missing. Any other
-# file named `calu` or `calu-claude` there is not calu's: the script fails and names it, and
-# leaves it as it is.
+# that is being updated. uv writes it again; `restore_commands` does if uv fails, from
+# REMOVED_COMMANDS, which gets the path and the target of each deleted link. Any other file
+# named `calu` or `calu-claude` there is not calu's: the script fails and names it, and leaves
+# it as it is.
 clear_stale_commands() {
     local name path
+    REMOVED_COMMANDS=()
     for name in calu calu-claude; do
         path="$ROOT_BIN/$name"
         if [ -L "$path" ]; then
             case "$(readlink "$path")" in
                 "$ROOT_HOME"/*)
+                    REMOVED_COMMANDS+=("$path" "$(readlink "$path")")
                     rm -f "$path"
                     continue
                     ;;
@@ -433,12 +440,24 @@ clear_stale_commands() {
     done
 }
 
+# Creates the links of REMOVED_COMMANDS again, except where the program is gone or the path
+# is taken. `install_calu` runs it when the script ends before uv has installed calu.
+restore_commands() {
+    set -- ${REMOVED_COMMANDS[@]+"${REMOVED_COMMANDS[@]}"}
+    while [ $# -ge 2 ]; do
+        if [ -e "$2" ] && [ ! -e "$1" ] && [ ! -L "$1" ]; then ln -s "$2" "$1"; fi
+        shift 2
+    done
+}
+
 # Step 4. Installs calu with uv, from SOURCE at REF. As root, into ROOT_HOME with the command
-# in ROOT_BIN, after clear_stale_commands; it then deletes ROOT_HOME/cache and removes the
+# in ROOT_BIN, after clear_stale_commands; if that or uv fails or is interrupted, the deleted
+# links come back (`restore_commands`). It then deletes ROOT_HOME/cache and removes the
 # other-write bit from everything under ROOT_HOME. As a user, into uv's tool directory.
 install_calu() {
     local spec="git+${SOURCE}@${REF}"
     if is_root; then
+        trap restore_commands EXIT
         clear_stale_commands
         say "installing calu ($spec) for root into $ROOT_HOME, the command in $ROOT_BIN"
         # umask 022: everything written is root's and not writable by others (`--sudo` checks it).
@@ -448,6 +467,7 @@ install_calu() {
                 UV_PYTHON_INSTALL_DIR="$ROOT_HOME/python" UV_CACHE_DIR="$ROOT_HOME/cache" \
                 "$UV" tool install --reinstall --compile-bytecode --quiet --exclude-newer "$MIN_AGE" "$spec"
         )
+        trap - EXIT
         rm -rf "$ROOT_HOME/cache"
         # uv leaves lock files that everybody may write; nobody but root may change anything here.
         find "$ROOT_HOME" -perm -o+w -not -type l -exec chmod o-w {} +
@@ -564,7 +584,8 @@ need_linker() {
 codalu_build() {
     local env_dir package work status rust_dir
     if is_root; then env_dir="$ROOT_HOME/calu"; else env_dir="$("$UV" tool dir)/calu"; fi
-    package="$("$env_dir/bin/python" -c 'import calu, os; print(os.path.dirname(calu.__file__))')" \
+    # -I: a `calu.py` or a package `calu` in the working directory is not calu, and would run here.
+    package="$("$env_dir/bin/python" -I -c 'import calu, os; print(os.path.dirname(calu.__file__))')" \
         || return 1
     [ -d "$package" ] || { say "calu's package directory was not found in $env_dir"; return 1; }
     work="$(mktemp -d)" || return 1
@@ -830,9 +851,9 @@ offer_setup() {
 
 main() {
     check_system "$@"
-    require_root "${BASH_SOURCE[0]:-}" "$@"
+    require_root "$SCRIPT_PATH" "$@"
     need_tools
-    choose_source "${BASH_SOURCE[0]:-}"
+    choose_source "$SCRIPT_PATH"
     get_uv
     install_calu
     record_source

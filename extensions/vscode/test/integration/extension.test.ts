@@ -190,11 +190,11 @@ suite('calu extension', function () {
     assert.deepEqual(changes(third.slice(second.length)).sort(), ['-# ab', '-# one']);
   });
 
-  test('callers and callees: the command asks the bridge and says what codalu cannot do', async () => {
+  test('callers and callees: the bridge refuses the request with the reason when codalu is not installed', async () => {
     const hello = await api.bridge.ensureStarted();
     assert.ok(hello.capabilities?.includes('codalu'));
     const greeter = path.join(vscode.workspace.workspaceFolders![0].uri.fsPath, 'greeter.py');
-    // The test image has no codalu program: the reason reaches the user, and nothing hangs.
+    // The test image has no codalu program: the bridge refuses with the reason, and nothing hangs.
     await assert.rejects(api.bridge.request('ide.codalu.uses', { path: greeter, line: 1 }), /codalu is not installed/);
   });
 

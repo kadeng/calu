@@ -575,6 +575,13 @@ class Server:
         async def check(sha: str) -> str | None:
             """Ask the database about a server token of this server.
 
+            The database refuses every token of a server whose heartbeat was silent for a
+            minute, for example after a suspend of the machine. The relay takes a refusal
+            for a revocation. So after a refusal this stamps the heartbeat, which shows that
+            the server runs, and asks once more.
+
+            Side effects: as `servers.token_label`; may stamp `servers.last_seen`.
+
             Args:
                 sha: The token's hash.
 
@@ -586,7 +593,11 @@ class Server:
             """
             if self.server_id is None or db is None:
                 return None
-            return await servers.token_label(db, self.server_id, sha)
+            server_id = self.server_id
+            label = await servers.token_label(db, server_id, sha)
+            if label is None and await servers.beat(db, server_id):
+                label = await servers.token_label(db, server_id, sha)
+            return label
 
         relay = Relay(self, check, self._relay_server(), insecure=self.options.insecure)
         named = self.options.relay_port

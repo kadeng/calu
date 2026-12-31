@@ -2865,12 +2865,34 @@ class CaluApp(App[None]):
         while another screen is on top (reached with Textual's own quit key): it then leaves
         at once, and the drafts are lost.
         """
-        if self.held and self.ask is None and len(self.screen_stack) == 1:
-            count = len(self.held)
-            what = "1 held draft is" if count == 1 else f"{count} held drafts are"
-            self._ask(f"{what} not sent and will be lost: detach?", self._leave)
+        if self.ask is None and len(self.screen_stack) == 1:
+            self._without_drafts("detach", self._leave)
+        else:
+            self._leave()
+
+    def _without_drafts(self, question: str, then: Callable[[], None]) -> None:
+        """Do something that ends the client; with held drafts, ask first.
+
+        Args:
+            question: What is about to happen, in a word or two, e.g. "detach".
+            then: Called at once without held drafts, else only for a yes. The drafts are
+                lost when the client ends.
+        """
+        if not self.held:
+            then()
             return
-        self._leave()
+        count = len(self.held)
+        what = "1 held draft is" if count == 1 else f"{count} held drafts are"
+        self._ask(f"{what} not sent and will be lost: {question}?", then)
+
+    def _switch(self, session_id: str) -> None:
+        """End the client; `calu attach` then attaches to another session.
+
+        Args:
+            session_id: The id of that session.
+        """
+        self.switch_to = session_id
+        self.exit()
 
     def _leave(self) -> None:
         """Close the connection and end the app."""
@@ -3375,6 +3397,8 @@ class CaluApp(App[None]):
             a running session has it   ──► switch to that one
             none has                   ──► ask `calu serve` to resume it, then switch
 
+        With held drafts, which would be lost, the client asks before either.
+
         Args:
             conversation: The conversation's id.
         """
@@ -3393,8 +3417,7 @@ class CaluApp(App[None]):
                 and not switch_refusal(row, self.model.calu_session_id, host)
             ]
             if usable:
-                self.switch_to = usable[0].id
-                self.exit()
+                self._without_drafts("switch", lambda: self._switch(usable[0].id))
             else:
                 self._request_session("resume", "")
 
@@ -3658,7 +3681,7 @@ class CaluApp(App[None]):
 
         The client ends with the session's id in `switch_to`; `calu attach` attaches to it.
         It ends only for a session `calu attach` accepts (`switch_refusal`): otherwise it
-        stays and says why.
+        stays and says why. With held drafts, which would be lost, it asks first.
 
             no running session starts with the id        ──► "0 running sessions start with"
             exactly one of them can be switched to       ──► switch to it
@@ -3706,8 +3729,7 @@ class CaluApp(App[None]):
                 reasons = "; ".join(f"{row.id}: {refusals[row.id]}" for row in found)
                 self.flash(f"cannot switch: {reasons}", error=True)
                 return
-            self.switch_to = usable[0].id
-            self.exit()
+            self._without_drafts("switch", lambda: self._switch(usable[0].id))
 
         self._with_sessions(switch)
 
@@ -3786,6 +3808,7 @@ class CaluApp(App[None]):
             password needed          ──► ask for it (again after a wrong one)
             a turn or a background   ──► ask first: `calu serve` stops this session when the
             task runs here               new one starts in the same directory (D337)
+            drafts are held          ──► ask first: they are lost when the client ends
             the server started it    ──► remember the session in `switch_to` and end the
                                          client; `calu attach` attaches to it next
             no server, or a refusal  ──► say why; nothing else changes
@@ -3855,8 +3878,7 @@ class CaluApp(App[None]):
                 except AdminFailed as error:
                     self.flash(f"no session started: {error}", error=True)
                     return
-                self.switch_to = session_id
-                self.exit()
+                self._switch(session_id)
 
             def answered(password: str | None) -> None:
                 """Go on with the password; without one nothing is asked for.
@@ -3884,7 +3906,7 @@ class CaluApp(App[None]):
                 yes: The answer of the confirmation, or True where none is needed.
             """
             if yes:
-                ask()
+                self._without_drafts("start the session", ask)
             else:
                 self.flash("no session started")
 
@@ -5676,18 +5698,19 @@ def worktree_directory(workspace: str, name: str) -> str:
         workspace: The project directory.
         name: A worktree's name (`calu.checkouts.worktree_name`): "" or "." for the main
             checkout, `<name>` for `.claude/worktrees/<name>`, a path relative to the project
-            or an absolute path otherwise. A name without `/` is always taken for one below
-            `.claude/worktrees`, so the result is wrong for a worktree directly in the
-            project directory.
+            or an absolute path otherwise.
 
     Returns:
-        The directory; it may not exist on this machine.
+        The directory; it may not exist on this machine. A name without `/` stands for the
+        directory below `.claude/worktrees`, unless only the project directory itself has a
+        checkout of that name on this machine.
     """
     if not name or name == "." or not workspace:
         return workspace
     if "/" in name:
         return str(Path(workspace) / name)
-    return str(Path(workspace) / WORKTREES / name)
+    below, direct = Path(workspace) / WORKTREES / name, Path(workspace) / name
+    return str(direct if not below.is_dir() and (direct / ".git").exists() else below)
 
 
 def describe_commit(workspace: str, rev: str) -> str:

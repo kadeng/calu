@@ -24,8 +24,8 @@ An agent's message is checked before it is stored, without a model:
 3. It holds no known secret value and no key shape.
 4. The member is within `arc.agent_per_minute` and `arc.agent_per_hour`.
 
-For `/arc info set` only the membership and the form and size of the JSON object are checked,
-not secrets or the rate limits.
+For `/arc info set` the membership, the form and size of the JSON object, and secrets (3) are
+checked, not the rate limits.
 
 A refused line is never cut or changed. The agent is told why.
 
@@ -48,11 +48,13 @@ delivered with the next note and start nothing.
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections import deque
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 import anyio
 
@@ -609,6 +611,11 @@ class ArcLink:
             return None
         if isinstance(command, SetInfo):
             # An agent sets its own information only (`nick` is None from `parse_arc`).
+            if self._leaks(_checked_text(command.extra)):
+                raise ArcError(
+                    "the information holds what looks like a secret (a key, a token or a "
+                    "password); it was not stored"
+                )
             await store.set_extra(member.channel, member.nick, command.extra)
             self._notes.append(f"Your information in {member.channel} is replaced.")
             return None
@@ -812,6 +819,32 @@ class ArcLink:
         await self.sync()
 
 
+def _checked_text(extra: dict[str, Any]) -> str:
+    """Write the information of a member as the text that is checked for secrets.
+
+    JSON writes a quote, a backslash and a line feed inside a string as an escape, which can
+    hide a secret from the check. So the names and strings follow without escapes.
+
+    Args:
+        extra: The information.
+
+    Returns:
+        The JSON text that `info_text` shows to the other members, then every name and every
+        string in the information, each from a new line on.
+    """
+    parts = [json.dumps(extra, ensure_ascii=False)]
+    values: list[Any] = [extra]
+    while values:
+        value = values.pop()
+        if isinstance(value, str):
+            parts.append(value)
+        elif isinstance(value, dict):
+            values += [*value, *value.values()]
+        elif isinstance(value, list):
+            values += value
+    return "\n".join(parts)
+
+
 def _label(line: str) -> str:
     """Name an `/arc` line in a note without repeating what it said.
 
@@ -825,5 +858,5 @@ def _label(line: str) -> str:
         "/arc" and the line's first word, cut to 40 characters, then " ..." if more
         followed it. "/arc" alone for an empty line.
     """
-    head, _, rest = line.strip().partition(" ")
-    return f"/arc {head[:40]}".strip() + (" ..." if rest.strip() else "")
+    head, *rest = line.split(None, 1) or [""]
+    return f"/arc {head[:40]}".strip() + (" ..." if rest else "")

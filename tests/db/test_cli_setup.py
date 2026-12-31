@@ -10,9 +10,6 @@ login of `calu_admin`, and `db-admin`, the database owner's) and is the password
 `calu_admin`. These tests give the server-wide role `calu_admin` passwords; the commands run
 in process, with stdin replaced and the local database's container replaced by the test
 server (`local_style`).
-
-`cli.main` also loads the tester's own env file (`~/.config/calu/.env`, with the checker API
-keys) into `os.environ`. The variables stay there after the test.
 """
 
 import io
@@ -258,6 +255,52 @@ async def test_set_password_changes_the_password_of_the_role(
         await anyio.to_thread.run_sync(lambda: setup(["--set-password", "--no-password"], "")) == 1
     )
     assert "contradict each other" in capsys.readouterr().err
+
+
+async def test_a_setup_that_ends_at_a_question_keeps_the_password_and_the_keys(
+    db_url: str, tmp_path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Ctrl-D at the last question of `calu setup --set-password`: the stored `user` login
+    still works, and the checkers' keys still open with the old password. The next setup
+    changes both. The test stores a made-up key in the test database."""
+    from calu import keys
+
+    local_style(monkeypatch, db_url)
+    store = CredentialStore(tmp_path / "credentials.json")
+
+    def setup(argv: list[str], stdin: str) -> int:
+        """Run `calu setup` in a thread."""
+        return run_setup(monkeypatch, store, argv, stdin)
+
+    argv = docker_flags(tmp_path, db_url)
+    assert await anyio.to_thread.run_sync(lambda: setup(argv, "old-pw\nold-pw\n")) == 0
+    owner = Target.parse(store.load(logins.DB_ADMIN, "old-pw"))
+    conn = await connect(db_url)
+    try:
+        db = Db(conn)
+        await keys.store(db, "MISTRAL_API_KEY", "made-up", "old-pw", "test")
+
+        async def end_of_input(_db: Db, _flag: bool | None) -> list[str]:
+            """End as `ask` does on Ctrl-D."""
+            raise cli.CliError("the input ended")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(cli, "_offer_instruction_updates", end_of_input)
+            typed = "old-pw\nnew-pw\nnew-pw\n"
+            assert await anyio.to_thread.run_sync(lambda: setup(["--set-password"], typed)) == 1
+        assert "the input ended" in capsys.readouterr().err
+        assert stored_password(store, "old-pw") == "old-pw"
+        assert await is_user_password(owner, "old-pw")
+        found = keys.decrypt_rows(await keys.rows(db), "old-pw")
+        assert found.values == {"MISTRAL_API_KEY": "made-up"}
+
+        assert await anyio.to_thread.run_sync(lambda: setup(["--set-password"], typed)) == 0
+        assert "keys in the database encrypted again" in capsys.readouterr().out
+        assert await is_user_password(owner, "new-pw")
+        found = keys.decrypt_rows(await keys.rows(db), "new-pw")
+        assert found.values == {"MISTRAL_API_KEY": "made-up"}
+    finally:
+        await conn.close()
 
 
 async def test_a_store_of_before_d265_is_converted_to_the_two_entries(

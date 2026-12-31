@@ -897,7 +897,7 @@ async def test_a_session_finds_a_fork_point(
         # A turn that does not exist is reported with both possible causes.
         missing = RunOptions(workspace=tmp_path, resume_id="claude-xyz", fork_before_turn=7)
         assert await _fork_point(Db(fresh), missing, Console()) is None
-        assert "knows no conversation with that id or no such turn" in (capsys.readouterr().out)
+        assert "knows no conversation with that id or no such turn" in (capsys.readouterr().err)
     finally:
         await fresh.close()
 

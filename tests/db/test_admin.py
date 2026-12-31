@@ -432,7 +432,7 @@ async def test_the_honesty_checker_is_seeded_off_and_switched_on_in_two_steps(db
         await admin.set_checker(db, "honesty", enabled=True)
         await admin.set_setting(db, "honesty.mode", "track")
         settings = await ConfigStore(db, Path("/w")).load()
-        assert "honesty" in settings.checkers, "now a session runs it on every edit"
+        assert "honesty" in settings.checkers, "now a session loads it"
         assert settings.config.honesty.mode == "track"
 
         # A mode calu does not know is refused rather than silently ignored.

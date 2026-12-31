@@ -1118,18 +1118,17 @@ async def _check_dirty_edits(
             session._dirty_texts,
             COMMAND_EDIT_FILES,
             COMMAND_EDIT_BYTES,
+            only,
         )
 
         def attributed() -> list[FoundChange]:
             """Attribute the changes (for a worker thread).
 
             Returns:
-                The changes of `files`, without those outside `only`.
+                The changes of `files`.
             """
             changes: list[FoundChange] = []
             for path, earlier, text in files:
-                if only is not None and path not in only:
-                    continue
                 # A file git did not list before had the content of the last commit,
                 # or did not exist.
                 was = before.digests.get(path) or (

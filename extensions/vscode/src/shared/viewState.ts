@@ -2295,7 +2295,7 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
     case 'permission_mode.changed':
       return typeof p.mode === 'string' && p.mode ? { ...state, permissionMode: p.mode } : state;
     case 'conversation_settings.changed': {
-      const settings = (p.settings ?? {}) as Record<string, unknown>;
+      const settings = p.settings && typeof p.settings === 'object' ? (p.settings as Record<string, unknown>) : {};
       return {
         ...state,
         conversation: conversationOf(settings),

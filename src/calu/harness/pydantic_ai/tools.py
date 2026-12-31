@@ -17,11 +17,10 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass, field
-from itertools import islice
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 import anyio
 from pydantic import BaseModel
@@ -130,6 +129,24 @@ def confine_path(workspace: Path, raw: str) -> Path:
     return path
 
 
+def _numbered(handle: TextIO) -> Iterator[tuple[int, str]]:
+    """Read a text file line by line, a very long line in pieces.
+
+    So a file of one huge line does not have to fit into the memory.
+
+    Args:
+        handle: The open file.
+
+    Yields:
+        The number of a line, from 1, and the line, or a piece of it with at most
+        `MAX_READ_CHARS` + 1 characters. All pieces of a line have its number.
+    """
+    number = 1
+    while piece := handle.readline(MAX_READ_CHARS + 1):
+        yield number, piece
+        number += piece.endswith("\n")
+
+
 def read_lines(workspace: Path, path: str, offset: int, limit: int) -> Outcome:
     """Read lines of a text file.
 
@@ -152,9 +169,11 @@ def read_lines(workspace: Path, path: str, offset: int, limit: int) -> Outcome:
     taken: list[str] = []
     size = 0
     with target.open(encoding="utf-8") as handle:
-        # Reading at most so much of a line keeps a file of one huge line out of the memory.
-        lines = iter(lambda: handle.readline(MAX_READ_CHARS + 1), "")
-        for number, line in enumerate(islice(lines, offset - 1, offset - 1 + limit), offset):
+        for number, line in _numbered(handle):
+            if number < offset:
+                continue
+            if number >= offset + limit:
+                break
             if "\0" in line:
                 return False, f"{path} is a binary file"
             size += len(line)
@@ -219,14 +238,14 @@ def project_files(
         ValueError: If the path is refused (`confine_path`).
         FileNotFoundError: If there is nothing at the path.
     """
+    root = workspace.resolve()
     base = confine_path(workspace, directory)
     if not base.exists():
         raise FileNotFoundError(f"there is no {directory}")
     if base.is_file():
         listed = SearchedFiles([str(base)])
     else:
-        listed = searched_files(base, [glob] if glob else [])
-    root = workspace.resolve()
+        listed = searched_files(base, [glob] if glob else [], root=root)
     paths = [Path(text) for text in listed.files]
     files = {p.relative_to(root).as_posix(): p for p in paths if not p.is_symlink()}
     remarks = []
@@ -244,7 +263,7 @@ def findings(lines: list[str], limit: int, remarks: list[str]) -> Outcome:
     Args:
         lines: What was found.
         limit: The most lines to show.
-        remarks: Why files are missing (`project_files`).
+        remarks: Why files are missing.
 
     Returns:
         True and the lines, with a remark if some are left out or some files were.
@@ -293,7 +312,8 @@ def find_lines(
 
     Returns:
         The matching lines (`calu.harness.pydantic_ai.grep_child`), at most
-        `MAX_FOUND_LINES`; or why there are none.
+        `MAX_FOUND_LINES`, and a remark if files were too large to be searched; or why there
+        are none.
 
     Raises:
         ValueError: If the path is refused (`confine_path`).
@@ -319,7 +339,11 @@ def find_lines(
         return False, f"the search took longer than {GREP_TIMEOUT_S:g} s; narrow it down"
     if done.returncode:
         return False, done.stderr.strip()
-    return findings(json.loads(done.stdout), MAX_FOUND_LINES, remarks)
+    answer = json.loads(done.stdout)
+    if answer["too_large"]:
+        largest = f"{grep_child.MAX_FILE_BYTES // 1024**2} MiB"
+        remarks.append(f"[{answer['too_large']} files larger than {largest} were not searched]")
+    return findings(answer["lines"], MAX_FOUND_LINES, remarks)
 
 
 # ---------------------------------------------------------------- The gate around them

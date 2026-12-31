@@ -186,8 +186,8 @@ class ParsedCommand:
     argvs: list[list[str]] = field(default_factory=list)
     """The words of each entry of `commands`, as parsed (quotes removed, but not re-split), so
     that a wrapper's quoted command keeps its arguments (`script -c 'git push --force'`, D175).
-    An assignment before a command keeps its quotes and is one word. A declaration, an `unset`,
-    a test and a standalone assignment are their raw text split at white space, quotes included.
+    An assignment, before a command or standing alone, keeps its quotes and is one word. A
+    declaration, an `unset` and a test are their raw text split at white space, quotes included.
     Same length and order as `commands`."""
     paths: list[ShellPath] = field(default_factory=list)
     error: str | None = None
@@ -489,8 +489,9 @@ class _Walker:
             and node.parent is not None
             and node.parent.type not in ("command", *_STATEMENT_TYPES)
         ):
-            self.result.commands.append(" ".join(self.text(node).split()))
-            self.result.argvs.append(self.text(node).split())
+            raw = self.text(node)
+            self.result.commands.append(" ".join(raw.split()))
+            self.result.argvs.append([raw] if kind == "variable_assignment" else raw.split())
             self.visit_children(node)
         elif kind == "file_redirect":
             self.redirect(node)
@@ -1089,8 +1090,11 @@ def _search_spec(
     flags = "".join(m[0] for m in map(COMBINED_FLAGS[name].match, values) if m)
     # `-u -u` is `-uu`: the options add up.
     unrestricted = flags.count("u") + values.count("--unrestricted")
-    git_ignore = unrestricted == 0 and not any(
-        v in ("--no-ignore", "--no-ignore-vcs", "--skip-vcs-ignores", "-U") for v in values
+    # `-U` is ag's `--skip-vcs-ignores`; in rg it is `--multiline`.
+    git_ignore = not (
+        unrestricted
+        or (name == "ag" and "U" in flags)
+        or any(v in ("--no-ignore", "--no-ignore-vcs", "--skip-vcs-ignores") for v in values)
     )
     hidden = (
         unrestricted >= (1 if name == "ag" else 2)

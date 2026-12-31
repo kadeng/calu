@@ -225,6 +225,11 @@ def test_only_what_an_earlier_calu_wrote_is_taken_for_calus_own_container() -> N
         Target.parse("service=calu").for_role("calu_session", PasswordAuth(password="x"))
     # A port that is no number is somebody's string, not calu's own container.
     assert Target.parse("host=127.0.0.1 port=x dbname=calu user=calu_owner").variant == "server"
+    # A mistyped port in a string for calu's own container is refused like any bad record.
+    # "²" is a digit for Python's `isdigit` and no number for `int`.
+    for port in ("54333333", "0", "²"):
+        with pytest.raises(TargetError, match="invalid"):
+            Target.parse(f"host=127.0.0.1 port={port} dbname=calu user=calu_owner password=p")
     with pytest.raises(TargetError, match="invalid"):
         Target.parse('{"calu_db": 2, "variant": "docker"}')
 

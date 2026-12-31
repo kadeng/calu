@@ -999,8 +999,9 @@ class SdkRunner:
                 found = await tool_definitions.sent(
                     program or claude_path(None), self.workspace, env, sources
                 )
-            except OSError as exc:
-                log.warning("the tools Claude Code sends could not be read: %s", exc)
+            except* OSError as group:  # `sent` raises most of them in a group
+                problem = group.exceptions[0]
+                log.warning("the tools Claude Code sends could not be read: %s", problem)
         if name not in found:
             found |= await tool_definitions.asked(name, program, self.workspace, env, sources)
         return found

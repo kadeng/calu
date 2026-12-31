@@ -1195,18 +1195,21 @@ class _Undecided:
     files, such as a deleted one."""
     name: str
     """Its dotted name there; codalu's whole id of the unit if `path` is ""."""
+    defined_in: str
+    """The file the unit was in, relative to the checkout's root, also if `path` is ""."""
     impact: Impact
-    """codalu's answer for the judged state."""
+    """codalu's answer for the judged state, with the units `_with_carried` adds."""
     contract: str
     """The contract it had."""
     sites: tuple[Site, ...]
-    """The places to sort."""
+    """The places to sort: those that decide about a unit of `unchanged`."""
     lines: Mapping[str, list[str]]
     """File -> its lines in the judged state."""
     lineage: lookups.Lineage | None
     """Its class and what that inherits from."""
     unchanged: frozenset[tuple[str, str]]
-    """The units with a place whose own text is the same in both states."""
+    """The units that only undecided places name (`Impact.remaining`) and whose own text is
+    the same in both states."""
 
 
 async def _came_and_went(
@@ -1275,20 +1278,25 @@ async def _came_and_went(
             continue
         followed.add(unit.id)
         using = impact.units("reaches", "covered")
-        open_sites: list[Site] = []
+        concerned = using
         if not is_new:
             using |= await _searched(session, checkout, change, unread or ()) if unread else set()
-            open_sites = impact.undecided()
+            concerned = using | impact.remaining(())
         unchanged = {
             place
-            for place in using | {(site.path, site.unit) for site in open_sites}
+            for place in concerned
             if place not in known and not await views.comparison.edited(*place)
         }
         path, name = views.place_of(unit.id)
         if units := using & unchanged:
             rebound.append(Rebound(checkout, path, name, *sides, tuple(sorted(units))))
-        sites = tuple(site for site in open_sites if (site.path, site.unit) in unchanged)
-        if sites:
+        if undecided := frozenset(unchanged - using):
+            deciding = {
+                one.carried or one
+                for one in impact.sites
+                if {(one.path, one.unit), (one.path, one.decorates or one.unit)} & undecided
+            }
+            sites = tuple(site for site in impact.undecided() if site in deciding)
             files = {site.path for site in sites}
             lines = await anyio.to_thread.run_sync(
                 _read_lines, checkout.root, files.difference(earlier)
@@ -1300,12 +1308,13 @@ async def _came_and_went(
                     checkout,
                     path,
                     name,
+                    unit.path,
                     impact,
                     contract,
                     sites,
                     lines,
                     lineage,
-                    frozenset(unchanged),
+                    undecided,
                 )
             )
     return rebound, left, followed
@@ -1319,7 +1328,7 @@ async def _sort_undecided(session: Session, removed: _Undecided, found: list[Reb
     """Let the sweep sort the places where codalu cannot tell whether they used a removed unit.
 
     Side effects: one model call or a few (`Sweep.triage`), none with
-    `honesty.dependents_judge` off; adds to `found`.
+    `honesty.dependents_judge` off or without a place to sort; adds to `found`.
 
     Args:
         session: The session.
@@ -1327,13 +1336,12 @@ async def _sort_undecided(session: Session, removed: _Undecided, found: list[Reb
         found: Gets an entry with the unchanged units whose places were not all dismissed.
     """
     dismissed: Collection[Site] = ()
-    if session.config.honesty.dependents_judge:
-        impact = removed.impact
-        target = Target(impact.target, removed.path, removed.contract, GONE, removed.lineage)
+    if session.config.honesty.dependents_judge and removed.sites:
+        name = removed.impact.target
+        target = Target(name, removed.defined_in, removed.contract, GONE, removed.lineage)
         swept = await _sweeper(session).triage(target, removed.sites, removed.lines.get)
         dismissed = swept.dismissed
-    kept = {(site.path, site.unit) for site in removed.sites if site not in dismissed}
-    if units := kept & removed.unchanged:
+    if units := removed.impact.remaining(dismissed) & removed.unchanged:
         found.append(
             Rebound(
                 removed.checkout,

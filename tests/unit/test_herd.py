@@ -211,6 +211,41 @@ def test_a_question_renders_its_options_and_how_to_answer() -> None:
     assert 'calu resolve 13 answer "your answer"' in shown
 
 
+@pytest.mark.anyio
+async def test_an_escalation_of_an_unknown_harness_does_not_hide_the_others() -> None:
+    """A newer calu on the same database may run an agent this one does not know. Its
+    escalation still renders, and the questions of the other agents are still listed."""
+    asked = {
+        "tool_name": "AskUserQuestion",
+        "tool_input": {"questions": [{"question": "Tabs or spaces?", "options": []}]},
+    }
+    foreign = {**asked, "harness": "from-the-future", "rendered": "## Its step"}
+    row = EscalationRow(
+        id=13,
+        session_id="s-1",
+        state="open",
+        reason="a question",
+        created_at=datetime(2026, 11, 10, 9, 30, tzinfo=UTC),
+        rendered="",
+        hostname="box",
+        directory="/w",
+    )
+    assert herd.escalated_call(foreign) is None
+    assert "## Its step" in herd.render_escalation(row, foreign)
+
+    class Rows:
+        """Stands in for the database: one open question of each harness."""
+
+        async def all(self, _query: str, _params: object) -> list[tuple[int, dict]]:
+            """Return the two escalations, whatever is asked."""
+            return [(1, foreign), (2, {**asked, "harness": "claude"})]
+
+    found = await herd.open_questions(Rows())  # type: ignore[arg-type]
+    assert [(key, [q.question for q in questions]) for key, questions in found.items()] == [
+        (2, ["Tabs or spaces?"])
+    ]
+
+
 def test_an_escalation_for_a_client_without_a_database_carries_its_questions() -> None:
     """The phone's list tells a question from a step by the field `questions`."""
     row = EscalationRow(

@@ -318,6 +318,8 @@ async def test_a_refused_request_is_kept_whole_in_the_refusal_file(
     """On 2026-11-26, narrator requests were refused as "reasoning_extraction", with
     nothing kept to find out what triggered it."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    root = logging.getLogger()
+    level = root.level
     logfile.setup("serve", io.StringIO())
     try:
         with caplog.at_level(logging.WARNING, logger="calu.models"):
@@ -347,7 +349,7 @@ async def test_a_refused_request_is_kept_whole_in_the_refusal_file(
         assert str(path) in warning.getMessage() and "secret plan" not in warning.getMessage()
         assert "secret plan" not in (tmp_path / "calu" / "log" / "serve.log").read_text()
     finally:
-        root = logging.getLogger()
+        root.setLevel(level)
         for logger in (root, logging.getLogger(logfile.REFUSALS_LOGGER)):
             for handler in [h for h in logger.handlers if getattr(h, logfile.CALU_HANDLER, False)]:
                 logger.removeHandler(handler)

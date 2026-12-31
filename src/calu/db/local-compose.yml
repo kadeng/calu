@@ -44,7 +44,10 @@ services:
       # the variable is unset, the named volume `calu-db_data` of earlier installations.
       - ${CALU_DB_DATA:-data}:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U calu_owner -d calu"]
+      # Over TCP: while the image initializes a new cluster, its temporary server listens on
+      # the Unix socket only. A check there would report ready too early, and `up` would then
+      # recreate the container in the middle of the initialization.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U calu_owner -d calu"]
       interval: 2s
       timeout: 3s
       retries: 30

@@ -401,7 +401,11 @@ class Transcript(ScrollView, can_focus=True):
     # ------------------------------------------------------------------ search
 
     def _find(self) -> None:
-        """Recompute which lines contain the query and keep the search on its line."""
+        """Recompute which lines contain the query and keep the search on its line.
+
+        A search that stood on no match takes the last match at or above the bottom of the
+        view, or the first match if there is none. This does not scroll.
+        """
         wanted = self.needle.lower()
         before = self.matches[self.match] if 0 <= self.match < len(self.matches) else None
         self.matches = [
@@ -412,6 +416,9 @@ class Transcript(ScrollView, can_focus=True):
         ]
         if before in self.matches:
             self.match = self.matches.index(before)
+        elif self.match < 0 and self.matches:
+            bottom = round(self.scroll_y) + self.scrollable_content_region.height - 1
+            self.match = max(0, bisect_right(self.matches, bottom) - 1)
         elif self.match >= len(self.matches):
             self.match = len(self.matches) - 1
 
@@ -433,10 +440,6 @@ class Transcript(ScrollView, can_focus=True):
         self.matches, self.match = [], -1
         if query:
             self._find()
-            bottom = round(self.scroll_y) + self.scrollable_content_region.height - 1
-            self.match = bisect_right(self.matches, bottom) - 1
-            if self.match < 0 and self.matches:
-                self.match = 0
             self._show_match()
         self.refresh()
         return len(self.matches)

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic_ai.exceptions import ModelHTTPError
@@ -18,6 +19,7 @@ from calu.harness.adapters.pydantic_ai.runner import PydanticAiRunner
 from calu.harness.api import NOT_FROM_USER, Fork
 from calu.harness.pydantic_ai import goals
 from calu.harness.pydantic_ai.goals import Goal, goal_command
+from calu.harness.pydantic_ai.loop import CodingAgent
 from calu.harness.pydantic_ai.storage import ConversationStore
 from calu.protocol.messages import AssistantText, Event, TurnResult, UserInput
 from tests.unit.test_pydantic_ai_harness import Running, call, running
@@ -167,6 +169,33 @@ async def test_an_interrupt_pauses_the_goal(tmp_path: Path) -> None:
         await session.runner.send("/goal X", "later")
         await session.turns(1)
         assert interrupted and session.of(TurnResult)[0].subtype == "interrupted"
+        assert "because you interrupted the work" in shown(session)[-1] and not model.checks
+        await session.runner.send("Go on.", "later")
+        await session.turns(2)
+        assert shown(session)[-1] == "**The goal is met.** done."
+
+
+async def test_an_interrupt_between_the_turn_and_the_check_pauses_the_goal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The turn has ended by itself and is being stored, so there is no request to cancel. No
+    check follows, and the user's next message continues the goal."""
+    keep = CodingAgent._keep
+    stored: list[int] = []
+
+    async def interrupted_while_stored(self: CodingAgent, *args: Any, **more: Any) -> None:
+        """Store a turn, and interrupt the agent after the first one."""
+        await keep(self, *args, **more)
+        stored.append(1)
+        if len(stored) == 1:
+            self.interrupt()
+
+    monkeypatch.setattr(CodingAgent, "_keep", interrupted_while_stored)
+    model = Worker("MET: done.")
+    async with running(tmp_path, model) as session:
+        await session.runner.send("/goal X", "later")
+        await session.turns(1)
+        assert session.of(TurnResult)[0].subtype == "success"
         assert "because you interrupted the work" in shown(session)[-1] and not model.checks
         await session.runner.send("Go on.", "later")
         await session.turns(2)

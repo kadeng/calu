@@ -4,6 +4,7 @@ Two links stand for two sessions that share one store. Nothing here starts a ses
 session's use of the link is tested in `tests/unit/test_arc_session.py`.
 """
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -13,6 +14,7 @@ from calu.arc.memory import MemoryArcStore
 from calu.arc.model import ArcError, Member, Wake
 from calu.arc.sessions import Run
 from calu.config import ArcConfig
+from calu.traces.redact import Secrets, redact_deterministic
 
 pytestmark = pytest.mark.anyio
 
@@ -414,6 +416,57 @@ async def test_an_agent_asks_about_a_member_and_sets_its_own_information() -> No
     (mine,) = await store.memberships("conv-a")
     assert mine.extra == {"task": "auth refactor"}
     assert "backend in #dev:\nnick: backend" in text and 'extra: {"task": "auth refactor"}' in text
+
+    # Every member can read it, so it is checked for secrets as a message is, also in a
+    # nested value and written with JSON's escapes. What was stored before stays.
+    escaped = "\\u0073ecret-token-1"
+    for value in ('{"key": "secret-token-1"}', f'{{"a": [{{"b": "{escaped}"}}]}}'):
+        await backend.agent_text(f"/arc info set #dev {value}")
+        note = backend.take()
+        assert note is not None and "looks like a secret" in note.text
+        assert '"/arc info ..." was not carried out' in note.text and "token-1" not in note.text
+        (mine,) = await store.memberships("conv-a")
+        assert mine.extra == {"task": "auth refactor"}
+
+
+@pytest.mark.parametrize("key", ["AKIAABCDEFGHIJKLMNOP", 'pass"word\\1'])
+@pytest.mark.parametrize("as_name", [False, True])
+async def test_jsons_escapes_hide_no_secret_in_an_agents_information(
+    key: str, as_name: bool
+) -> None:
+    """A key right after a line feed, and a known secret with a quote and a backslash, are found
+    although the JSON text writes these characters as escapes. Information without a secret but
+    with the same characters is stored."""
+    store = MemoryArcStore()
+    backend, _frontend = await two_agents(store)
+    secrets = Secrets({'pass"word\\1': "password"})
+    backend._leaks = lambda text: redact_deterministic(text, secrets) != text
+    await backend.settle(backend.take())  # type: ignore[arg-type]
+    text = f"line\n{key}"
+    held = {"a": [{text: 1} if as_name else {"b": text}]}
+    await backend.agent_text(f"/arc info set #dev {json.dumps(held)}")
+    note = backend.take()
+    assert note is not None and "looks like a secret" in note.text and key not in note.text
+    (mine,) = await store.memberships("conv-a")
+    assert mine.extra == {}
+    plain = {"a": ['line\n"quoted" \\ text']}
+    await backend.agent_text(f"/arc info set #dev {json.dumps(plain)}")
+    (mine,) = await store.memberships("conv-a")
+    assert mine.extra == plain
+
+
+async def test_a_refusal_repeats_nothing_after_a_tab() -> None:
+    """A tab ends the line's first word as a space does: the message is posted, and a refused
+    one is not repeated in the note."""
+    store = MemoryArcStore()
+    backend, _frontend = await two_agents(store)
+    await backend.settle(backend.take())  # type: ignore[arg-type]
+    (posted,) = await backend.agent_text("/arc #dev\tpushed to main")
+    assert posted.text == "pushed to main"
+    assert await backend.agent_text("/arc #dev\tsecret-token-1 is the key") == []
+    note = backend.take()
+    assert note is not None and "secret-token-1" not in note.text
+    assert '"/arc #dev ..." was not carried out' in note.text and "a secret" in note.text
 
 
 async def test_a_person_uses_info_and_msg_from_the_sessions_chat_and_join_numbers_a_nick() -> None:

@@ -172,7 +172,8 @@ class ReloadHold:
     def __init__(self) -> None:
         """Start with no hold placed."""
         self.held_from: AutoEscalate | None = None
-        """The categories before the hold; None until a hold was placed in this streak."""
+        """The categories at the first `place` of this streak, `HOLD_ALL` if the session held
+        everything already; None before it."""
 
     def place(self, current: AutoEscalate) -> bool:
         """Tell whether the hold has to be placed now, and remember what it replaces.
@@ -184,10 +185,10 @@ class ReloadHold:
             True for the first call of a streak, unless the session holds everything
             already. False afterwards, also when a person lowered the level since.
         """
-        if self.held_from is not None or current == HOLD_ALL:
+        if self.held_from is not None:
             return False
         self.held_from = current
-        return True
+        return current != HOLD_ALL
 
     def release(self, current: AutoEscalate) -> AutoEscalate | None:
         """End the streak after a reload that succeeded.
@@ -201,7 +202,7 @@ class ReloadHold:
             person chose another level since: their choice stays.
         """
         before, self.held_from = self.held_from, None
-        if before is not None and current == HOLD_ALL:
+        if before not in (None, HOLD_ALL) and current == HOLD_ALL:
             return before
         return None
 
@@ -1691,12 +1692,13 @@ async def _fork_point(db: Db, options: RunOptions, console: Console) -> Fork | N
     `--fork ID` keeps the whole conversation and needs nothing from the database.
     `--resume ID --fork-before-turn N` is resolved into the uuids Claude Code needs.
 
-    Side effect: reports the fork, or why it cannot be made, on the console.
+    Side effects: reports the fork on the console, or why it cannot be made as an error line
+    (`say`), which `calu serve` also gives to the client that asked for the session.
 
     Args:
         db: The database connection.
         options: What `calu run` was asked to do.
-        console: Where to report a problem.
+        console: Where to report the fork.
 
     Returns:
         The fork, or None: both when no fork was asked for and when it cannot be made. The
@@ -1708,12 +1710,7 @@ async def _fork_point(db: Db, options: RunOptions, console: Console) -> Fork | N
     turn = options.fork_before_turn
     if options.fork_id:
         if options.resume_id or turn is not None:
-            await console(
-                Log(
-                    level="error",
-                    message="--fork takes neither --resume nor --fork-before-turn with it",
-                )
-            )
+            say("calu: --fork takes neither --resume nor --fork-before-turn with it", error=True)
             return None
         await console(
             Log(
@@ -1728,28 +1725,18 @@ async def _fork_point(db: Db, options: RunOptions, console: Console) -> Fork | N
     if turn is None:
         return None
     if not options.resume_id:
-        await console(Log(level="error", message="--fork-before-turn needs --resume <session id>"))
+        say("calu: --fork-before-turn needs --resume <session id>", error=True)
         return None
     if turn < 2:
-        await console(
-            Log(
-                level="error",
-                message="a fork before turn 1 would keep nothing; pick turn 2 or later",
-            )
-        )
+        say("calu: a fork before turn 1 would keep nothing; pick turn 2 or later", error=True)
         return None
     point = await herd.fork_point(db, options.resume_id, turn)
     if point is None:
-        await console(
-            Log(
-                level="error",
-                message=(
-                    f"no fork point for turn {turn} of {options.resume_id}: either the database "
-                    "knows no conversation with that id or no such turn in it, "
-                    "or the turn's transcript uuids were not recorded (calu records them "
-                    "only for turns it saw itself)"
-                ),
-            )
+        say(
+            f"calu: no fork point for turn {turn} of {options.resume_id}: either the database "
+            "knows no conversation with that id or no such turn in it, or the turn's transcript "
+            "uuids were not recorded (calu records them only for turns it saw itself)",
+            error=True,
         )
         return None
     await console(
