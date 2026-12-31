@@ -16,6 +16,14 @@ use super::{File, Map, Set, SiteKind, View, join, last, parent, relative_in, rus
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+/// What the default export of a module (`module.exports = X`) makes of a name.
+enum ModuleDefault {
+    /// The name below the exported value.
+    Rewritten(String),
+    /// The export would rewrite its own result again, each time to a longer name.
+    Endless,
+}
+
 /// What a name means that begins with the ID of both a module and an alias
 /// ([`View::below_module`]).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -618,7 +626,8 @@ impl View {
     ///
     /// Stops at out-of-line Rust `impl` methods (`impl_owners`) and at names below a module
     /// (`below_module`) to avoid misrouting through a local import rename, and stops once `seen` exceeds
-    /// 1,024 distinct spellings (returning partial results with `limited = true`).
+    /// 1,024 distinct spellings (returning partial results with `limited = true`). A default
+    /// export that would lengthen a name without end counts as such a limit at its first repeat.
     ///
     /// Args:
     /// - `origin`: Calling module when expanding a lexical reference inside that module,
@@ -627,7 +636,8 @@ impl View {
     /// - `alternatives`: Candidate destinations for ambiguous aliases.
     ///
     /// Returns:
-    /// `(spellings, limited)` where `limited` is true if the 1,024-name budget was exceeded.
+    /// `(spellings, limited)` where `limited` is true if the 1,024-name budget was exceeded or a
+    /// default export would have exceeded it.
     fn alias_choices(
         &self,
         origin: Option<&str>,
@@ -637,6 +647,7 @@ impl View {
         let mut queue = vec![(id.to_owned(), origin.map(str::to_owned))];
         let mut seen = Set::new();
         let mut result = Set::new();
+        let mut limited = false;
         while let Some((n, cur_origin)) = queue.pop() {
             if !seen.insert(n.clone()) {
                 continue;
@@ -693,14 +704,16 @@ impl View {
                 prefix = parent(prefix);
             }
             if !matched {
-                if let Some(default_dest) = self.resolve_module_default(cur_origin.as_deref(), &n) {
-                    queue.push((default_dest, None));
-                } else {
-                    result.insert(n);
+                match self.resolve_module_default(cur_origin.as_deref(), &n) {
+                    Some(ModuleDefault::Rewritten(dest)) => queue.push((dest, None)),
+                    Some(ModuleDefault::Endless) => limited = true,
+                    None => {
+                        result.insert(n);
+                    }
                 }
             }
         }
-        (result, false)
+        (result, limited)
     }
 
     /// Resolve a CJS / `export =` single-value module export for `cur` when no explicit
@@ -717,12 +730,14 @@ impl View {
     /// - `cur`: Current qualified name being expanded.
     ///
     /// Returns:
-    /// Rewritten target spelling when a single-value module export applies, else `None`.
-    fn resolve_module_default(&self, origin: Option<&str>, cur: &str) -> Option<String> {
+    /// The rewritten spelling when a single-value module export applies, `Endless` when the same
+    /// export would apply to its own result again and again, else `None`. Example of `Endless`:
+    /// with `module.exports = X` in `m`, the unknown member `m.X.a` would become `m.X.X.a`.
+    fn resolve_module_default(&self, origin: Option<&str>, cur: &str) -> Option<ModuleDefault> {
         if origin != Some(cur)
             && let Some(dest) = self.module_defaults.get(cur)
         {
-            return Some(dest.clone());
+            return Some(ModuleDefault::Rewritten(dest.clone()));
         }
         if self.defs.contains_key(cur)
             || self.aliases.contains_key(cur)
@@ -735,7 +750,16 @@ impl View {
             if origin != Some(prefix)
                 && let Some(dest) = self.module_defaults.get(prefix)
             {
-                return Some(format!("{}{}", dest, &cur[prefix.len()..]));
+                // `dest` lies below the module, and `cur` is there already.
+                let repeats = dest.len() > prefix.len()
+                    && cur
+                        .strip_prefix(dest.as_str())
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+                return Some(if repeats {
+                    ModuleDefault::Endless
+                } else {
+                    ModuleDefault::Rewritten(format!("{}{}", dest, &cur[prefix.len()..]))
+                });
             }
             prefix = parent(prefix);
         }
@@ -779,7 +803,8 @@ impl View {
     /// Stops immediately on out-of-line Rust `impl` methods (`impl_owners`), at a name of a module
     /// that has the ID of an alias (`below_module`), or at a self-alias that points to a real
     /// definition in `defs`. An empty alias, a self-alias absent from `defs`, or a name that can
-    /// be the module's or the alias's returns `Some("?")`; exceeding 32 hops returns `None`.
+    /// be the module's or the alias's returns `Some("?")`; exceeding 32 hops, or a default export
+    /// that would exceed them (`ModuleDefault::Endless`), returns `None`.
     ///
     /// Args:
     /// - `origin`: Calling module when expanding a lexical reference inside that module,
@@ -787,7 +812,8 @@ impl View {
     /// - `n`: Qualified name whose longest prefix is rewritten at each hop.
     ///
     /// Returns:
-    /// `Some(resolved)` on clean termination, `Some("?")` on ambiguity, or `None` after 32 hops.
+    /// `Some(resolved)` on clean termination, `Some("?")` on ambiguity, or `None` after 32 hops or
+    /// at an endless rewrite.
     fn bounded_expansion(&self, mut origin: Option<&str>, n: &str) -> Option<String> {
         let mut cur = n.to_string();
         for _ in 0..32 {
@@ -849,15 +875,15 @@ impl View {
                 key = parent(key);
             }
             if !rewritten {
-                if let Some(default_dest) = self.resolve_module_default(origin, &cur) {
-                    if default_dest == cur {
-                        return Some(cur);
+                match self.resolve_module_default(origin, &cur) {
+                    Some(ModuleDefault::Rewritten(dest)) if dest != cur => {
+                        cur = dest;
+                        origin = None;
+                        continue;
                     }
-                    cur = default_dest;
-                    origin = None;
-                    continue;
+                    Some(ModuleDefault::Endless) => return None,
+                    _ => return Some(cur),
                 }
-                return Some(cur);
             }
         }
         None

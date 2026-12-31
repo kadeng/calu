@@ -677,6 +677,30 @@ function paint(s: AnyShape): void { s.draw() }
             self.assert_calls(r, "b.fallback", [*calls, ("m.withoutDefault", fallback)], old=old)
             self.assert_calls(r, "b.unrelated", [], old=old)
 
+    def test_a_default_export_beside_aliases_of_globals(self):
+        """`module.exports = X` beside `var a = global.a` keeps its answers and takes no time.
+
+        The default export would rewrite `runner.global.a` again and again, each time to a
+        longer name. The second part opens the module with 300 more such aliases, which has to
+        end within the ten seconds of the worker's request.
+        """
+        files = load_scenario("typescript/default_export_and_globals")
+        edited = files["runner.js"].replace("clearTimeout(this", "clearImmediate(this")
+        r = self.compare(
+            files,
+            {"runner.js": edited},
+            ["runner.create"],
+            gaps={"runner.js": "alias cycle or lookup budget exhausted"},
+        )
+        for old in (True, False):
+            self.assert_calls(r, "runner.create", [("main.known", "reaches")], old=old)
+        files["runner.js"] += "".join(f"var g{n} = global.g{n};\n" for n in range(300))
+        with tempfile.TemporaryDirectory() as root, Worker(BINARY, 10) as worker:
+            write_files(Path(root), files)
+            view = worker.call("open", root=root)["view"]
+            sites = worker.call("impact", view=view, targets=["runner.create"])["sites"]
+        self.assertIn(("main.known", "reaches"), [(s["owner"], s["answer"]) for s in sites])
+
     def test_field_writes_outside_the_class(self):
         """A field written through a subclass or a variable keeps the type its class gives it."""
         r = self.edited(
