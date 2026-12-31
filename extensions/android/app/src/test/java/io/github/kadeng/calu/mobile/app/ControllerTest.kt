@@ -10,6 +10,7 @@ import io.github.kadeng.calu.mobile.herd.AgentChoice
 import io.github.kadeng.calu.mobile.herd.Decision
 import io.github.kadeng.calu.mobile.herd.TooOld
 import io.github.kadeng.calu.mobile.herd.Turn
+import io.github.kadeng.calu.mobile.rpc.RpcClosed
 import io.github.kadeng.calu.mobile.rpc.RpcError
 import io.github.kadeng.calu.mobile.ssh.ChangedHostKey
 import io.github.kadeng.calu.mobile.ssh.KeyRefused
@@ -292,6 +293,37 @@ class ControllerTest {
         assertEquals("This step was decided already.", controller.state.value.message)
         controller.dismissMessage()
         assertNull(controller.state.value.message)
+    }
+
+    @Test
+    fun aDecisionLostWithTheConnectionSaysSoButNotAfterADisconnect() = runTest {
+        for (byTheUser in listOf(false, true)) {
+            val herd = FakeHerd().apply { open.add(escalation(1)) }
+            val (controller, _) = online(herd, FakeHerd().apply { open.add(escalation(1)) })
+            val answer = CompletableDeferred<Unit>().also { herd.holdResolve = it }
+            controller.openStep(1)
+            controller.drafts.notes["1"] = "kept"
+            controller.resolve(1, Decision.ALLOW, "kept")
+            runCurrent()
+            if (byTheUser) controller.disconnect() else herd.fail("the network changed")
+            answer.completeExceptionally(RpcClosed("the network changed"))
+            runCurrent()
+            assertFalse(controller.state.value.busy)
+            val message = controller.state.value.message
+            if (byTheUser) {
+                assertNull(message)
+                continue
+            }
+            assertTrue(message.orEmpty().startsWith("The connection was lost before the server confirmed your decision."))
+            // The message, the step and the note are still there once the connection is back.
+            advanceTimeBy(5_001)
+            runCurrent()
+            assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+            assertEquals(message, controller.state.value.message)
+            assertEquals(OpenStep(escalation(1)), controller.state.value.step)
+            assertEquals("kept", controller.drafts.notes["1"])
+            controller.disconnect()
+        }
     }
 
     @Test

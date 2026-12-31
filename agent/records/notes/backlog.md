@@ -81,6 +81,37 @@ From `test-plan.md` BX; none of them blocks anything:
 - In C++ `clangd` is asked twice when a declaration and its definition change together.
 - The words and buttons for "the conversation is there, go on" differ after a stop, a restart and a timeout, and between the clients.
 
+## What the honesty sweep and the test round of 2026-12-31 left
+
+From `test-plan.md` CM. The ids are those of the testers' reports.
+
+- **For the owner to decide**:
+  - A restart of `calu serve` loses the messages that wait in the queue, and the pane shows the warning only briefly (A2, `session/lifecycle.py`).
+    A repair has to store the queue or give the texts back to the client.
+  - Steps that waited behind another step's open card stay held after a switch to "Unchecked" and then go to the checkers (A6).
+  - A card that comes up under the pointer just before a single click can still be decided unread. Only the second click of a double click is
+    ignored since 2026-12-31 (A1).
+  - A diff piped into `patch` or `git apply` from a program other than `cat` is not checked by the rules. The command checker sees the line.
+  - An entry beside a decoy file asks again after every decision until somebody deletes it.
+- **VSCode and the pane**: Main loses its scroll position after a second escalation (A7, the cause is not proven). An image in the composer is gone after
+  a reload of the window (A10). At 200 % zoom in a narrow bar a card shows only its buttons, not the command (135). The pane switches to
+  "Unchecked" without a question; the live view asks, but does not mention code honesty (C7).
+- **Terminal**: drafts held during a `/start` are sent only after the next turn (C2). `/start` is refused while the client reconnects (C3).
+  `calu arc` shows no messages in 60 columns or less (C5). `calu protocol` and `calu token list` end with 120 when their output pipe closes (C6).
+  `/level` is missing in `--plain` (C7). A draft held while `/start` still starts the session is lost.
+- **Android**: the keyboard hides "Start" and "Cancel" of the dialog "New session" (D2). The dialog opens again with the directory and message of the
+  session just started (D3). The button "To the newest message" can cover the middle of "Answer" (D4). In the pane one tap switches to "Unchecked",
+  without a question or a description (D5). An open pane ignores a new font size until it is opened again (D6). After a lost connection the banner
+  shows "The kexTimeout (30000 ms) expired."
+- **Levels**: reads that need no check show PASS at "Unchecked", not UNJUDGED (C4). The history shows ESCALATE for a step that was decided (C8, as C18 below).
+- **Server**: after a failed first start of the local database the owner password stays in the container's configuration until a later start
+  succeeds. The next `calu db up` recreates the container once. `server_state` passes tmux the target `calu` without `=`, which also matches `calu-x`.
+  `uitest/setup-demo.sh` migrates before it stops the old server (T1).
+- **codalu** misses callers in these rare cases: a write through `this` in a TypeScript class, read in a subclass or through a variable; a
+  destructuring default outside `require()`; a destructured namespace constant; a Java private method and a static import of one name; a C# class
+  derived from `BlockingCollection`; a Kotlin operator on `Double`; a call in an array length inside a Rust field type; a static C function included through a macro.
+- **Comments in the migrations** 0001, 0005 and 0018 are wrong. An applied migration must not change, so this needs a new one.
+
 ## Small things the full test round of 2026-12-27 left
 
 From `test-plan.md` CC; none of them blocks anything. The ids are those of the testers' reports.

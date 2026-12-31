@@ -455,7 +455,8 @@ class Controller(
      * Decide a step, then read the lists again. The view of the step closes when the server
      * has taken the decision. If the step was decided already, the state gets a message saying
      * so. Without an online connection nothing is sent, and the state gets "Not connected."
-     * instead.
+     * instead. If the connection is lost before the server answers, nobody knows whether the
+     * decision arrived, and a message says so; after a disconnect by the user it does not.
      *
      * @param id The step.
      * @param decision The decision to send.
@@ -465,6 +466,11 @@ class Controller(
         deciding += id
         val taken = try {
             herd.resolve(id, decision, note)
+        } catch (closed: RpcClosed) {
+            if (current.value.link !is Link.Offline) {
+                say("The connection was lost before the server confirmed your decision. If the step still waits, decide it again.")
+            }
+            throw closed
         } finally {
             deciding -= id
         }

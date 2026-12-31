@@ -3,7 +3,7 @@
  * (the ladder of `calu.acp.modes`, also used by `calu attach`). Pure.
  *
  *     level        unchecked  commands  edits  subagents
- *     unchecked    on         off       off    off        no checker runs; calu's rules still ask
+ *     unchecked    on         off       off    off        no checker runs, calu's rules are off
  *     checkers     off        off       off    off        only a checker's escalation waits for a human
  *     edits        off        off       on     off
  *     writes       off        on        on     off
@@ -22,7 +22,7 @@ import kotlinx.serialization.Serializable
  * @property commands Every command waits for a human, even one the command checker approved.
  * @property edits Every file edit waits for a human, even one the edit checker approved.
  * @property subagents Every subagent's final result waits for a human.
- * @property unchecked No checker runs: Claude Code decides by itself; calu's rules still apply.
+ * @property unchecked No checker runs and calu's rules are off: the agent's own approval decides, if it has one.
  */
 @Serializable
 data class AutoEscalateFlags(
@@ -59,7 +59,7 @@ val LEVELS: List<Level> = listOf(
     Level(
         id = "unchecked",
         name = "Unchecked / Claude Code only",
-        description = "No checker runs: Claude Code decides by itself. calu's rules still ask you.",
+        description = "No checker runs and calu's rules are off: Claude Code decides by itself, and an agent without an approval of its own runs every step.",
         flags = AutoEscalateFlags(unchecked = true),
     ),
     Level(

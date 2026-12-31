@@ -560,3 +560,43 @@ Gemini Neon reviewed the first commit through `agy`. Fixed:
 Known limit: a checker the user created under the name `honesty-rules` or `trace-redaction` counts as one of calu's texts and is reset too.
 
 Not tried: the command in the owner's own installation. The browser tests were not run, because no web code changed.
+
+## CM. The round before the release: honesty sweep, "Unchecked", every front end (2026-12-31, requirement 173, D408)
+
+The sweep read the whole code twice for names and documentation that do not say what the code does (`898e9a11`, `13d3a2c5`). The bugs it found with a
+clear and limited repair are fixed in `66a80261` (codalu) and `b5dfaa2d` (the rest). At the level "Unchecked" calu's own rules are off since `0b754527`.
+
+| Layer | On | Result |
+|---|---|---|
+| Unit tests | `c4adbe74` | 6,765 passed, 6 skipped, 6 expected failures |
+| Database tests | `c4adbe74` | 439 passed, 10 skipped (the root tests) |
+| Browser tests | `c4adbe74` | 110 passed |
+| VSCode extension, unit tests | `c4adbe74` | 783 passed |
+| GitHub: checks, extension with a real VSCode | `c4adbe74` | passed |
+| Android unit tests | with the repair of D1 | 379 passed |
+| Root box, fuzz | `0b754527` | 30 and 10 passed |
+| codalu: Python tests, Rust tests, clippy | `418a016a` | 713 passed; the others passed |
+| Android on the emulator: screen tests, `e2e.sh` with and without a password | `0b754527` | passed; two runs broke because they overlapped, and passed alone |
+
+codalu did not finish on mocha's `lib` folder: a CommonJS default export was rewritten without end. Fixed in `418a016a`. 46 packages and scenario folders
+gave the same answers with the old and the new program.
+
+Three agents went through the front ends at `0b754527` with the scripted server: VSCode (A), web, chat pane and terminal (B, C), Android (D). They found no
+crash and no new traceback in the servers' logs. "Unchecked" works in all of them: a command on the deny list, a `calu` command and an edit of a
+generated file pass as UNJUDGED, a question of the agent still reaches the user, and "Checkers decide" stops these steps again.
+
+Fixed in `c4adbe74`, and D1 after it:
+
+- The second click of a double click on Allow decided the next step, unseen (A1; pane, live view and triage page). On Stop it paused the session (A9).
+- "Reset" and `calu config unset` left a checker's model in its definition, which then applied although "default" was shown (B1).
+- A step no checker read was labelled "Bash" without its command (C1).
+- At "Unchecked" the start warnings named checkers and deny lists as protection (A3), and an empty subagent result counted as reviewed (A4).
+- `/new <text>` in the pane dropped the text (B2). Escape did not close a menu after a click on its text (A8). The level selector did not say what a level does (A5).
+- The app said nothing when a decision was lost with the connection (D1).
+
+The other findings are in `backlog.md`. The most important one: a restart of `calu serve` loses the messages in the queue (A2).
+
+Not tested: real models (no live run in this round), the repairs by hand in the front ends (they have automated tests), D1 on the emulator, a real phone,
+appeals and trust in the clients, two VSCode windows, a light theme, a slow network, the decoy watch, the clock alarm and `unsupervised` at "Unchecked" in a front end.
+
+Evidence, outside the repository: `~/.cache/calu-uitest-3/share/run-20261231/bc/`, `~/.cache/calu-uitest-4/share/run-20261231/`, `/tmp/calu-android-run-20261231/`.
