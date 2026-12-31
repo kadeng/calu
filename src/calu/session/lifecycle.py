@@ -22,7 +22,7 @@ from calu.config import EMPTY_CHAT_SUMMARY, Effort
 from calu.context import TurnRecord
 from calu.harness.api import UNSET, Fork, ForkRefused, Runner, unwitnessed_turn
 from calu.logfile import one_line
-from calu.protocol.messages import ChatQueue, Log, State
+from calu.protocol.messages import Log, State
 from calu.session import (
     codalu_link,
     configuration,
@@ -36,6 +36,7 @@ from calu.session import (
     trace_files,
 )
 from calu.session.shared import SessionError, log
+from calu.store import WaitingMessage
 
 if TYPE_CHECKING:
     from calu.session.core import Session
@@ -157,6 +158,10 @@ async def start(
     conversation no conversation id. The row of a failed resume or fork has the id of the
     conversation it read (`_restore_context`).
 
+    A plain resume puts the chat messages the agent had not read when the conversation
+    stopped back into the queue, held (`requests._restore_queue`). It starts no turn for them.
+    A fork does not take them.
+
     If the agent would not get all of the project's `AGENTS.md`, a person is asked once the
     session has started, and no message reaches the agent before that
     (`calu.session.instructions`).
@@ -247,6 +252,11 @@ async def start(
     if session.config.honesty != laid.honesty:
         session.config.honesty = laid.honesty
         session.checkers = configuration._build_route_checkers(session)
+    # Read before this run's row exists, put back once the agent runs: after a start that
+    # failed, the next one still finds the messages. A fork leaves them to its origin.
+    unread_messages = (
+        await _unread_messages(session, resume_id) if resume_id and fork is None else []
+    )
     # The debug log of this run, from the settings of now; it is kept until the next start.
     session._debug = events._open_debug_log(session)
     session._calls_approved.clear()
@@ -364,10 +374,38 @@ async def start(
         await session.recorder.attempt(
             "storing an inherited turn with the fork", session.store.save_turn(turn)
         )
+    await requests._restore_queue(session, unread_messages)
     await events._set_state(session, "idle")
     if unread:
         # Not a tracked background task: reading the history waits for those.
         tg.start_soon(instructions._ask_about_instructions, session, unread)
+
+
+async def _unread_messages(session: Session, conversation_id: str) -> list[WaitingMessage]:
+    """Read the chat messages a conversation's agent had not read when it stopped.
+
+    Never raises: a failed read is logged and reported as a `log` warning.
+
+    Args:
+        session: The session.
+        conversation_id: The conversation that is resumed.
+
+    Returns:
+        The messages, oldest first; empty without any and after a failed read.
+    """
+    try:
+        return await session.store.queued_messages(conversation_id)
+    except Exception as exc:
+        log.warning("reading the queued messages failed", exc_info=True)
+        await events._emit_safely(
+            session,
+            Log(
+                level="warning",
+                message="The messages that waited in the queue when this conversation stopped "
+                f"could not be read: {one_line(str(exc))}",
+            ),
+        )
+        return []
 
 
 async def _run(
@@ -385,9 +423,9 @@ async def _run(
     D282).
 
     Side effects at the end of the run: cancels the honesty reviews in flight, releases the
-    session's locks and denies the open escalations. Drops the queued chat messages the
-    agent did not read: clients get a `log` warning with their number and then an empty
-    `chat.queue`. Waits for the background work of the
+    session's locks and denies the open escalations. Empties the queue of chat messages the
+    agent did not read; the stored copy stays for a resume, and clients get a `log` warning
+    that says so (`requests._empty_queue`). Waits for the background work of the
     last turn, ends the trace, records the end in the `sessions` row and deletes the
     write-set snapshots.
 
@@ -429,20 +467,7 @@ async def _run(
         with anyio.CancelScope(shield=True):
             session.locks.close()  # every lock and ticket of the session (D276)
             await session.desk.cancel_all(f"The {session._harness.agent_name} session ended.")
-            # Messages the agent did not read are lost with the session.
-            if lost := len(session._run_state.queue):
-                session._run_state.queue.clear()
-                session._run_state.held.clear()
-                session._run_state.send_now.clear()
-                await events._emit_safely(
-                    session,
-                    Log(
-                        level="warning",
-                        message=f"{lost} queued message(s) were not delivered: the session "
-                        "ended before the agent read them",
-                    ),
-                )
-                await events._emit_safely(session, ChatQueue(messages=[]))
+            await requests._empty_queue(session)
             await events._wait_quiet(session)  # the last turn is recorded before the session ends
             final: State = "failed" if session._run_state.run_error else "stopped"
             await events._set_state_safely(session, final)
@@ -464,7 +489,8 @@ async def _run(
 async def stop(session: Session) -> None:
     """Stop the Claude session and wait until its runner has ended.
 
-    Open escalations are cancelled (their tool calls are denied). Claude's text that was
+    Open escalations are cancelled (their tool calls are denied). No held message is written
+    to the agent any more (`RunState.stopping`). Claude's text that was
     not narrated yet is dropped. Waits for the background work of the last turn (narration,
     storing the turn, folding), at most `BACKGROUND_TIMEOUT_S` seconds, for the queued
     database writes, at most `QUEUED_WRITES_S` seconds (`events._wait_quiet`), and for the
@@ -488,6 +514,9 @@ async def stop(session: Session) -> None:
     # No change found after this stop is attributed from the calls of the stopped run.
     session._run_state.writes.clear()
     if not session._run_state.run_done.is_set():
+        # Before the denials: they can end the turn, and its end must not hand the next
+        # message of the queue to an agent that is about to end.
+        session._run_state.stopping = True
         await session.desk.cancel_all("The session was stopped.")
         assert session.runner is not None
         await session.runner.stop()

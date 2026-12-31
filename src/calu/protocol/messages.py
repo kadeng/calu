@@ -1519,15 +1519,18 @@ class QueuedMessage(BaseModel):
     to: str = "main"
     held: bool = False
     """True while calu still holds the message (a "queued" message for the main agent, sent
-    while a turn ran; it is written to Claude Code when the turn ends, D283): `chat.retract`
-    and `chat.send_now` apply to it. False once Claude Code has it."""
+    while a turn ran or left unread by an earlier run of the conversation; it is written to
+    Claude Code when a turn ends, D283): `chat.retract` and `chat.send_now` apply to it.
+    False once Claude Code has it."""
 
 
 class ChatQueue(Event):
     """The chat messages waiting to be taken in by Claude, oldest first (the whole list).
 
     Sent whenever the list changes: after `chat.send`, when Claude takes a message in (its
-    `user.input` arrives), and when the session ends (empty list). Not recorded in the history.
+    `user.input` arrives), and when the session ends (empty list). A resume of the conversation
+    sends the messages that were still unread again, held and with new ids. Not recorded in the
+    history.
     """
 
     method: ClassVar[str] = "chat.queue"

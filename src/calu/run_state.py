@@ -256,9 +256,21 @@ class RunState:
     (`Session.send_queued_now`). The end of the interrupted turn writes these alone and
     empties the set (`calu.session.requests._release_held`). The other held messages stay
     held until the next turn ends."""
+    images: dict[str, list[ChatImage]] = field(default_factory=dict[str, list[ChatImage]])
+    """The images of the messages of `queue` by their id, held or not, for the stored copy of
+    the queue (`calu.session.requests._store_queue`)."""
+    queue_asked: tuple[str, ...] = ()
+    """The ids of the messages in the copy of the queue that was last given to the store."""
+    queue_stored: tuple[str, ...] = ()
+    """The ids of the messages in the copy the store has confirmed. It differs from
+    `queue_asked` while a write waits, after one failed, and on a database without a place
+    for the queue."""
     clock_alarm: str | None = None  # a backward clock jump no human has answered yet (D32)
     store_failures: int = 0  # database writes that failed in a row (D59)
-    stopping: bool = False  # a stop was already started, so it is not started twice
+    stopping: bool = False
+    """A stop of this run has begun or was asked for. A failed database write then asks for no
+    other one (`calu.recorder.Recorder.failed`), and no held message is written to the agent
+    any more (`calu.session.requests._release_held`)."""
     later: deque[tuple[str, Callable[[], Awaitable[None]]]] = field(
         default_factory=deque[tuple[str, Callable[[], Awaitable[None]]]]
     )
@@ -285,7 +297,9 @@ class RunState:
         Every field has its default again, with these exceptions, which keep what `self` has
         (the same objects, so a task that still holds one of them sees the same content):
 
-        - `queue`, `held` and `send_now`: the end of a run empties them, not its start.
+        - `queue`, `held` and `send_now`: the end of a run empties them, not its start. A resume
+          of the conversation fills them again from the store
+          (`calu.session.requests._restore_queue`).
         - `clock_alarm`: it stays until a human has decided the escalation that shows it.
 
         `store_failures` and `stopping` start from their defaults like the rest. So the next

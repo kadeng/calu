@@ -232,7 +232,9 @@ export interface ChatImage {
  * The chat messages waiting to be taken in by Claude, oldest first (the whole list).
  *
  * Sent whenever the list changes: after `chat.send`, when Claude takes a message in (its
- * `user.input` arrives), and when the session ends (empty list). Not recorded in the history.
+ * `user.input` arrives), and when the session ends (empty list). A resume of the conversation
+ * sends the messages that were still unread again, held and with new ids. Not recorded in the
+ * history.
  */
 export interface ChatQueue {
   messages: QueuedMessage[];

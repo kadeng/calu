@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 import psycopg
+from pydantic import BaseModel, TypeAdapter
 
 from calu.comments import Comment
 from calu.context.foreign import own_words
@@ -48,6 +49,7 @@ from calu.db import Db
 from calu.harness.api import ToolDefinition
 from calu.protocol.messages import (
     AgentInfo,
+    ChatImage,
     CheckerRunInfo,
     EscalationContextResult,
     SessionHistoryResult,
@@ -118,6 +120,17 @@ def json_text(value: Any) -> str:
         The JSON text.
     """
     return json.dumps(storable(value), default=lambda item: storable(str(item)))
+
+
+class WaitingMessage(BaseModel):
+    """A chat message for the main agent that it has not read yet, as the store keeps it."""
+
+    text: str
+    images: list[ChatImage] = []
+
+
+WAITING_MESSAGES = TypeAdapter(list[WaitingMessage])
+"""Checks the value of `sessions.queued_messages`."""
 
 
 @dataclass(frozen=True)
@@ -614,6 +627,32 @@ class SessionStore(Protocol):
         Returns:
             The stored JSON value (`calu.conversation_settings.parse` checks it); None when
             the conversation has no row.
+        """
+        ...
+
+    async def set_queued_messages(self, messages: Sequence[WaitingMessage]) -> bool:
+        """Record the chat messages that the main agent has not read yet.
+
+        Args:
+            messages: All of them, oldest first; they replace what the row held.
+
+        Returns:
+            True if they were recorded; False if the store has no place for them (a database
+            without migration 0024).
+        """
+        ...
+
+    async def queued_messages(self, conversation_id: str) -> list[WaitingMessage]:
+        """Return the messages a conversation's agent had not read when its last run ended.
+
+        Needs no `start`: a session asks before its new row exists.
+
+        Args:
+            conversation_id: The conversation.
+
+        Returns:
+            What the newest run that recorded a list recorded last, oldest first. Empty if no
+            run recorded one or the store has no place for them.
         """
         ...
 
@@ -1832,6 +1871,55 @@ class DatabaseSessionStore:
             )
             row = await cur.fetchone()
         return row[0] if row else None
+
+    async def set_queued_messages(self, messages: Sequence[WaitingMessage]) -> bool:
+        """Write the unread chat messages into the run's row (see `SessionStore`).
+
+        Args:
+            messages: All of them, oldest first; they replace the column's value.
+
+        Returns:
+            True if they were written; False on a database without the column (migration 0024).
+
+        Raises:
+            psycopg.Error: On other database errors.
+        """
+        try:
+            await self._db.execute(
+                "UPDATE sessions SET queued_messages = %s::jsonb WHERE id = %s",
+                (json_text([m.model_dump() for m in messages]), self._require_session()),
+            )
+        except psycopg.errors.UndefinedColumn:
+            return False
+        return True
+
+    async def queued_messages(self, conversation_id: str) -> list[WaitingMessage]:
+        """Read the unread chat messages of a conversation (see `SessionStore`).
+
+        They come from the row started last among those that hold a list. The row of a start
+        that failed holds none, so it does not hide the list of the run before.
+
+        Args:
+            conversation_id: The conversation.
+
+        Returns:
+            The messages, oldest first; empty without such a row or without the column
+            (migration 0024).
+
+        Raises:
+            psycopg.Error: On other database errors.
+            pydantic.ValidationError: If the stored value is no list of messages.
+        """
+        try:
+            row = await self._db.one(
+                "SELECT queued_messages FROM sessions"
+                " WHERE conversation_id = %s AND queued_messages IS NOT NULL"
+                " ORDER BY started_at DESC LIMIT 1",
+                (conversation_id,),
+            )
+        except psycopg.errors.UndefinedColumn:
+            return []
+        return WAITING_MESSAGES.validate_python(row[0]) if row else []
 
     async def last_run_settings(self, conversation_id: str) -> tuple[str | None, str | None]:
         """Read the model and effort of a conversation's newest row (see `SessionStore`).

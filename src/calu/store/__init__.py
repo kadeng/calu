@@ -11,6 +11,7 @@ from calu.store.session import (
     SessionStore,
     StepDecision,
     StepRow,
+    WaitingMessage,
     turn_record,
 )
 from calu.store.trust import TrustedCommit, TrustedFile, TrustSource
@@ -33,5 +34,6 @@ __all__ = [
     "TrustedCommit",
     "TrustedFile",
     "UnknownProject",
+    "WaitingMessage",
     "turn_record",
 ]

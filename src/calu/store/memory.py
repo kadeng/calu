@@ -33,6 +33,7 @@ from calu.store.session import (
     SessionIdentity,
     StepDecision,
     StepRow,
+    WaitingMessage,
 )
 from calu.store.trust import TRUST_STRENGTH, TrustedCommit, TrustedFile, TrustSource, stronger
 
@@ -114,6 +115,11 @@ class MemorySessionStore:
     """What `conversation_settings` answers for a conversation, filled by a test."""
     own_settings: dict[str, str] = field(default_factory=dict)
     """What `set_conversation_settings` recorded last."""
+    stored_queues: dict[str, list[WaitingMessage]] = field(default_factory=dict)
+    """The unread messages earlier runs recorded, by conversation. `start` files the list of the
+    run before here; a test may fill it too."""
+    own_queue: list[WaitingMessage] | None = None
+    """What `set_queued_messages` recorded last in this run; None if it was not called."""
     model_changes: list[str | None] = field(default_factory=list)
     """Every model `set_model` recorded, in order."""
     trusted_commits: dict[str, TrustedCommit] = field(default_factory=dict)
@@ -130,12 +136,18 @@ class MemorySessionStore:
     async def start(self, identity: SessionIdentity) -> str:
         """Record the identity and return a fixed session id.
 
+        Side effect: `own_queue` of the run before moves to `stored_queues`, under its
+        conversation; without a conversation id it is dropped.
+
         Args:
             identity: Where the session runs.
 
         Returns:
             The session id "memory-session".
         """
+        if self.own_queue is not None and self.conversation_id:
+            self.stored_queues[self.conversation_id] = self.own_queue
+        self.own_queue = None
         self.identity = identity
         self.session_id = "memory-session"
         self.states.append("starting")
@@ -414,6 +426,32 @@ class MemorySessionStore:
             `stored_settings` of that conversation if a test filled it; else None.
         """
         return self.stored_settings.get(conversation_id)
+
+    async def set_queued_messages(self, messages: Sequence[WaitingMessage]) -> bool:
+        """Record the unread chat messages in `own_queue` (a copy of the list).
+
+        Args:
+            messages: All of them, oldest first; they replace what was recorded.
+
+        Returns:
+            True.
+        """
+        self.own_queue = list(messages)
+        return True
+
+    async def queued_messages(self, conversation_id: str) -> list[WaitingMessage]:
+        """Return the unread messages the conversation's last run recorded.
+
+        Args:
+            conversation_id: The conversation.
+
+        Returns:
+            `own_queue` if it is this store's own conversation and a list was recorded, else
+            `stored_queues` of that conversation; empty without either.
+        """
+        if self.own_queue is not None and conversation_id == self.conversation_id:
+            return list(self.own_queue)
+        return list(self.stored_queues.get(conversation_id, []))
 
     async def last_run_settings(self, conversation_id: str) -> tuple[str | None, str | None]:
         """Return the model and the effort of a conversation's newest run.

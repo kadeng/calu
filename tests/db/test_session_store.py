@@ -8,7 +8,7 @@ from calu import herd
 from calu.comments import Comment, Excerpt
 from calu.context.turns import StepRecord, TurnRecord
 from calu.db import Db, connect
-from calu.protocol.messages import AgentInfo
+from calu.protocol.messages import AgentInfo, ChatImage
 from calu.setup import setup
 from calu.store import (
     CheckerRun,
@@ -16,6 +16,7 @@ from calu.store import (
     SessionIdentity,
     StepDecision,
     StepRow,
+    WaitingMessage,
 )
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
@@ -961,6 +962,63 @@ async def test_the_own_settings_of_the_newest_run_come_back(db_url: str) -> None
         await resumed.set_conversation("claude-own")
         await resumed.set_conversation_settings({"honesty.judging": "edits"})
         assert await store.conversation_settings("claude-own") == {"honesty.judging": "edits"}
+    finally:
+        await conn.close()
+
+
+async def test_a_conversation_keeps_its_unread_messages(db_url: str) -> None:
+    """The newest run that recorded a list counts. A later run without one (a start that
+    failed) does not hide it, and an empty list of a later run does. Another conversation's
+    messages are never given."""
+    waiting = [
+        WaitingMessage(
+            text="look \x00 here", images=[ChatImage(media_type="image/png", data="iVBORw0KGgo=")]
+        ),
+        WaitingMessage(text="then this"),
+    ]
+    store, conn = await session_store(db_url)
+    try:
+        assert await store.queued_messages("conv-1") == []
+        await store.start(IDENTITY)
+        await store.set_conversation("conv-1")
+        assert await store.queued_messages("conv-1") == []
+        assert await store.set_queued_messages(waiting)
+
+        failed = DatabaseSessionStore(Db(conn))
+        await failed.start(IDENTITY)
+        await failed.set_conversation("conv-1")
+        other = DatabaseSessionStore(Db(conn))
+        await other.start(IDENTITY)
+        await other.set_conversation("conv-2")
+        assert await other.set_queued_messages([WaitingMessage(text="not yours")])
+
+        first, second = await store.queued_messages("conv-1")
+        assert (first.text.startswith("look"), first.images) == (True, waiting[0].images)
+        assert second == waiting[1]
+
+        resumed = DatabaseSessionStore(Db(conn))
+        await resumed.start(IDENTITY)
+        await resumed.set_conversation("conv-1")
+        assert await resumed.set_queued_messages([])
+        assert await store.queued_messages("conv-1") == []
+    finally:
+        await conn.close()
+
+
+async def test_a_database_without_the_column_keeps_no_unread_messages(db_url: str) -> None:
+    """calu still runs on a database without migration 0024."""
+    store, conn = await session_store(db_url)
+    try:
+        await store.start(IDENTITY)
+        await store.set_conversation("conv-1")
+        owner = await connect(db_url)
+        try:
+            await owner.execute("ALTER TABLE sessions DROP COLUMN queued_messages")
+        finally:
+            await owner.close()
+        assert not await store.set_queued_messages([WaitingMessage(text="waits")])
+        assert await store.queued_messages("conv-1") == []
+        await store.set_state("idle")
     finally:
         await conn.close()
 

@@ -1490,6 +1490,13 @@ subsection of the client you use.
   text goes back into the input field if that is empty and is discarded otherwise. Once
   Claude Code has the message, neither is possible any more. A message sent into the running
   turn goes to Claude Code at once.
+- Messages that Claude has not read when a session ends come back into the queue, with their
+  images, when the conversation is resumed. This also holds after a restart of `calu serve` or a
+  crash. They start no turn: send them with **Send now** or take them back. Otherwise they go
+  out one at a time, each after a turn has ended. If the process died just after Claude Code got
+  a message, that message can come back although Claude read it. A fork does not get them, and a
+  message to a subagent does not come back. The database needs the current migrations for this
+  (`calu db migrate`).
 - Send a message to a running background **subagent**.
 - Decide escalations and answer Claude's questions ([Deciding a step](#deciding-a-step)).
 - Show a step's command, checks, result and diff.

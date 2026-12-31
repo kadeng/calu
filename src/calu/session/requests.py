@@ -63,6 +63,7 @@ from calu.protocol.messages import (
 )
 from calu.session import events, found_changes, honesty_gate
 from calu.session.shared import SessionError, log
+from calu.store import WaitingMessage
 from calu.tokens import token_hash
 
 if TYPE_CHECKING:
@@ -932,6 +933,7 @@ async def send_chat(session: Session, params: ChatSendParams) -> None:
         )
         session._run_state.queue.append((queued, params.text))
         session._run_state.held[queued.id] = list(params.images)
+        session._run_state.images[queued.id] = list(params.images)
         await _emit_queue(session)
         return
     priority: Literal["next", "later"] = "next" if params.delivery == "inject" else "later"
@@ -963,18 +965,138 @@ async def send_chat(session: Session, params: ChatSendParams) -> None:
         id=f"q{next(session._queue_ids)}", text=params.text, delivery=params.delivery, to=params.to
     )
     session._run_state.queue.append((queued, text))
+    session._run_state.images[queued.id] = list(params.images)
     session._run_state.written[queued.id] = session._run_state.turns_ended
     await _emit_queue(session)
     await events._mark_busy(session)
 
 
 async def _emit_queue(session: Session) -> None:
-    """Send `chat.queue` with the messages that Claude has not taken in yet.
+    """Send `chat.queue` with the messages that Claude has not taken in yet, and store them.
 
     Args:
         session: The session.
     """
+    await _store_queue(session)
     await session.emit(ChatQueue(messages=[message for message, _ in session._run_state.queue]))
+
+
+async def _store_queue(session: Session) -> None:
+    """Give the store the messages for the main agent that it has not read yet.
+
+    So a message survives the end of the session and of its process: a resume of the
+    conversation puts it back into the queue (`_restore_queue`). A message to a subagent is
+    left out, because a resumed conversation has no running subagent. Nothing is written if
+    the list holds the same messages in the same order as before.
+
+    Side effects: queues the database write (`Recorder.attempt_later`), so nobody waits for
+    it; forgets the images of messages that left the queue.
+
+    Args:
+        session: The session.
+    """
+    run = session._run_state
+    waiting = [message for message, _ in run.queue if message.to == "main"]
+    ids = tuple(message.id for message in waiting)
+    for gone in run.images.keys() - set(ids):
+        del run.images[gone]
+    if ids == run.queue_asked:
+        return
+    run.queue_asked = ids
+    copy = [WaitingMessage(text=m.text, images=run.images.get(m.id, [])) for m in waiting]
+
+    async def write() -> None:
+        """Write the copy, and note its ids if the store took it."""
+        if await session.store.set_queued_messages(copy):
+            run.queue_stored = ids
+
+    await session.recorder.attempt_later("storing the queued messages", write)
+
+
+async def _restore_queue(session: Session, messages: Sequence[WaitingMessage]) -> None:
+    """Put messages an earlier run of the conversation left unread back into the queue.
+
+    They are held like messages sent while a turn runs, before any message sent since the
+    start. No turn starts for them: the user can send or withdraw each, and the end of the
+    next turn writes the oldest one to the agent (`_release_held`).
+
+    Side effects, unless `messages` is empty: changes the queue, stores it under this run,
+    sends `chat.queue` and a `log` line with the number of messages.
+
+    Args:
+        session: The session.
+        messages: The messages, oldest first.
+    """
+    if not messages:
+        return
+    run = session._run_state
+    entries: list[tuple[QueuedMessage, str]] = []
+    for message in messages:
+        queued = QueuedMessage(
+            id=f"q{next(session._queue_ids)}", text=message.text, delivery="queued", held=True
+        )
+        entries.append((queued, message.text))
+        run.held[queued.id] = list(message.images)
+        run.images[queued.id] = list(message.images)
+    run.queue[:0] = entries
+    await _emit_queue(session)
+    await session.emit(
+        Log(
+            message=f"{len(entries)} message(s) that {session._harness.agent_name} had not read "
+            "when the conversation stopped are in the queue again. They wait for your next "
+            "message, or send them now."
+        )
+    )
+
+
+async def _empty_queue(session: Session) -> None:
+    """Empty the queue at the end of a run and say what becomes of its messages.
+
+    The stored copy stays, so that a resume of the conversation finds it (`_restore_queue`).
+    Does nothing with an empty queue.
+
+    Side effects: waits up to `events.QUEUED_WRITES_S` for the queued database writes; empties
+    the queue; sends a `log` warning for the messages that come back and one, with their
+    texts, for those that may be lost; then sends an empty `chat.queue`. A message may be
+    lost if it was for a subagent, if the store did not confirm the newest copy, or if the
+    conversation has no id to resume it by.
+
+    Args:
+        session: The session.
+    """
+    run = session._run_state
+    if not run.queue:
+        return
+    messages = [message for message, _ in run.queue]
+    run.queue.clear()
+    run.held.clear()
+    run.send_now.clear()
+    run.images.clear()
+    with anyio.move_on_after(events.QUEUED_WRITES_S):
+        await session.recorder.written()
+    ids = tuple(message.id for message in messages if message.to == "main")
+    kept = set(ids) if ids == run.queue_stored and session.session_id else set[str]()
+    lost = [one_line(message.text, 200) for message in messages if message.id not in kept]
+    ended = f"the session ended before {session._harness.agent_name} read them"
+    if kept:
+        await events._emit_safely(
+            session,
+            Log(
+                level="warning",
+                message=f"{len(kept)} queued message(s) were not delivered: {ended}. They are "
+                "in the queue again when the conversation is resumed.",
+            ),
+        )
+    if lost:
+        await events._emit_safely(
+            session,
+            Log(
+                level="warning",
+                message=f"{len(lost)} queued message(s) were not delivered and may be lost: "
+                f"{ended}. {' | '.join(lost)}",
+            ),
+        )
+    await events._emit_safely(session, ChatQueue(messages=[]))
 
 
 def _held_index(session: Session, message_id: str) -> int:
@@ -1140,8 +1262,8 @@ async def _release_held(session: Session) -> None:
 
     A written message goes as a "later" message and starts the next turn. It stays in
     the queue, no longer held, until Claude takes it in. Does nothing without held
-    messages, without a running session, or while the question about incomplete standing
-    instructions is open. A failed write is reported as a `log` error
+    messages, without a running session, once a stop has begun, or while the question about
+    incomplete standing instructions is open. A failed write is reported as a `log` error
     and the message is dropped from the queue. The next held message is then written in
     its place, unless a message the user chose to send at once was written: then the
     others stay held.
@@ -1155,6 +1277,7 @@ async def _release_held(session: Session) -> None:
     if (
         not session._run_state.held
         or session._run_state.instructions_open
+        or session._run_state.stopping
         or session.runner is None
         or session._run_state.run_done.is_set()
     ):

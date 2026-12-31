@@ -173,6 +173,12 @@ ARM_KEYS = {"a": "allow", "d": "deny", "n": "note", "w": "detail", "o": "own"}
 
 ARM_LETTER = {name: letter for letter, name in ARM_KEYS.items()}
 
+QUEUE_STAYS = (
+    "messages in the queue come back when this conversation is resumed; those to subagents are lost"
+)
+"""What a confirmation says about unread messages when it stops a session whose conversation
+can be resumed (`calu.session.requests._restore_queue`)."""
+
 MODE_ANNOUNCE_S = 4.0
 """How long the client waits for the session to announce a mode it has stored for it."""
 
@@ -3921,7 +3927,7 @@ class CaluApp(App[None]):
                     "calu serve then stops this session, unless serve.one_session_per_directory "
                     "is off",
                     "its running turn ends; its background tasks and subagents are lost",
-                    f"messages in the queue that {self.model.agent_name} has not read are lost",
+                    QUEUE_STAYS,
                     "the conversation shown now stays stored and can be resumed later",
                 ],
                 self.palette,
@@ -4083,7 +4089,10 @@ class CaluApp(App[None]):
                 [
                     "the running turn ends; tool calls that run now are interrupted",
                     "background tasks and subagents of this session are lost",
-                    f"messages in the queue that {self.model.agent_name} has not read are lost",
+                    QUEUE_STAYS
+                    if resume
+                    else f"messages in the queue that {self.model.agent_name} has not read are "
+                    "lost",
                     "steps that wait for a decision are cancelled",
                     f"the conversation itself is kept: {self.model.agent_name} resumes it"
                     if resume
@@ -4150,7 +4159,7 @@ class CaluApp(App[None]):
                 [
                     "the running turn ends; tool calls that run now are interrupted",
                     "background tasks and subagents of this session are lost",
-                    f"messages in the queue that {self.model.agent_name} has not read are lost",
+                    QUEUE_STAYS,
                     "the conversation shown now stays stored and can be resumed later",
                 ],
                 self.palette,
