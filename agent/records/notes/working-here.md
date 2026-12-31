@@ -24,7 +24,8 @@ about the machine were true on 2026-12-01. Check one before relying on it.
 - **Checker and reviewer remarks:** weigh every one, style included, and act on it or say
   why not.
 - **Records:**
-  - `REQUIREMENTS.md` holds only what the owner stated, in the owner's words.
+  - `REQUIREMENTS.md` holds only what the owner stated: the rulings that still hold and an index of
+    the numbers. Its introduction says what a new requirement gets.
   - A decision is recorded as the owner's only if the owner made it. A proposal nobody
     objected to stays Claude's proposal.
   - A design gets its own note in `agent/records/notes/`; `PLAN.md` gets a short row.

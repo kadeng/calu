@@ -5,7 +5,7 @@ is rewritten, never appended to, and it is no changelog. Earlier handoffs live i
 
 | What | Where |
 |---|---|
-| The owner's words | `REQUIREMENTS.md` |
+| The owner's rulings, the index of the requirements | `REQUIREMENTS.md` |
 | Decisions, open questions (§3) | `PLAN.md` |
 | Designs not built, known limits, dead ends, how to read a removed note | `notes/open-designs-and-limits.md` |
 | Test runs, designs, measurements | `notes/` (`test-plan.md` for every run) |

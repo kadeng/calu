@@ -134,7 +134,7 @@ the top level, where every agent looks first.
 | Path | Content |
 |---|---|
 | `agent/standing-instructions/` | Mandatory instructions, see above |
-| `agent/records/REQUIREMENTS.md` | The owner's requirements, only as stated by the owner. Do not add derived requirements; those belong in `PLAN.md` |
+| `agent/records/REQUIREMENTS.md` | The owner's rulings that still hold, and an index of the numbered requirements. Only what the owner stated; derived requirements belong in `PLAN.md`. What calu does is described in `README.md`, `DOCUMENTATION.md` and `docs/` |
 | `agent/records/PLAN.md` | Design, decisions and phases |
 | `agent/records/HANDOFF.md` | Short-term memory for the next session. Rewritten, never appended to |
 | `agent/records/notes/` | Architecture notes, designs not built and known limits (`open-designs-and-limits.md`), the backlog and the test plan (`test-plan.md`) |
