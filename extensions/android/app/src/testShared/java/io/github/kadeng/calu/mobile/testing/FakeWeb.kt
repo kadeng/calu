@@ -58,6 +58,13 @@ class FakeWeb(
         return object : Tunnel {
             override val input: InputStream = socket.getInputStream()
             override val output: OutputStream = socket.getOutputStream()
+            override fun shutdownOutput() {
+                try {
+                    socket.shutdownOutput()
+                } catch (_: IOException) {
+                    // The socket is already closed.
+                }
+            }
             override fun close() = socket.close()
         }
     }

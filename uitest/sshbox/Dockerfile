@@ -1,4 +1,4 @@
-# The SSH box: a headless server for the PyCharm plugin's SSH mode (requirement 35). Linux with
+# The SSH box: a headless server for SSH bridge tests and Android end-to-end tests. Linux with
 # `sshd` (public-key login only), calu, PostgreSQL and a scripted `calu serve`; no desktop.
 # See ../README.md, "The SSH box".
 #

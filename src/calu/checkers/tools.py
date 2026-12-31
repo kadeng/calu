@@ -680,9 +680,9 @@ class CodeTools:
                 "it leads outside the project directory (a symbolic link); nothing outside "
                 "the project is readable"
             )
-        own = _calu_config_dir()
-        if real == own or own in real.parents:
-            raise ReadRefused("calu's own configuration is never readable")
+        for own in _calu_config_dirs():
+            if real == own or own in real.parents:
+                raise ReadRefused("calu's own configuration is never readable")
         if self.rules is not None and self.rules.in_trace_directory(real):
             # The traces are calu's record of this and earlier sessions (D232): a checker
             # judges the code, and reads the conversation in its own context only.
@@ -961,6 +961,22 @@ def _calu_config_dir() -> Path:
     """
     base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
     return Path(os.path.realpath(Path(base) / "calu"))
+
+
+def _calu_config_dirs() -> tuple[Path, ...]:
+    """Return every calu configuration directory to block from checker reads, resolved.
+
+    Includes `_calu_config_dir()` (this process's configuration directory) and, when
+    `calu.asuser.enter()` is active, the unprivileged user's own `~/.config/calu` as well.
+
+    Returns:
+        Deduplicated resolved paths to refuse.
+    """
+    dirs = [_calu_config_dir()]
+    user_dir = Path(os.path.realpath(asuser.home() / ".config" / "calu"))
+    if user_dir not in dirs:
+        dirs.append(user_dir)
+    return tuple(dirs)
 
 
 def _glob_base(pattern: str) -> tuple[str, ...]:

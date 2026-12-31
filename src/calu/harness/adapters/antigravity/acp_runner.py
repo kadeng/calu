@@ -41,6 +41,7 @@ import anyio
 from anyio import BrokenResourceError, ClosedResourceError
 from anyio.abc import Process
 
+from calu import asuser
 from calu.acp.peer import Peer
 from calu.checkers.model import Step
 from calu.harness.adapters.antigravity import mcp_tools, rules
@@ -90,6 +91,9 @@ from calu.protocol.messages import (
 )
 
 log = logging.getLogger(__name__)
+
+MAX_TRACKED_CALLS = 1024
+"""Maximum pending `PreToolUse` decisions kept in `_approved` or `_refused` at once."""
 
 ANTIGRAVITY_CAPABILITIES = Capabilities(
     calls_carry_definitions=True,
@@ -247,13 +251,15 @@ class AntigravityRunner:
         self._notes: dict[str, list[tuple[str, bool]]] = {}
         """Conversation id -> the notes its next model call gets, and whether each is
         reported as a message (`_queue_note`)."""
-        self._approved: set[str] = set()
-        self._refused: set[str] = set()
+        self._approved: dict[str, None] = {}
+        self._refused: dict[str, None] = {}
+        """Bounded insertion-ordered sets of call ids judged by `PreToolUse` and waiting
+        for `session/request_permission` (at most `MAX_TRACKED_CALLS` entries each)."""
         self._children: dict[str, str] = {}
         """Conversation id of a subagent -> its protocol id, the id of the call that started
         it (the key in `agents`)."""
         self._side: dict[str, list[str]] = {}
-        """Conversation id of each fork that answers or answered a side question -> its text."""
+        """Conversation id of each fork currently answering a side question -> its text."""
         self._updates_in, self._updates = anyio.create_memory_object_stream[
             dict[str, Any] | UserInput | anyio.Event
         ](math.inf)
@@ -435,7 +441,14 @@ class AntigravityRunner:
         params: dict[str, Any] = {"cwd": str(self._workspace), "mcpServers": []}
         # `agy` shows its agent only the beginning of a long AGENTS.md, so calu passes it on.
         whole = await anyio.to_thread.run_sync(rules.whole_rules, self._workspace)
-        record = Path(self._config.gemini_dir or default_gemini_dir()) / "calu-rules"
+        base = (
+            self._directory
+            if self._directory is not None
+            else asuser.expanduser(self._config.gemini_dir)
+            if self._config.gemini_dir
+            else default_gemini_dir()
+        )
+        record = base / "calu-rules"
         if resume_id is None:
             method = "session/new"
             told = "\n\n".join(part for part in (self._system_append, whole) if part)
@@ -764,6 +777,24 @@ class AntigravityRunner:
             key = conversation or self.session_id or ""
             self._notes.setdefault(key, []).append((text, shown))
 
+    def _remember_call_decision(self, acp_id: str, *, refused: bool) -> None:
+        """Record a `PreToolUse` decision for a later `session/request_permission`, bounded.
+
+        Evicts the oldest entry when the target map reaches `MAX_TRACKED_CALLS` so calls
+        that never trigger `session/request_permission` cannot grow memory without bound.
+
+        Args:
+            acp_id: The call's ACP identifier.
+            refused: True to record in `_refused`, False to record in `_approved`.
+        """
+        target = self._refused if refused else self._approved
+        other = self._approved if refused else self._refused
+        other.pop(acp_id, None)
+        target.pop(acp_id, None)
+        target[acp_id] = None
+        while len(target) > MAX_TRACKED_CALLS:
+            target.pop(next(iter(target)))
+
     async def _decide(self, step: Step, conversation: str) -> str:
         """Ask the gate, and a person if it says so, whether a call may run.
 
@@ -852,8 +883,10 @@ class AntigravityRunner:
         )
         if event == "PreToolUse":
             refusal = await self._decide(step, conversation)
-            (self._refused if refusal else self._approved).add(acp_id)
+            self._remember_call_decision(acp_id, refused=bool(refusal))
             return {"decision": "deny", "reason": refusal} if refusal else {"decision": "allow"}
+        self._approved.pop(acp_id, None)
+        self._refused.pop(acp_id, None)
         kind = step.call.kind
         if kind is ToolKind.COMMAND:
             self._queue_note(await self._gate.review_write_set(step), conversation)
@@ -899,10 +932,10 @@ class AntigravityRunner:
         if params.get("sessionId") in self._side:
             allowed = False
         elif acp_id in self._approved:
-            self._approved.discard(acp_id)
+            self._approved.pop(acp_id, None)
             allowed = True
         elif self._cancelled or acp_id in self._refused:
-            self._refused.discard(acp_id)
+            self._refused.pop(acp_id, None)
             allowed = False
         else:
             # The hook did not run or failed, so nobody has judged this call yet.
@@ -1000,6 +1033,7 @@ class AntigravityRunner:
         if not self._ready.is_set() or self._stopped:
             raise SideQuestionFailed("No Antigravity session is running.")
         forked = ""
+        chunks: list[str] = []
         try:
             with anyio.fail_after(SIDE_QUESTION_TIMEOUT_S):
                 opened = await self._peer.request(
@@ -1007,7 +1041,7 @@ class AntigravityRunner:
                     {"sessionId": self.session_id, "cwd": str(self._workspace), "mcpServers": []},
                 )
                 forked = str(opened["sessionId"])
-                self._side[forked] = []
+                self._side[forked] = chunks
                 prompt = _blocks(side_prompt(question, history), ())
                 await self._peer.request("session/prompt", {"sessionId": forked, "prompt": prompt})
         except TimeoutError as exc:
@@ -1018,8 +1052,11 @@ class AntigravityRunner:
             ) from exc
         finally:
             if forked:
-                await self._end_fork(forked)
-        answer = "".join(self._side[forked]).strip()
+                try:
+                    await self._end_fork(forked)
+                finally:
+                    self._side.pop(forked, None)
+        answer = "".join(chunks).strip()
         if not answer:
             raise SideQuestionFailed(
                 "Antigravity CLI gave no answer. The model may have wanted to use a tool."

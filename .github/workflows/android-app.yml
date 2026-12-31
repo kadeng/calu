@@ -29,8 +29,6 @@ on:
     branches: [main]
     paths: &paths
       - "extensions/android/**"
-      # The module `sessionview` compiles sources of the PyCharm plugin.
-      - "extensions/jetbrains/shared/src/main/**"
       - ".github/workflows/android-app.yml"
   pull_request:
     paths: *paths
@@ -80,7 +78,7 @@ jobs:
           mkdir -p "$folder"
           (umask 077; base64 -d <<<"$KEYSTORE" > "$folder/debug.keystore")
           echo "ANDROID_USER_HOME=$folder" >> "$GITHUB_ENV"
-      - run: ./gradlew --no-daemon --console=plain testDebugUnitTest assembleDebug
+      - run: ./gradlew --no-daemon --console=plain :sessionview:test testDebugUnitTest assembleDebug
       - run: cp app/build/outputs/apk/debug/app-debug.apk calu-debug.apk
       - name: show the certificate of the APK, which must be the secret's if there is one
         run: |

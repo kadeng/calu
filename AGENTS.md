@@ -149,7 +149,7 @@ the top level, where every agent looks first.
 | `src/calu/honesty.py`, `unit_ledger.py`, `change_queue.py`, `codalu/`, `refindex/` | Code honesty, and which code has to be judged again after a change |
 | `src/calu/db/`, `store/` | The database, its migrations, and the database as a session sees it |
 | `src/calu/protocol/`, `tui/`, `web/`, `ide/`, `acp/` | The client protocol and the clients |
-| `extensions/` | The VSCode extension with the web chat pane, the Android app, the PyCharm plugin |
+| `extensions/` | The VSCode extension with the web chat pane, the Android app |
 | `lib/codalu/` | codalu, in Rust: finds the code that uses a changed unit |
 | `tests/`, `test-scenarios/` | Tests, and the projects and recorded runs they open |
 | `scripts/`, `uitest/` | Test and manual scripts, the test desktop and the root box |

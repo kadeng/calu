@@ -29,7 +29,7 @@ describe('resolveCaluCommand', () => {
   });
 
   it('takes a single string as one program and refuses other shapes instead of throwing', () => {
-    // A string is what a user writes by mistake (and the PyCharm plugin's shape): it used to
+    // A string is what a user writes by mistake: it used to
     // throw inside the bridge's start and left the chat at "Starting calu…".
     expect(resolveCaluCommand(input([], { configured: ' /home/me/pwstore/calu ' }))).toEqual({
       ok: true,

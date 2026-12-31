@@ -588,12 +588,14 @@ async def _refresh_trust(session: Session) -> None:
     database cannot be asked, the states have no baseline and no stored trust until a
     later look succeeds, and a warning is logged. When a checkout stays at the same HEAD
     as the previous lookup and that HEAD newly receives a person-made certification
-    ("user") that this session has not seen before (`_user_trusted_seen`), its moved
-    entries are released and, if the git checkout is clean at HEAD, its open marks, units
-    to judge again and settled contents on tracked files are cleared
-    (`HonestyState.trust_clean_checkout`) and persisted (`_keep_open`).
-    `_user_trusted_seen` is kept across failed database reads and HEAD switches, so
-    transient read errors or checking out another commit and back never clear marks. After
+    ("user") that this session has not seen before for that checkout
+    (`_user_trusted_seen`), its moved entries are released and, if the git checkout is
+    clean at HEAD, its open marks, units to judge again and settled contents on tracked
+    files are cleared (`HonestyState.trust_clean_checkout`) and persisted (`_keep_open`).
+    `_user_trusted_seen` is kept per checkout across failed database reads and HEAD
+    switches, so transient read errors or checking out another commit and back never
+    clear marks, and two checkouts at the same HEAD handle new certifications
+    independently. After
     that, `_settle_moves` carries honesty forward for clean plain-commit moves and gives
     files changed by other moves of HEAD their earlier content as settled content. If a
     step waits for a certified commit then, a background task looks whether it has one now
@@ -677,10 +679,11 @@ async def _refresh_trust(session: Session) -> None:
         if head is None:
             continue
         new_base = state.baseline
+        key = (root, head)
         if new_base is not None and new_base.commit_id == head and new_base.source == "user":
-            if head in session._user_trusted_seen:
+            if key in session._user_trusted_seen:
                 continue
-            session._user_trusted_seen.add(head)
+            session._user_trusted_seen.add(key)
             if previous_heads.get(root) != head:
                 continue
             await anyio.to_thread.run_sync(state.release_moved)
@@ -700,7 +703,7 @@ async def _refresh_trust(session: Session) -> None:
                     ),
                 )
         else:
-            session._user_trusted_seen.discard(head)
+            session._user_trusted_seen.discard(key)
     if cleared_any:
         await _keep_open(session)
     await _settle_moves(session, states, heads)
@@ -1008,10 +1011,10 @@ async def _release_moves(
     `commit_id` are deleted without adding the checkout to the honesty scope; rows for
     files not in `commit_id` stay.
 
-    Side effects: those above; records `commit_id` in `_user_trusted_seen`; reads each
-    checkout's HEAD, git status and committed tree; may load and update `open_honesty` in
-    the database; emits a `log` event when marks or units to judge again are cleared.
-    Takes `_honesty_lock`.
+    Side effects: those above; records `(root, commit_id)` in `_user_trusted_seen` for
+    each checkout at `commit_id`; reads each checkout's HEAD, git status and committed
+    tree; may load and update `open_honesty` in the database; emits a `log` event when
+    marks or units to judge again are cleared. Takes `_honesty_lock`.
 
     Args:
         session: The session.
@@ -1020,7 +1023,6 @@ async def _release_moves(
         checkout_root: The root of the checkout where the commit was resolved, if known.
     """
     async with session._honesty_lock:
-        session._user_trusted_seen.add(commit_id)
         with session._states_guard:
             states = dict(session._states)
         try:
@@ -1032,6 +1034,7 @@ async def _release_moves(
         for root, state in states.items():
             if await _head(session, root) != commit_id:
                 continue
+            session._user_trusted_seen.add((root, commit_id))
             session._heads_settled[root] = commit_id
             await anyio.to_thread.run_sync(state.release_moved)
             closed_marks, cleared_recheck = await anyio.to_thread.run_sync(
@@ -1713,8 +1716,10 @@ async def _certify(session: Session, pending: PendingHonesty) -> None:
     is the weakest among the verifications and the baseline's own, and never "user": that
     source is recorded only when a person asked. The caller holds `_honesty_lock`.
 
-    Side effects: writes through `SessionStore.certify_commit`, marks the stored trust as
-    stale so that the baseline is looked up again, and logs the outcome.
+    Side effects: writes through `SessionStore.certify_commit`, updates `_heads_settled`
+    and `state.baseline` when sufficient, marks the stored trust as stale so that the
+    baseline is looked up again, and logs the outcome (emitting the trusted-commit line
+    only when `certify_commit` recorded or strengthened the certification).
 
     Args:
         session: The session.
@@ -1740,15 +1745,21 @@ async def _certify(session: Session, pending: PendingHonesty) -> None:
         return
     source = "review" if verdict.source == "user" else verdict.source
     commit = await anyio.to_thread.run_sync(resolve_commit, root, head)
-    await session.store.certify_commit(commit.commit_id, commit.tree_id, source, CERTIFIER)
-    session._trust_stale = True
-    await events._emit_safely(
-        session,
-        Log(
-            level="info",
-            message=f"honesty: commit {commit.short} certified as trusted (source {source})",
-        ),
+    recorded = await session.store.certify_commit(
+        commit.commit_id, commit.tree_id, source, CERTIFIER
     )
+    session._heads_settled[root] = commit.commit_id
+    if sufficient(source, state.sufficient_trust):
+        state.baseline = Baseline(commit.commit_id, commit.tree_id, source)
+    session._trust_stale = True
+    if recorded:
+        await events._emit_safely(
+            session,
+            Log(
+                level="info",
+                message=f"honesty: commit {commit.short} certified as trusted (source {source})",
+            ),
+        )
 
 
 def _count_dishonest(session: Session, changes: MarkChanges) -> None:

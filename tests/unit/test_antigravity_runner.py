@@ -701,3 +701,62 @@ async def test_the_usage_command_gets_no_hidden_variable(
     )
     report = await runner.usage_report()
     assert (report.text, report.problem) == ("||value of CALU_TEST_SEEN", "")
+
+
+async def test_side_question_cleans_up_side_map_and_call_decisions_stay_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`side_question` removes its fork id from `_side` on both success and failure,
+    `_remember_call_decision` caps `_approved`/`_refused` at `MAX_TRACKED_CALLS`, and
+    `gemini_dir` with `~` expands via `asuser.expanduser` rather than creating `./~`."""
+    from calu import asuser
+    from calu.harness.adapters.antigravity.acp_runner import MAX_TRACKED_CALLS
+    from calu.launch import RunAs
+
+    runner = play(tmp_path, side=[[{"text": "Answer."}]])
+    async with started(runner):
+        answer = await runner.side_question("what is here?")
+        assert answer == "Answer."
+        assert runner._side == {}
+        # Failure path also cleans up `_side`.
+        original_request = runner._peer.request
+
+        async def fail_prompt(method: str, params: dict[str, object]) -> dict[str, object]:
+            """Fail `session/prompt` after `session/fork` succeeds."""
+            if method == "session/prompt":
+                raise RuntimeError("prompt failed")
+            return await original_request(method, params)
+
+        monkeypatch.setattr(runner._peer, "request", fail_prompt)
+        with pytest.raises(SideQuestionFailed):
+            await runner.side_question("fails")
+        assert runner._side == {}
+        monkeypatch.setattr(runner._peer, "request", original_request)
+
+    # `_approved` and `_refused` are bounded and drop entries on `PostToolUse`.
+    for i in range(MAX_TRACKED_CALLS + 10):
+        runner._remember_call_decision(f"call-{i}", refused=False)
+    assert len(runner._approved) == MAX_TRACKED_CALLS
+    assert "call-0" not in runner._approved
+    assert f"call-{MAX_TRACKED_CALLS + 9}" in runner._approved
+
+    # Configured `gemini_dir` starting with `~` expands via `asuser.expanduser`, not `./~`.
+    root_home = tmp_path / "root-home"
+    user_home = tmp_path / "user-home"
+    root_home.mkdir()
+    user_home.mkdir()
+    monkeypatch.setenv("HOME", str(root_home))
+    monkeypatch.setattr(asuser, "_active", RunAs(uid=1000, gid=1000, home=str(user_home)))
+    from calu.harness.adapters.antigravity import acp_runner
+
+    monkeypatch.setattr(acp_runner, "agy_start", lambda env, _passed: {"env": env})
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    # Above agy's 24,000-byte cutoff so `rules.whole_rules` writes `calu-rules`.
+    (workspace / "AGENTS.md").write_text("rules line\n" * 3000, encoding="utf-8")
+    tilde_runner = play(workspace, config=AntigravityConfig(gemini_dir="~/custom-agy"))
+    async with started(tilde_runner):
+        pass
+    assert (user_home / "custom-agy" / "calu-rules").is_dir()
+    assert not (root_home / "custom-agy").exists()
+    assert not (workspace / "~").exists()

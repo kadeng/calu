@@ -4,7 +4,7 @@
 # Usage: calu/uitest/stop.sh [--remove]
 #
 # Without arguments the container is stopped and kept: run.sh starts it again
-# with the same home directory (VSCode profile, PyCharm settings, installed
+# with the same home directory (VSCode profile, installed
 # extensions). With --remove the container is deleted, which discards
 # everything inside it except /share (~/.cache/<name>/share on the host).
 # This script touches no container other than that one.

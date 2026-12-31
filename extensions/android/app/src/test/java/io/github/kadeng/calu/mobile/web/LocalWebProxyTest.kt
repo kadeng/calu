@@ -194,4 +194,40 @@ class LocalWebProxyTest {
         assertThrows(IOException::class.java) { readHead("GET / HT".byteInputStream()) }
         assertThrows(IOException::class.java) { readHead(("GET /" + "a".repeat(70_000)).byteInputStream()) }
     }
+
+    @Test
+    fun aHalfClosedRequestStillReceivesItsResponse() {
+        val (own, store) = testKeys()
+        val arrived = CountDownLatch(1)
+        FakeWeb(reply = {
+            arrived.countDown()
+            Thread.sleep(100)
+            "200 OK" to "<p>after half-close</p>"
+        }).use { web ->
+            LocalWebProxy(own, web::dial).use { proxy ->
+                val host = proxy.address.removePrefix("https://")
+                val port = proxy.address.substringAfterLast(':').toInt()
+                val context = javax.net.ssl.SSLContext.getInstance("TLS").apply {
+                    init(
+                        javax.net.ssl.KeyManagerFactory.getInstance(javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm())
+                            .apply { init(store, TEST_STORE_PASSWORD) }.keyManagers,
+                        javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm())
+                            .apply { init(store) }.trustManagers,
+                        null,
+                    )
+                }
+                (context.socketFactory.createSocket("127.0.0.1", port) as javax.net.ssl.SSLSocket).use { client ->
+                    client.soTimeout = 10_000
+                    client.startHandshake()
+                    client.outputStream.write("GET /slow HTTP/1.1\r\nHost: $host\r\n\r\n".toByteArray())
+                    client.outputStream.flush()
+                    assertTrue(arrived.await(10, TimeUnit.SECONDS))
+                    // Half-close the request stream while the response is still being prepared.
+                    client.shutdownOutput()
+                    val answer = client.inputStream.readBytes().decodeToString()
+                    assertTrue(answer, answer.startsWith("HTTP/1.1 200 OK\r\n") && answer.endsWith("<p>after half-close</p>"))
+                }
+            }
+        }
+    }
 }

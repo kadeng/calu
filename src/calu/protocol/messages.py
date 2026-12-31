@@ -40,8 +40,7 @@ __all__ = ["AutoEscalate"]  # defined in `calu.config`, which Config embeds it i
 PROTOCOL_VERSION = 2
 """The version calu names to its clients. Version 2 calls the conversation's id `conversation_id`;
 in version 1 it was `claude_session_id`. A client does not name its own version. If it differs, the
-VSCode extension shows a warning, the PyCharm plugin writes a line to its log, and the Android app
-says nothing."""
+VSCode extension shows a warning and the Android app says nothing."""
 
 CLOSE_TOKEN_REVOKED = 4001
 """WebSocket close code: the session closed the connection because the client's token was

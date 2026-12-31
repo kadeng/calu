@@ -1355,8 +1355,7 @@ export function linkBanner(state: ViewState): string | undefined {
 
 /**
  * Describe the status bar item: the one place of the window that always shows calu, also
- * while its view is hidden (as the PyCharm plugin's "calu: N waiting" widget). A click opens
- * the chat.
+ * while its view is hidden. A click opens the chat.
  *
  *     calu not found            $(shield) calu: not installed
  *     no session attached       $(shield) calu

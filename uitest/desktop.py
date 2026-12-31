@@ -18,7 +18,6 @@ Commands::
     key <combo>               press a key or chord: enter, ctrl+shift+p, alt+F4
     shell <command>           run a shell line as user `cua` (DISPLAY=:1), print output
     open-vscode [folder]      start VSCode (default folder /workspace/calu)
-    open-pycharm [folder]     start PyCharm (default: no folder, welcome screen)
     windows                   list the titles of the open windows
     viewer-url                print a browser link to watch and use the desktop
 
@@ -271,30 +270,6 @@ async def open_vscode(folder: str | None = None) -> str:
     return await start_detached(["uitest-code", folder or DEFAULT_VSCODE_FOLDER], "uitest-code.log")
 
 
-async def open_pycharm(folder: str | None = None) -> str:
-    """Start PyCharm in the desktop, optionally on a project folder.
-
-    Uses the image's launcher `uitest-pycharm`. The first start shows
-    JetBrains' own dialogs (user agreement, data sharing, licence); this
-    helper answers none of them. PyCharm writes `.idea` into the project, so
-    the folder must be writable (not /workspace/calu). A failure after the
-    start is only in the log file.
-
-    Args:
-        folder: Project folder inside the container. None shows the welcome
-            screen.
-
-    Returns:
-        The "started: ..." line of `start_detached`.
-
-    Raises:
-        DesktopError: The desktop is not reachable or has no such launcher.
-    """
-    return await start_detached(
-        ["uitest-pycharm", *([folder] if folder else [])], "uitest-pycharm.log"
-    )
-
-
 async def windows() -> str:
     """List the titles of the windows on the desktop.
 
@@ -357,7 +332,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("line")
     p.add_argument("--timeout", type=float, default=120.0, help="seconds (default 120)")
     sub.add_parser("open-vscode", help="start VSCode").add_argument("folder", nargs="?")
-    sub.add_parser("open-pycharm", help="start PyCharm").add_argument("folder", nargs="?")
     sub.add_parser("windows", help="list window titles")
     p = sub.add_parser("viewer-url", help="print a browser link to the desktop")
     p.add_argument("--ttl", type=int, default=8 * 3600, help="seconds (default 8 h)")
@@ -389,7 +363,6 @@ async def run(args: argparse.Namespace) -> int:
         "type": lambda: type_text(args.text),
         "key": lambda: key(args.combo),
         "open-vscode": lambda: open_vscode(args.folder),
-        "open-pycharm": lambda: open_pycharm(args.folder),
         "windows": windows,
         "viewer-url": lambda: viewer_url(args.ttl, view_only=args.view_only),
     }

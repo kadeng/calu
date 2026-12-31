@@ -63,14 +63,13 @@ def local_desktop(desktop: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     return desktop
 
 
-@pytest.mark.parametrize("opener", ["open_vscode", "open_pycharm"])
 def test_a_missing_launcher_is_an_error(
-    local_desktop: Any, monkeypatch: pytest.MonkeyPatch, opener: str
+    local_desktop: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`setsid -f` exits with 0 for a missing program, so its status alone does not tell."""
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     with pytest.raises(local_desktop.DesktopError, match=r"could not start uitest-.*not found"):
-        asyncio.run(getattr(local_desktop, opener)())
+        asyncio.run(local_desktop.open_vscode())
 
 
 def test_a_program_that_is_there_starts(local_desktop: Any, tmp_path: Path) -> None:

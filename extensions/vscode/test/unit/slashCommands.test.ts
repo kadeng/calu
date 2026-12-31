@@ -291,6 +291,10 @@ describe('Markdown rendering', () => {
     expect(renderMarkdownHtml('rm -rf &#x202e;gnp')).toBe('<p>rm -rf ⟦RLO⟧gnp</p>\n');
     // A link to a local file keeps its path as data; the chat decides what it opens.
     expect(renderMarkdownHtml('[x](file:///etc/passwd#L3)')).toBe('<p><a href="#" data-file="/etc/passwd:3">x</a></p>\n');
+    expect(renderMarkdownHtml('![secret](file:///etc/passwd#L3)')).toBe(
+      '<p><a href="#" data-file="/etc/passwd:3">[image: secret]</a></p>\n',
+    );
+    expect(renderMarkdownHtml('![x](file:///etc/passwd)')).not.toContain('href="file:');
     expect(renderMarkdownHtml('[x](file://server/share)')).not.toContain('<a');
     expect(renderMarkdownHtml('see https://example.org now')).toContain('<a href="https://example.org">');
   });

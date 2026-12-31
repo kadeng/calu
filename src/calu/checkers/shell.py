@@ -615,13 +615,12 @@ class _Walker:
         a read of PATH (D147); `git show HEAD:.env` was allowed because `git show` is.
 
         Args:
-            args: The arguments after `git`. Global options before the subcommand (`-C dir`,
-                `-c key=value`, `--no-pager`) are skipped.
+            args: The arguments after `git`. Global options before the subcommand
+                (`_git_subcommand_index`: `-C dir`, `-c key=value`, `--git-dir dir`,
+                `--work-tree dir`, `--no-pager`, ...) are skipped.
         """
         values = [a.value for a in args]
-        i = 0
-        while i < len(values) and values[i].startswith("-"):
-            i += 2 if values[i] in ("-C", "-c") else 1
+        i = _git_subcommand_index(values)
         if i >= len(values) or values[i] not in ("show", "cat-file"):
             return
         for value in values[i + 1 :]:
@@ -649,9 +648,7 @@ class _Walker:
             args: The arguments after `git`.
         """
         values = [a.value for a in args]
-        i = 0
-        while i < len(values) and values[i].startswith("-"):
-            i += 2 if values[i] in ("-C", "-c") else 1
+        i = _git_subcommand_index(values)
         if i >= len(values):
             return
         sub, rest = values[i], args[i + 1 :]
@@ -849,6 +846,39 @@ class _Walker:
 
 GLOB_LIMIT = 1000
 """Most matches of one glob that `expand` returns."""
+
+_GIT_GLOBAL_WITH_VALUE = frozenset(
+    {
+        "-C",
+        "-c",
+        "--git-dir",
+        "--work-tree",
+        "--namespace",
+        "--config-env",
+        "--super-prefix",
+        "--exec-path",
+    }
+)
+"""Global `git` options before the subcommand that consume the following argument."""
+
+
+def _git_subcommand_index(values: list[str]) -> int:
+    """Return the index of the git subcommand after leading global options.
+
+    Skips single-token flags (`--no-pager`, `--git-dir=.git`) and two-token flags in
+    `_GIT_GLOBAL_WITH_VALUE` (`-C DIR`, `-c k=v`, `--git-dir DIR`, `--work-tree DIR`,
+    `--namespace NS`, `--config-env ENV`, `--super-prefix PREFIX`, `--exec-path DIR`).
+
+    Args:
+        values: Token strings after `git`.
+
+    Returns:
+        Index of the subcommand, or `len(values)` if none is present.
+    """
+    i = 0
+    while i < len(values) and values[i].startswith("-"):
+        i += 2 if values[i] in _GIT_GLOBAL_WITH_VALUE else 1
+    return i
 
 
 def _expand_home(text: str, home: Path) -> str:

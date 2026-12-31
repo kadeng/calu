@@ -477,8 +477,6 @@ cd ~/projects/shop && calu project add . --name shop
   With Remote-SSH, WSL or a dev container, install it on the remote side: the extension runs
   where the workspace is. It finds `calu` itself, offers to install uv and Calu where they are
   missing, and checks that Claude Code is there (it does not install it).
-- **PyCharm** (2026.3): see [extensions/jetbrains](extensions/jetbrains) and
-  [PyCharm: the three ways to work](#pycharm-the-three-ways-to-work).
 - **Android** (12 or newer): an app that lists the steps that wait, lets you allow or deny
   them, shows the sessions and their history, and notifies you about a new step. A session
   opens as a chat: you read what Claude does, with the diffs of its edits, write to it, decide
@@ -604,7 +602,6 @@ decides what's on offer, and a model you type by name still works.
   calu start ~/projects/ml --harness pydantic_ai --model mistral:mistral-5-flash
   ```
 - **A resumed, continued, or forked conversation** stays on the harness it started on.
-- **PyCharm** doesn't ask yet and takes the default.
 - **Your own client** can send `harness` and `model` with `ide.start` or `relay.start`.
   `ide.agents` lists the choices, for the bridge's workspace or for the `directory` you name.
 
@@ -629,7 +626,7 @@ locate a problem or to learn on which machine a command belongs.
 ```
  clients (any number, attach and detach)            the machine where the project is
  ───────────────────────────────────────            ────────────────────────────────────────────
- VSCode extension, PyCharm plugin ── calu ide ──┐
+ VSCode extension ── calu ide ──────────────────┐
  terminal:  calu attach ────────────────────────┤   session task (calu run, or one task of
  browser:   calu web (live view) ───────────────┼──►  a single `calu serve` for all harnesses)
  ACP editor: calu acp ──────────────────────────┘     │   WebSocket on 127.0.0.1, client token
@@ -1470,7 +1467,6 @@ subsection of the client you use.
 | Client | Start it with | Good for |
 |---|---|---|
 | VSCode extension | the **Calu** view in the secondary side bar | chat next to the code, diffs, comments on lines |
-| PyCharm plugin | the Calu tool window | the same in PyCharm, also with the project on a server |
 | Full-screen terminal client | `calu attach` | a terminal or SSH session; every function by keyboard |
 | Line client | `calu attach --plain` | pipes, scripts, `TERM=dumb` |
 | Web interface | `calu web` | all sessions of all machines, history, settings |
@@ -1614,7 +1610,7 @@ you, it shows their number, for example "calu: 2 waiting".
 - **Links to source lines.** A relative path with a known extension in Claude's text, such as
   `src/app.py:12`, `src/app.py#L12` or `docs/guide.md`, is a link that opens the file at that
   line; so is a Markdown link to such a path. Absolute paths and URLs are left alone, and
-  VSCode opens only files inside the workspace folder. The same holds in PyCharm. Calu asks
+  VSCode opens only files inside the workspace folder. Calu asks
   Claude, in a sentence appended to Claude Code's own system prompt, to name places this way.
 - **Images.** A message can carry up to 4 images of at most 5 MB each.
 - **Usage.** A click on the context chip below the message field opens the usage panel
@@ -1701,82 +1697,6 @@ follow-up starts a new one and tells it the thread's earlier questions and answe
 With `calu serve --sudo`, Claude Code runs as another user in the sessions. A code question
 still runs as you, so it needs a Claude login of your own user (`claude` in a terminal,
 then `/login`).
-
-### PyCharm: the three ways to work
-
-The PyCharm plugin (PyCharm 2026.3) shows the same chat as a tool window. It works in three
-arrangements:
-
-| Mode | The IDE runs | The files, Calu and Claude are | Setup |
-|---|---|---|---|
-| 1. Local | on this machine | on this machine | open the project; the plugin starts `calu ide` |
-| 2. Remote development | JetBrains Client here, IDE backend on the server | on the server | File, Remote Development, SSH: `user@host`, the project directory. Install the plugin in the client (`~/.local/share/JetBrains/<IDE>/frontend/`) and on the server (`~/.local/share/JetBrains/<IDE>/`) |
-| 3. Local copy over SSH | on this machine, on a local copy | on the server; Calu keeps the local copy identical to the server's files through `calu ide` | Settings, Tools, calu: "On a server, over SSH", host, remote directory, Sync "through Calu" |
-
-**Approval of a project's settings.** The plugin's settings of a project are stored in
-`.idea/calu.xml`, which a repository can bring along. They name programs and arguments: the
-calu command, the SSH host and options, the arguments of the server command. Before the plugin
-starts anything for a project, a dialog shows the command it would start and every setting that
-differs from the defaults; it starts only after "Start calu". PyCharm remembers the approval for
-exactly these settings (in its own configuration, `calu-approvals.xml`, not in the project), for
-every project that has them, and asks again when they change. "Don't Start" starts nothing; the
-chat says how to approve later. Settings that you save in Settings, Tools, calu count as
-approved.
-
-**Mode 2.** Everything the plugin opens (diffs, files, checker instructions, the terminal with
-`calu serve`) is located on the server. The client only displays it.
-
-**Mode 3: both copies can change.** Claude edits on the server and you edit locally.
-
-- Calu merges changes to different lines and never overwrites a change silently.
-- A file is a **conflict** when both sides changed the same lines, or one side deleted a file
-  the other changed. PyCharm marks it red in the project view and names it in the status bar
-  and on a card in the chat. "Merge…" opens the IDE's three-way dialog (for a deletion or a
-  binary file: a choice of side). A conflict survives a restart of the IDE.
-- The choice of side ("Keep Mine", "Take Theirs", "Cancel") has no default button: Enter
-  presses "Cancel" and changes nothing. A first synchronisation whose plan deletes files has no
-  default button either.
-- A save of a file that Claude edits in the running turn is **held** until the turn ends (the
-  chat says "1 file held until the turn ends", with "Upload now"). Starting a run or debug
-  configuration while a file is held asks: "Upload now and run" (the default), "Run anyway"
-  (the server runs its old version) or "Cancel". The Rerun button of a Run or Debug tab does
-  not ask; a notification with "Upload now" says that files are held. A hold survives a
-  restart of the IDE, because the plugin stores the held files with the session. It uploads
-  them only when it knows that the turn has ended. That is the case when the session is idle
-  again or no longer runs.
-- A comment in a diff (Ctrl+Alt+K) names what the diff shows, as in VSCode: the edit
-  (`edit:<tool_use_id>`) for the diff of one of Claude's edits, the revision for a VCS diff.
-- The server's git repository is the only one. Calu never copies `.git` in either direction.
-  When a `.git` directory appears in the local copy (after `git init` or "Enable Version
-  Control Integration"), the plugin shows an explanation. Run git on the server, in a terminal
-  or through Claude.
-- Uploads from the editor are your own edits: no checker judges them
-  ([the editor bridge](#the-editor-bridge-and-the-project-copy-over-ssh)).
-
-**Mode 3: run and debug on the server.**
-
-1. While the plugin is connected and the project has no SSH interpreter for that host and
-   folder, the chat shows a card "Set up running and debugging on \<host\>".
-2. Its button looks for Python on the server: the project's `.venv` or `venv`, else `python3`
-   on the PATH of an SSH command, else the newest `~/.local/bin/python3*`.
-3. You confirm or correct the path. The plugin checks that it runs.
-4. The plugin creates PyCharm's SSH interpreter. For this it creates an SSH configuration for
-   the host (or reuses an existing one) and a deployment server that maps the local folder to
-   the remote project directory. It switches automatic upload off and makes the new
-   interpreter the project's interpreter.
-
-- "Not now" hides the card until the IDE restarts.
-- PyCharm may show its own notice "SSH interpreter has changed" with "Auto-upload files".
-  Leave it: Calu already puts every saved file on the server.
-- To create the interpreter by hand, choose Python Interpreter, Add Interpreter, On SSH, for
-  the same host, with the sync folder `<Project root>` → the remote project directory, and
-  **without** "Automatically upload project files to the server".
-- Breakpoints and line numbers match because both copies hold the same text.
-- The plugin warns ("two writers") when PyCharm's Deployment also uploads changed files into
-  the same directory. Turn one of the two off.
-- With Sync "None", PyCharm's Deployment (or rsync) is the only writer and Calu only shows the
-  chat. Claude's edits then reach the local copy only through the download that you set up
-  yourself.
 
 ### In a terminal: Calu attach
 
@@ -2157,7 +2077,7 @@ Every client shows cost, context fill and usage limits. The **usage panel** open
 | Terminal clients | `/usage` |
 | Full-screen client | A click on the cost, context or limit cell of the status line |
 | Web live view | A click on the usage line |
-| VSCode and PyCharm | A click on the context chip below the message field |
+| VSCode | A click on the context chip below the message field |
 
 The panel shows:
 
@@ -2220,7 +2140,7 @@ Every client shows an escalated step as a card with the same content:
 
 | Client | Allow / deny | Everything the checker saw |
 |---|---|---|
-| VSCode, PyCharm | **Allow**, **Deny** on the card; the note field above them | **Why?** |
+| VSCode | **Allow**, **Deny** on the card; the note field above them | **Why?** |
 | Full-screen client | `a a`, `d d`; `n n` writes a note first; or the buttons | `w w` |
 | Line client | `/allow 14 go ahead`, `/deny 14 not like that`, `/answer 14 four spaces` | `/why 14` |
 | Web interface | the buttons on the card, on the Escalations page or in Triage | "what the checker saw" |
@@ -2306,7 +2226,7 @@ question waits like any escalation.
 
 | Client | Control |
 |---|---|
-| VSCode, PyCharm | the level selector in the chat's header |
+| VSCode | the level selector in the chat's header |
 | Full-screen client | `/level [name]`; without a name it lists the levels, the present one first. "Unchecked / Claude Code only" asks for a yes |
 | Web live view | the three switches "always ask me about ..." |
 | ACP editor | the mode picker or the three boolean options |
@@ -2321,7 +2241,7 @@ Claude Code's own terminal interface:
 
 | Client | Control |
 |---|---|
-| VSCode, PyCharm | the "mode" selector next to the supervision level |
+| VSCode | the "mode" selector next to the supervision level |
 | Full-screen client | `/mode [default \| acceptEdits \| auto]`; Tab completes; the status line shows `mode <name>`. `/mode` alone opens a list of the three modes, marks the current one "(now)" and switches to the one you choose |
 | Line client | `/mode [mode]`; `/mode` alone prints the current mode and the modes it can switch to |
 | Web live view | the selector "Claude Code's permission mode" |
@@ -3235,8 +3155,7 @@ calu config set honesty.check_human_edits true
 ```
 
 In the VSCode extension it is the checkbox "Check my own saves" in the Honesty menu of the
-chat, and a checkbox in the settings dialog; the PyCharm plugin has it in its settings
-dialog. With it on, each save of a file in an editor that is attached to the session goes
+chat, and a checkbox in the settings dialog. With it on, each save of a file in an editor that is attached to the session goes
 to the honesty checker, like an edit of Claude's:
 
 - a save that makes a unit dishonest opens a mark, and a save that corrects it closes the
@@ -3545,12 +3464,11 @@ In a client attached to the session:
 /honesty track              set honesty.mode (off, track, enforce-commit, enforce)
 ```
 
-The chats of VSCode and PyCharm take `/trust`, `/trust-file` and `/honesty-review` with the same
-arguments; there, `/honesty` without an argument opens the honesty menu, and `/trust-file`
-without a path asks for one. `/honesty-review-stop` is in VSCode's chat only; PyCharm does not
-have it yet. The honesty menu of both IDEs has "Trust HEAD…", "Trust a commit or branch…" and
-"Trust a file…". VSCode also offers "Trust This File as Honest" in the context
-menus of the explorer and the editor. Every trust asks for confirmation first.
+The VSCode chat takes `/trust`, `/trust-file`, `/honesty-review` and `/honesty-review-stop`
+with the same arguments; there, `/honesty` without an argument opens the honesty menu, and
+`/trust-file` without a path asks for one. The honesty menu has "Trust HEAD…", "Trust a
+commit or branch…" and "Trust a file…". VSCode also offers "Trust This File as Honest" in
+the context menus of the explorer and the editor. Every trust asks for confirmation first.
 
 In the VSCode chat and the chat pane of `calu web`, the mode entries of the honesty menu and
 `/honesty <mode>` change the mode of the attached conversation only, as does the menu's "Way
@@ -3855,8 +3773,8 @@ calu traces instructions edit --project shop    # ... for one project
 calu traces instructions reset                  # back to the global text, else calu's
 ```
 
-- The web interface edits them on the settings pane "Session traces". The settings dialogs of
-  the VSCode extension and the PyCharm plugin edit them under `traces`.
+- The web interface edits them on the settings pane "Session traces". The settings dialog of
+  the VSCode extension edits them under `traces`.
 - Calu puts a fixed part in front of the instructions. The fixed part tells the agent that the
   excerpt is data and states the form of the answer.
 - Calu refuses a save when the stored text changed after the editor opened; the command then
@@ -3942,8 +3860,8 @@ until its next step. `queue_blocks` and `redactor_timeout_s` apply from the next
 
 ## Recording your own edits
 
-This section describes the optional record of your own edits: every save of a file in the
-editor of VSCode or PyCharm adds a diff of that save to a file in the project. Read it when you
+This section describes the optional record of your own edits: every save of a file in
+VSCode adds a diff of that save to a file in the project. Read it when you
 want to show Claude how you edit, for example the style of your documentation.
 
 **Status: off by default.**
@@ -3953,12 +3871,11 @@ calu config set human_diffs.enabled true                   # every project
 calu config set human_diffs.enabled true --project shop    # one project
 ```
 
-The settings dialogs of both extensions and the web interface show the switch in the pane
+The settings dialog of the VSCode extension and the web interface show the switch in the pane
 "Your own edits". When the session traces are off, each of them offers to switch them on as
 well, and the command line prints the command that does it. Nothing else is switched on
 without your yes. VSCode sends every save to the attached session, so a change of the setting
-applies from the next save. PyCharm sends no save for a minute after the session answered
-that the setting is off.
+applies from the next save.
 
 When a save is not recorded, VSCode writes the reason into its output channel "calu", for
 example `not tracked by git` or `off`. It writes one line per change of the outcome, not one
@@ -3975,8 +3892,7 @@ you save src/app.py in the editor
 ```
 
 - Only saves through the editor are recorded. Claude's edits, the terminal, git and other
-  programs change the file on disk; the editor reloads it and does not save it. The file
-  transfers of the PyCharm synchronisation over SSH are not recorded either. A save in the
+  programs change the file on disk; the editor reloads it and does not save it. A save in the
   editor is.
 - Only files that git tracks are recorded: untracked files, ignored files and new files before
   their first commit are not.
@@ -3984,8 +3900,6 @@ you save src/app.py in the editor
   loaded, reloaded or saved it. If Claude changed the file while you had unsaved edits and you
   overwrite Claude's version when the editor asks, the diff shows only your own edits; if you
   load Claude's version first, the diff is against Claude's version.
-- PyCharm records the same way in all three modes. In the SSH mode the save goes to the local
-  copy, and the diff is the one of that save.
 - Saves while no session is attached are not recorded.
 - The diffs are written as they are. Calu does not redact them: a secret you type into a
   tracked file is in the diff. The files stay on your machine and out of git.
@@ -4702,7 +4616,7 @@ without a slash posts to the channel in view; `/help` lists `/join`, `/part`, `/
 kept for 14 days (`arc.keep_days`); `calu serve` removes older ones once a day.
 
 ARC is new and not complete: the session chats do not show channel messages as items of their
-own yet (read them in the ARC view), and the PyCharm plugin and ACP editors do not show them.
+own yet (read them in the ARC view), and ACP editors do not show them.
 
 ## From another machine
 
@@ -4720,7 +4634,7 @@ therefore goes through the database or through SSH.
 | C. The server's web interface | `ssh -N -L 8800:127.0.0.1:8800 the-host`, then the address `calu web` printed there | every session of that machine, live, through one tunnel |
 | D. A local client through the relay | `ssh -N -L <port>:127.0.0.1:<port> the-host` with the relay port, then `calu attach ws://127.0.0.1:<port>` with a server token | every session of that `calu serve` through one forward; no Calu setup on your machine |
 | E. A local client, one session | the same with the session's own port and a client token | one session (this also works for a session of `calu run`, which has no relay) |
-| F. An IDE | VSCode Remote-SSH, or PyCharm modes 2 and 3 | the IDE extensions; they run on the server or connect to it |
+| F. An IDE | VSCode Remote-SSH | the VSCode extension; it runs on the server |
 
 ### A. Through the database
 
@@ -6352,9 +6266,9 @@ The client sends the server token in `initialize` there.
 
 ## The editor bridge and the project copy over SSH
 
-This section describes `calu ide`, the bridge that Calu's own IDE extensions start, and its
-file synchronisation for an editor that works on a copy of the project. Read it when you use
-PyCharm's mode 3 or write an editor extension. Nobody types this command; the extension runs
+This section describes `calu ide`, the bridge that Calu's VSCode extension and Android app
+start, and its file synchronisation for a client that works on a copy of the project. Read it
+when you write an editor extension. Nobody types this command; the client runs
 it.
 
 `calu ide` answers JSON-RPC requests on stdin and stdout: sessions, settings, checker
@@ -6369,7 +6283,7 @@ calu ide --cwd /home/you/project
 If the directory does not exist, the command prints one line on stderr and exits with
 code 2.
 
-**File synchronisation** exists only for an editor that works on a copy (PyCharm mode 3). An
+**File synchronisation** exists for an editor that works on a local copy over SSH. An
 editor that opens the server's files directly (VSCode Remote, a local project) never uses it.
 The bridge lists the project's files with their SHA-256 hashes, reads and writes single
 files, and reports changes on the server, over the same SSH connection.
@@ -6533,7 +6447,7 @@ calu db migrate               # new schema versions (`calu setup` applies them t
 - **`calu serve`, `calu run` and `calu web` do not start on a database that is too old for them.**
   They name `calu db migrate` and end. The other commands and the editors say it when they need
   the database. A migration that only adds something, such as an index, can wait.
-- **Upgrade the VSCode extension, the PyCharm plugin and the Android app too** when you come from a
+- **Upgrade the VSCode extension and the Android app too** when you come from a
   version before 2026-12-30, and reload open pages of the web interface. They call the id of a
   conversation by another name since then. An older one still shows the running sessions and
   their chats, but its list of stored conversations is empty, and Calu refuses to continue or

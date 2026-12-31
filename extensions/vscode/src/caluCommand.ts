@@ -32,8 +32,7 @@ export interface HostFacts {
 export interface ResolveInput extends HostFacts {
   /**
    * Value of the `calu.command` setting as the user wrote it (untrusted): a list of strings;
-   * a single string is taken as the path of one program (the shape the PyCharm plugin's
-   * "calu command" has). Empty or undefined means "not set".
+   * a single string is taken as the path of one program. Empty or undefined means "not set".
    */
   configured?: unknown;
 }

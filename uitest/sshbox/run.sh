@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Start the SSH box `calu-sshbox` (idempotent): a headless server with sshd, calu, PostgreSQL
-# and a scripted `calu serve`, for the PyCharm plugin's SSH mode. See ../README.md.
+# and a scripted `calu serve`, for SSH bridge tests and the Android app's end-to-end tests. See ../README.md.
 #
 # Usage: calu/uitest/sshbox/run.sh [--rebuild] [--no-install] [--reset-project]
 #

@@ -41,6 +41,18 @@ private const val HEAD_LIMIT = 64 * 1024
 interface Tunnel : Closeable {
     val input: InputStream
     val output: OutputStream
+
+    /**
+     * Signal end-of-stream on [output] without closing [input] when supported, so a
+     * half-closed HTTP request still receives its response. Defaults to closing [output].
+     */
+    fun shutdownOutput() {
+        try {
+            output.close()
+        } catch (_: IOException) {
+            // The stream is already closed.
+        }
+    }
 }
 
 /**
@@ -134,10 +146,11 @@ class LocalWebProxy(private val identity: WebIdentity, private val dial: () -> T
                     // The rest of the request, then what a WebSocket's page sends.
                     try {
                         pass(requests, tunnel.output)
+                        tunnel.shutdownOutput()
                     } catch (_: IOException) {
                         // Either end is gone; closing the tunnel ends the other direction too.
+                        quietly(tunnel)
                     }
-                    quietly(tunnel)
                 }
                 val answers = BufferedInputStream(tunnel.input)
                 answers.mark(1)

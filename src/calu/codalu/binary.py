@@ -14,6 +14,7 @@ schema to it. On another version calu does not use the program at all.
 import subprocess
 from pathlib import Path
 
+from calu import asuser
 from calu.refindex.launch import Launcher
 
 PROTOCOL_VERSION = 5
@@ -33,10 +34,10 @@ def locate(setting: str) -> Path | None:
         setting: The value of `honesty.codalu.binary`; "" for calu's own program.
 
     Returns:
-        The path the setting names (a leading "~" is the home directory), else `SHIPPED`;
-        None if that is no file.
+        The path the setting names (a leading "~" expands via `calu.asuser.expanduser`),
+        else `SHIPPED`; None if that is no file.
     """
-    path = Path(setting.strip()).expanduser() if setting.strip() else SHIPPED
+    path = asuser.expanduser(setting.strip()) if setting.strip() else SHIPPED
     return path if path.is_file() else None
 
 

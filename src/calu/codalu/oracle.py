@@ -37,6 +37,7 @@ from typing import Any
 
 from ty import find_ty_bin
 
+from calu import asuser
 from calu.codalu.binary import SHIPPED
 from calu.config import CodaluConfig
 
@@ -62,14 +63,14 @@ def _program(setting: str, shipped: str) -> str:
         shipped: The program's path below `PROGRAMS`.
 
     Returns:
-        The path the setting names (a leading "~" is the home directory), else the one of
-        calu's own program. "" if the setting is "off" or there is no such file. A missing
-        file the setting names is logged.
+        The path the setting names (a leading "~" expands via `calu.asuser.expanduser`),
+        else the one of calu's own program. "" if the setting is "off" or there is no such
+        file. A missing file the setting names is logged.
     """
     named = setting.strip()
     if named == "off":
         return ""
-    path = Path(named).expanduser() if named else PROGRAMS / shipped
+    path = asuser.expanduser(named) if named else PROGRAMS / shipped
     if path.is_file():
         return str(path)
     if named:
@@ -130,7 +131,7 @@ def _python(
         "source_roots": [name or "." for name in dict.fromkeys((*roots, ""))],
     }
     if settings.python_environment.strip():
-        named = Path(settings.python_environment.strip()).expanduser()
+        named = asuser.expanduser(settings.python_environment.strip())
         places = [base / named for base in dict.fromkeys((root, main))]
         found = next((place for place in places if place.exists()), places[0])
     else:
@@ -138,7 +139,7 @@ def _python(
     if found is not None:
         setup["environment"] = str(found)
     if settings.python_paths:
-        setup["extra_paths"] = [str(root / Path(p).expanduser()) for p in settings.python_paths]
+        setup["extra_paths"] = [str(root / asuser.expanduser(p)) for p in settings.python_paths]
     return setup
 
 
@@ -169,7 +170,7 @@ def oracles(
     if program := _program(settings.rust_oracle, "rust-analyzer"):
         found["rust"] = {"kind": "rust_analyzer", "program": program}
         if settings.rust_toolchain.strip():
-            toolchain = Path(settings.rust_toolchain.strip()).expanduser()
+            toolchain = asuser.expanduser(settings.rust_toolchain.strip())
             found["rust"]["environment"] = str(toolchain)
     program = _program(settings.cpp_oracle, "clangd/bin/clangd")
     if not program and not settings.cpp_oracle.strip() and SYSTEM_CLANGD.is_file():

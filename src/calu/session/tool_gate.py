@@ -1385,9 +1385,11 @@ async def ask(session: Session, step: Step) -> HumanAnswer:
         timeout, interrupt) counts as a denial and has `cancelled` set. If the escalation
         cannot be stored, the step is denied with `DB_UNREACHABLE`, because no human could
         see it. If the human allowed the call but its locks cannot be taken (in time, or
-        the locking backend refuses them), the answer is a denial whose message gives the
-        reason; the human's allow does not stand. The same holds when the second check
-        denies the command: the message is that check's reason.
+        the locking backend refuses them), or the before-snapshot cannot be taken, the
+        answer is a denial whose message gives the reason; the human's allow does not
+        stand. The same holds when the second check denies the command: the message is
+        that check's reason. An allowed call counts as running only once its locks,
+        checks and before-snapshot are in place.
     """
     # No call holds locks while a person decides about it (D276): a call that Claude Code
     # asks about after the hook allowed it gives them back first, and closes its write-set
@@ -1449,26 +1451,44 @@ async def ask(session: Session, step: Step) -> HumanAnswer:
                 break
             if allowed:
                 break
+        if before is not None:
+            try:
+                await session.write_sets.snapshot_before(step, *before)
+            except Exception as exc:
+                log.exception("the snapshot before an allowed command failed")
+                allowed = False
+                session.write_sets.drop_before(key)
+                return HumanAnswer(
+                    allow=False,
+                    message=(
+                        "calu could not take the before-snapshot for this step "
+                        f"({type(exc).__name__}: {exc}); the step did not run."
+                    ),
+                    note=answer.note,
+                )
     finally:
         if not allowed:
             # Denied, refused, or this call was cancelled: the call's turn is given up, so
             # that its agent's later calls need not wait for it.
             session.locks.withdraw(step)
-    if before is not None:
-        await session.write_sets.snapshot_before(step, *before)
+            session._run_state.release(key)
+    if step.tool_use_id:
+        session._run_state.call(step.tool_use_id).running = True
+        await events._refresh_state(session)
     return answer
 
 
 async def _ask(session: Session, step: Step) -> Asked:
     """Implement `ask`, and also say how the escalation ended.
 
-    Side effects: as `ask`. A human's decision about the escalation of a backward clock
-    jump clears the clock alarm; every other ending of that escalation leaves it. A note
-    or an answer the human gives enters Claude's context as user input, and an allowed
-    call counts as running. A step that is sent back because its commit is certified now
-    (`honesty_gate._send_back_certified`) gets a `log` event and a record among the steps
-    of the turn, so that the checkers do not take the repeated step for a way around a
-    refusal.
+    Side effects: as `ask`, except that `_ask` does not touch locks, snapshots or the
+    call's `running` flag (which `ask` sets only after all post-approval checks pass). A
+    human's decision about the escalation of a backward clock jump clears the clock
+    alarm; every other ending of that escalation leaves it. A note or an answer the human
+    gives enters Claude's context as user input. A step that is sent back because its
+    commit is certified now (`honesty_gate._send_back_certified`) gets a `log` event and
+    a record among the steps of the turn, so that the checkers do not take the repeated
+    step for a way around a refusal.
 
     Args:
         session: The session.
@@ -1530,9 +1550,6 @@ async def _ask(session: Session, step: Step) -> Asked:
                 answer=asked.answer.answer.strip(),
             )
         )
-    if asked.answer.allow and step.tool_use_id:
-        session._run_state.call(step.tool_use_id).running = True
-        await events._refresh_state(session)
     return asked
 
 

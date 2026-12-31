@@ -39,8 +39,7 @@ Without that agent the cause is unknown (rule 5). In both cases the change is ch
 
 The saves come from `human_diffs.add`. The session enters a save only if the file holds the
 saved text when the request arrives, with the hash of the file's bytes. The VSCode extension
-sends the request after a save. The JetBrains plugin sends it when the IDE is about to write
-the file, so its saves can be missing from the log. A save reported after the look that
+sends the request after a save. A save reported after the look that
 found the change explains nothing: that change was attributed already.
 
 `WriteLog` holds the data: one log per run of a session, in memory, of bounded size.

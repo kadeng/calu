@@ -1,18 +1,18 @@
 ---
 name: ui-testing-with-cua
-description: How to run calu's UI tests in the Cua desktop container - the VSCode extension and the PyCharm plugin driven by screenshot, click and keyboard against a scripted calu server (or, with the owner's say, a real Claude Code). Use when asked to test, look at or fix anything in extensions/vscode or extensions/jetbrains in a real IDE, to reproduce a UI defect, to take screenshots of the extensions, or to work through agent/records/notes/test-plan.md.
+description: How to run calu's UI tests in the Cua desktop container - the VSCode extension driven by screenshot, click and keyboard against a scripted calu server (or, with the owner's say, a real Claude Code). Use when asked to test, look at or fix anything in extensions/vscode in a real IDE, to reproduce a UI defect, to take screenshots of the extension, or to work through agent/records/notes/test-plan.md.
 ---
 
 # UI testing with the Cua desktop
 
-calu's two IDE plugins are tested in a real IDE inside a Docker container, `calu-uitest`
+calu's VSCode extension is tested in a real IDE inside a Docker container, `calu-uitest`
 (a [Cua](https://github.com/trycua/cua) Linux desktop: XFCE on a virtual display of 1280x800,
-VSCode, PyCharm, uv, its own PostgreSQL). An agent drives it with a small helper and looks at
+VSCode, uv, its own PostgreSQL). An agent drives it with a small helper and looks at
 screenshots. `uitest/README.md` is the reference (ports, versions, mounts, every option); this
 file is the working method.
 
     host                                            container calu-uitest (user cua)
-    uitest/desktop.py ── screenshot/click/type ──►  VSCode / PyCharm
+    uitest/desktop.py ── screenshot/click/type ──►  VSCode
     extensions/*  ── build ── ~/.cache/calu-uitest/share ◄─► /share
     the checkout ── read-only ──────────────────►  /workspace/calu ── setup-demo.sh ──► ~/work/calu,
                                                     calu, PostgreSQL, ~/work/demo, fake server (tmux)
@@ -100,23 +100,10 @@ in the secondary side bar (right). Trusting `~/work/demo` in this container is a
 Useful: `$D shell 'pkill -f "calu ide"'` kills the bridge (the chat must offer "Restart
 bridge"); a second window on the same folder tests two clients on one session.
 
-## PyCharm plugin
-
-```bash
-export JAVA_HOME=$HOME/.cache/calu-jdk/<the JDK named in extensions/jetbrains/README.md>
-(cd extensions/jetbrains && ./gradlew check buildPlugin verifyPlugin)
-```
-
-Install the zip from `build/distributions/` into the PyCharm of the container (the plugin's
-README says how), restart the IDE, open a **writable** project (`~/work/demo`; PyCharm writes
-`.idea/`, and `/workspace/calu` is read-only). Stop Gradle daemons when idle
-(`./gradlew --stop`): the host is short of memory when several agents run.
-
 ## What an agent must not do there
 
 - **No sign-ins and no agreements.** Dismiss "Sign in", Copilot, marketing and tips. A licence
   or agreement dialog is the owner's to answer: screenshot it, say what it asks, stop that step.
-  (He accepted PyCharm's user agreement himself; a 30-day trial runs.)
 - **No credentials into the container**, with one exception the owner granted on 2026-11-18:
   his budget-limited Anthropic key for a real Claude Code, set up by `uitest/setup-real.sh`
   from a mode-600 file in the share. **Haiku only, for everything**; short prompts; never print,
@@ -131,7 +118,7 @@ README says how), restart the IDE, open a **writable** project (`~/work/demo`; P
 ## Fixing what a run shows
 
 Fix in priority order: what blocks the main flow, wrong wiring, what hurts use. Keep logic in
-the pure modules with unit tests (`extensions/vscode/src/shared`, `extensions/jetbrains/shared`)
+the pure modules with unit tests (`extensions/vscode/src/shared`, `extensions/android/sessionview`)
 and the UI thin; rebuild, reinstall, reload and **look again** before calling it fixed. A change
 of the session protocol needs `npm run gen:protocol` in `extensions/vscode` and the same change
 in the Kotlin types. UX suggestions go into the report, not silently into the code.
@@ -149,5 +136,5 @@ Things that went wrong in earlier runs, so check them on every round:
 `agent/records/notes/test-plan.md` lists them: the root box (`uitest/rootbox/`, a container with root,
 sudo and several users, for `calu serve`/`setup` in every privilege arrangement), a private
 tmux server for the terminal clients, headless Chromium for the web interface, and a headless
-SSH server container for the PyCharm plugin's SSH mode. Each builds its own PostgreSQL
+SSH server container (`uitest/sshbox/`, used by the Android app's end-to-end tests). Each builds its own PostgreSQL
 container; none uses the test suite's server, because its roles are server-wide.

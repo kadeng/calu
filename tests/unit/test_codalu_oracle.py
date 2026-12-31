@@ -300,3 +300,59 @@ async def test_no_model_is_asked_when_nothing_is_left(
     assert await session_dependents._judge_dependents(session, [change])
     assert recorded(session) == {("backend/src/shop/uses.py", "main_database")}
     await codalu_link._close(session)
+
+
+def test_codalu_binary_and_oracle_expand_tilde_via_asuser_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under `asuser.enter()` (`HOME=/root`), `~` in codalu binary and oracle settings expands
+    to `asuser.home()` instead of `Path.home()`."""
+    from calu import asuser
+    from calu.codalu import binary
+    from calu.launch import RunAs
+
+    root_home = tmp_path / "root"
+    user_home = tmp_path / "user"
+    root_home.mkdir()
+    user_home.mkdir()
+    codalu_bin = user_home / "bin" / "codalu"
+    codalu_bin.parent.mkdir(parents=True)
+    codalu_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    tsc_bin = user_home / "tools" / "tsc"
+    tsc_bin.parent.mkdir(parents=True)
+    tsc_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    ra_bin = user_home / "tools" / "rust-analyzer"
+    ra_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    clangd_bin = user_home / "tools" / "clangd"
+    clangd_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    user_venv = python_environment(user_home / "envs" / "proj")
+    user_extra = user_home / "py-extra"
+    user_extra.mkdir()
+    user_rust = user_home / ".cargo" / "bin"
+    user_rust.mkdir(parents=True)
+    # Confounder in root's home so a broken `Path.expanduser()` would find the wrong file.
+    (root_home / "bin").mkdir()
+    (root_home / "bin" / "codalu").write_text("wrong", encoding="utf-8")
+
+    monkeypatch.setenv("HOME", str(root_home))
+    monkeypatch.setattr(asuser, "_active", RunAs(uid=1000, gid=1000, home=str(user_home)))
+
+    assert binary.locate("~/bin/codalu") == codalu_bin
+    cfg = CodaluConfig(
+        typescript_oracle="~/tools/tsc",
+        rust_oracle="~/tools/rust-analyzer",
+        rust_toolchain="~/.cargo/bin",
+        cpp_oracle="~/tools/clangd",
+        python_environment="~/envs/proj",
+        python_paths=["~/py-extra"],
+    )
+    project = tmp_path / "proj"
+    project.mkdir()
+    found = oracle.oracles(cfg, project, project, ("src",))
+    assert found is not None
+    assert found["typescript"]["program"] == str(tsc_bin)
+    assert found["rust"]["program"] == str(ra_bin)
+    assert found["rust"]["environment"] == str(user_rust)
+    assert found["cpp"]["program"] == str(clangd_bin)
+    assert found["python"]["environment"] == str(user_venv)
+    assert found["python"]["extra_paths"] == [str(user_extra)]

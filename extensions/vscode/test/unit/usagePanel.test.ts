@@ -1,5 +1,5 @@
 // The usage panel a click on the context chip opens (`usage.panel`, PLAN D248): its sections and
-// the reducer case `ui.usagePanel`. The PyCharm plugin's `UsagePanelTest` checks the same texts.
+// the reducer case `ui.usagePanel`.
 import { describe, expect, it } from 'vitest';
 import { limitName, parseUsagePanel, resetText, usagePanelSections, emptyUsagePanel } from '../../src/shared/usagePanel';
 import { applyEvents, initialViewState } from '../../src/shared/viewState';

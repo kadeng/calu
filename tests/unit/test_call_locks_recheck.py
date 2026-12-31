@@ -857,3 +857,71 @@ async def test_a_second_check_sends_the_remark_of_the_first_once(
     assert result.verdict.value == "pass" and result.context.count(TOLD) == 1
     turn = session.context.current
     assert turn is not None and [step.comment for step in turn.steps] == ["", REMARK]
+
+
+async def test_ask_snapshot_before_failure_releases_locks_and_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If `write_sets.snapshot_before` raises inside `tool_gate.ask`, the call fails closed,
+    releases its locks so another call can acquire the worktree, and leaves `running` False."""
+    from calu.escalations import Asked
+    from calu.harness.api.runner import HumanAnswer
+    from calu.session import tool_gate
+
+    session, _rec, _store = make_session(tmp_path, [], Config())
+    step = remarked("t-ask-snap", tmp_path)
+    # Seed a prior `before` tuple as `pre_tool_use` does before `ask()` drops and retakes it.
+    session._run_state.call("t-ask-snap").before = ((), 1, "run command")
+
+    async def allow_human(_session: object, _step: Step) -> Asked:
+        """Simulate the human approving the escalation."""
+        return Asked(HumanAnswer(allow=True, note="go ahead"), "allowed")
+
+    async def boom(*_args: object, **_kwargs: object) -> None:
+        """Simulate a snapshot failure after locks were taken."""
+        raise OSError("disk full")
+
+    monkeypatch.setattr(tool_gate, "_ask", allow_human)
+    monkeypatch.setattr(session.write_sets, "snapshot_before", boom)
+
+    answer = await tool_gate.ask(session, step)
+    assert answer.allow is False
+    assert "before-snapshot" in answer.message
+    assert session._run_state.peek("t-ask-snap").running is False
+    # Locks were withdrawn: an exclusive edit on the same worktree acquires immediately.
+    edit = Step(
+        tool_name="Edit",
+        tool_input={"file_path": str(tmp_path / "a.py")},
+        tool_use_id="t-edit-after",
+        cwd=str(tmp_path),
+    )
+    assert await session.locks.take(edit, 1.0) == ""
+    session.locks.release(edit)
+
+
+async def test_ask_refusal_after_human_allow_clears_running_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When `locks.take` refuses after the human answered allow, `running` stays False."""
+    from calu.escalations import Asked
+    from calu.harness.api.runner import HumanAnswer
+    from calu.session import tool_gate
+
+    session, _rec, _store = make_session(tmp_path, [], Config())
+    step = remarked("t-ask-busy", tmp_path)
+
+    async def allow_human(_session: object, _step: Step) -> Asked:
+        """Simulate the human approving the escalation."""
+        return Asked(HumanAnswer(allow=True), "allowed")
+
+    async def busy(_step: Step, _budget: float | None) -> str:
+        """Simulate lock acquisition failure."""
+        return "The worktree is busy."
+
+    monkeypatch.setattr(tool_gate, "_ask", allow_human)
+    monkeypatch.setattr(session.locks, "take", busy)
+
+    answer = await tool_gate.ask(session, step)
+    assert answer.allow is False
+    assert answer.message == "The worktree is busy."
+    assert session._run_state.peek("t-ask-busy").running is False

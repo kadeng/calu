@@ -555,15 +555,18 @@ need_linker() {
 # Step 4b, the build itself. Clones SOURCE at REF, reads the pinned Rust version, gets that
 # compiler (`get_rust`) and a linker, builds codalu and copies it into calu's package as
 # _bin/codalu. Returns 1, after saying why, when a step fails. The clone and calu's own Rust
-# directory (`own_rust_dir`) are removed in both cases. Call it as the condition of an `if`:
-# it relies on bash not stopping at a failure.
+# directory (`own_rust_dir`) are removed in both cases, and also on INT or TERM. Call it as
+# the condition of an `if`: it relies on bash not stopping at a failure.
 codalu_build() {
-    local env_dir package work status
+    local env_dir package work status rust_dir
     if is_root; then env_dir="$ROOT_HOME/calu"; else env_dir="$("$UV" tool dir)/calu"; fi
     package="$("$env_dir/bin/python" -c 'import calu, os; print(os.path.dirname(calu.__file__))')" \
         || return 1
     [ -d "$package" ] || { say "calu's package directory was not found in $env_dir"; return 1; }
     work="$(mktemp -d)" || return 1
+    rust_dir="$(own_rust_dir)"
+    trap 'rm -rf "$work" "$rust_dir"; trap - INT TERM; exit 130' INT
+    trap 'rm -rf "$work" "$rust_dir"; trap - INT TERM; exit 143' TERM
     (
         umask 022
         local channel
@@ -587,7 +590,8 @@ codalu_build() {
             || say "warning: codalu works without the type checkers that are missing (see above)"
     )
     status=$?
-    rm -rf "$work" "$(own_rust_dir)"
+    trap - INT TERM
+    rm -rf "$work" "$rust_dir"
     [ "$status" -eq 0 ] || return 1
     say "codalu is at $package/_bin/codalu"
 }

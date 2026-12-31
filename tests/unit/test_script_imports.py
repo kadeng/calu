@@ -18,7 +18,7 @@ FOLDERS = ("uitest", "scripts", "extensions")
 
 
 def scripts() -> list[str]:
-    """List the Python files below `FOLDERS` that git tracks, relative to the repository."""
+    """List existing git-tracked Python files below `FOLDERS`, relative to the repository."""
     listed = subprocess.run(
         ["git", "ls-files", *(f"{folder}/*.py" for folder in FOLDERS)],
         cwd=ROOT,
@@ -26,7 +26,7 @@ def scripts() -> list[str]:
         text=True,
         check=True,
     )
-    return listed.stdout.split()
+    return [path for path in listed.stdout.split() if (ROOT / path).is_file()]
 
 
 @pytest.mark.parametrize("script", scripts())

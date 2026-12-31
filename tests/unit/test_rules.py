@@ -2086,3 +2086,30 @@ def test_a_link_out_of_agys_directory_is_no_schema(
         tool_name="read_file", tool_input={"Path": str(link)}, cwd="/", harness="antigravity"
     )
     assert not rules.evaluate(step).allowed
+
+
+@pytest.mark.parametrize(
+    ("command", "expected_path", "expected_mode"),
+    [
+        ("git --git-dir .git show HEAD:.env", ".env", "read"),
+        ("git --namespace ns --git-dir=.git cat-file -p HEAD:.env", ".env", "read"),
+        ("git --work-tree . config core.fsmonitor evil.sh", ".git/config", "write"),
+        ("git --git-dir .git checkout -- app.py", "app.py", "write"),
+        ("git --exec-path /usr/lib/git-core restore app.py", "app.py", "write"),
+    ],
+)
+def test_git_global_options_with_value_still_extract_objects_and_writes(
+    tmp_path: Path, command: str, expected_path: str, expected_mode: str
+) -> None:
+    """Two-token global git options (`--git-dir`, `--work-tree`, `--namespace`, `--exec-path`)
+    do not hide `show`/`cat-file` reads or `config`/`checkout`/`restore` writes."""
+    from calu.checkers.shell import parse_command
+
+    parsed = parse_command(command, tmp_path)
+    matches = [
+        (p.raw, p.kind) for p in parsed.paths if p.raw == expected_path and p.kind == expected_mode
+    ]
+    assert matches, f"expected ({expected_path!r}, {expected_mode!r}) in {parsed.paths}"
+    # Confounder: a read-only subcommand after `--git-dir` adds no write path.
+    status = parse_command("git --git-dir .git status", tmp_path)
+    assert not [p for p in status.paths if p.kind == "write"]

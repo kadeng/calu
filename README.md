@@ -377,7 +377,7 @@ Two optional recording features (both off by default) make post-hoc review easy:
 - **Session traces:** Calu appends each user message, narrated agent output, and tool
   decision to a redacted Markdown log inside the repo so you can commit it alongside the
   code. Secrets and personal data are redacted before writing.
-- **Human diffs:** Every save you make in VSCode or PyCharm appends a unified diff under
+- **Human diffs:** Every save you make in VSCode appends a unified diff under
   `agent/human-diffs/` so your edits stay distinct from the agent's.
 
 ```bash
@@ -634,7 +634,7 @@ session from several clients at once.
 - **[Android app](extensions/android)**: mobile approval, chat and the web interface over SSH (emulator-tested);
   a debug build is on the pre-release
   [`android-app-latest`](https://github.com/kadeng/calu/releases/tag/android-app-latest).
-- **[PyCharm plugin](extensions/jetbrains)** and **ACP (`calu acp`)**: experimental.
+- **ACP (`calu acp`)**: experimental.
 
 Download the latest VSCode `.vsix` from the pre-release or build it locally:
 

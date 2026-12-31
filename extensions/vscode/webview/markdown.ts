@@ -43,6 +43,9 @@ md.renderer.rules.link_open = (tokens, idx, options, _env, self) => {
 /**
  * Render a Markdown image token as a link (markdown-it renderer rule).
  *
+ * `file://` sources are placed in `data-file` with `href="#"` like `link_open`, so no `file:`
+ * href enters the HTML and `linkFileUrls` handles them as known file links or plain text.
+ *
  * @param tokens The token stream; `tokens[idx]` is the image token.
  * @param idx Index of the image token.
  * @returns HTML of a link to the image's source. Its text is "[image: <alt>]", escaped; the
@@ -52,6 +55,10 @@ md.renderer.rules.image = (tokens, idx) => {
   const token = tokens[idx];
   const src = String(token.attrGet('src') ?? '');
   const alt = String(token.content || src);
+  const filePath = fileUrlPath(src);
+  if (filePath !== undefined) {
+    return `<a href="#" data-file="${md.utils.escapeHtml(filePath)}">[image: ${md.utils.escapeHtml(alt)}]</a>`;
+  }
   return `<a href="${md.utils.escapeHtml(src)}">[image: ${md.utils.escapeHtml(alt)}]</a>`;
 };
 

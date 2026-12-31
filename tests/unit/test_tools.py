@@ -616,3 +616,30 @@ async def test_read_file_cuts_a_single_line_that_is_too_long(tmp_path: Path):
     assert "[... cut]" in second and "[... 1 more lines" in second and "end" not in second
     (tmp_path / "two.txt").write_text("x" * (MAX_CHARS + 5))
     assert (await tools.read_file("two.txt")).endswith("\n[... cut]")
+
+
+async def test_confine_blocks_asuser_calu_config_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When `asuser` is active, checker reads refuse the unprivileged user's `~/.config/calu`
+    even when `HOME` points to another directory such as `/root`."""
+    from calu import asuser
+    from calu.launch import RunAs
+
+    root_home = tmp_path / "root"
+    user_home = tmp_path / "user"
+    secret = user_home / ".config" / "calu" / "credentials.json"
+    secret.parent.mkdir(parents=True)
+    secret.write_text('{"secret": true}\n', encoding="utf-8")
+    allowed = user_home / "notes.txt"
+    allowed.write_text("public notes\n", encoding="utf-8")
+    root_home.mkdir()
+
+    monkeypatch.setenv("HOME", str(root_home))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setattr(asuser, "_active", RunAs(uid=1000, gid=1000, home=str(user_home)))
+
+    tools = CodeTools(user_home)
+    assert "public notes" in await tools.read_file("notes.txt")
+    denied = await tools.read_file(".config/calu/credentials.json")
+    assert "cannot read" in denied and "configuration" in denied

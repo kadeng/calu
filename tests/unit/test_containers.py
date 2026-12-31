@@ -673,3 +673,28 @@ def test_the_default_runner_cannot_reach_the_machines_docker_in_a_test() -> None
         containers.run_command(["docker", "network", "connect", "calu-test-guard-none", name])
     # A command that changes nothing passes through to the real `subprocess.run`.
     assert containers.run_command(["true"]).returncode == 0
+
+
+def test_step_3c_recovers_when_interrupted_copy_left_codalu_new_and_docker_cp_nested_bin(
+    tmp_path: Path,
+) -> None:
+    """If an earlier interrupted join left `codalu.new` behind, `docker cp _bin .../codalu.new`
+    places the fresh copy at `codalu.new/_bin`. Step 3c installs the nested `_bin` rather than
+    the stale outer copy and removes all of `codalu.new`."""
+    home = codalu_home(tmp_path, "echo 6", old="stale installed")
+    nested = home / "codalu.new" / "_bin"
+    nested.mkdir()
+    fresh = nested / "codalu"
+    fresh.write_text("#!/bin/sh\necho 7\n", encoding="utf-8")
+    fresh.chmod(0o755)
+    (nested / "typescript").mkdir()
+    (nested / "typescript" / "tsc").write_text("fresh tsc", encoding="utf-8")
+
+    done = put_codalu(home, "7")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout == "codalu is in calu's package (protocol version 7)\n"
+    installed = home / "package" / "_bin" / "codalu"
+    assert installed.read_text() == "#!/bin/sh\necho 7\n"
+    assert (home / "package" / "_bin" / "typescript" / "tsc").read_text() == "fresh tsc"
+    assert not (home / "package" / "_bin" / "_bin").exists()
+    assert not (home / "codalu.new").exists()

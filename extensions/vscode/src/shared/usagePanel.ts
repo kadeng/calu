@@ -1,7 +1,6 @@
 /**
  * The usage panel that a click on the context chip opens (`usage.panel`, PLAN D248): what it
- * says, as sections of lines. The PyCharm plugin has the same rules in
- * `extensions/jetbrains/shared/.../logic/UsagePanel.kt`; the webview only draws the sections.
+ * says, as sections of lines; the webview only draws the sections.
  *
  *     Subscription limits   5-hour and weekly always (each with when Claude Code reported it,
  *                           or "not reported yet by Claude Code"), then any other reported limit

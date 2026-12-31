@@ -733,13 +733,15 @@ def codalu_script(home: str) -> str:
     """Build the shell script that puts copied programs into a container's calu.
 
     The script expects a copy of the host's `_bin` at `<home>/codalu.new`: codalu, and the
-    type checkers it asks, if the host has them. Its first argument is the protocol version
-    calu speaks. It asks the Python of calu's environment (`<home>/calu/bin/python`) for
-    calu's package directory, replaces `_bin` there, lets every user read and start what is
-    in it, and runs `codalu protocol-version`. If codalu does not start or answers with
-    another version, it removes `_bin` again, says why and exits with 1. A program built on
-    the host may not start in a container with an older C library or another processor. The
-    copy is removed in every case.
+    type checkers it asks, if the host has them. If an earlier interrupted copy left
+    `<home>/codalu.new` behind so `docker cp` nested `_bin` at `<home>/codalu.new/_bin`,
+    it copies from that nested directory instead. Its first argument is the protocol
+    version calu speaks. It asks the Python of calu's environment
+    (`<home>/calu/bin/python`) for calu's package directory, replaces `_bin` there, lets
+    every user read and start what is in it, and runs `codalu protocol-version`. If codalu
+    does not start or answers with another version, it removes `_bin` again, says why and
+    exits with 1. A program built on the host may not start in a container with an older C
+    library or another processor. The copy at `<home>/codalu.new` is removed in every case.
 
     Args:
         home: The directory of root's installation; `ROOT_HOME` outside tests.
@@ -750,10 +752,14 @@ def codalu_script(home: str) -> str:
     return f"""set -e
 new={shlex.quote(home)}/codalu.new
 trap 'rm -rf "$new"' EXIT
+src="$new"
+if [ -d "$new/_bin" ]; then
+    src="$new/_bin"
+fi
 python={shlex.quote(home)}/calu/bin/python
 bin=$("$python" -c 'import calu, os; print(os.path.dirname(calu.__file__))')/_bin
 rm -rf "$bin"
-cp -R "$new" "$bin"
+cp -R "$src" "$bin"
 chmod -R u=rwX,go=rX "$bin"
 found=$("$bin/codalu" protocol-version 2>&1) || found="it does not start here: $found"
 if [ "$found" != "$1" ]; then

@@ -295,7 +295,7 @@ for the disk (recreate it once: `docker compose up -d caludb --wait`).
 `.github/workflows/vscode-extension.yml` runs when the extension or the session protocol changes. It
 builds the extension, runs its unit tests, and runs its integration tests in a real VSCode
 (`extensions/vscode/scripts/test-in-docker.sh`). `.github/workflows/android-app.yml` runs when the
-Android app or the Kotlin sources it shares with the PyCharm plugin change: it runs the JVM tests and builds
+Android app or its `sessionview` module changes: it runs the JVM tests and builds
 the debug APK. From `main`, both put their file on a pre-release; `release.yml` calls both for a
 version tag.
 
@@ -1116,7 +1116,7 @@ escalation resolved from the database alone.
    `tests/unit/test_traces_session.py`).
 43. Switching Claude Code's permission mode while a session runs (PLAN D247), with a real
    `claude` and a model that has auto mode.
-   - Display: start a session. Every client must show the mode `auto`. VSCode and PyCharm show
+   - Display: start a session. Every client must show the mode `auto`. VSCode shows
      the "mode" selector next to the supervision level. The web live view shows "Claude Code's
      permission mode". The full-screen client shows `mode auto` in the status line. The line
      client shows it with `/mode`.
@@ -1126,8 +1126,8 @@ escalation resolved from the database alone.
      mode's classifier. The session page of `calu web` lists under "Settings changed while the
      session ran" the line "permission_mode ... mode: 'auto' -> 'default'" with the VSCode
      client's name.
-   - Switch from other clients: switch to `acceptEdits` from PyCharm, then from the web view
-     back to `auto`. In the full-screen client, `/mode ac` + Tab completes `acceptEdits`.
+   - Switch from other clients: switch to `acceptEdits` from the web view, then back to
+     `auto`. In the full-screen client, `/mode ac` + Tab completes `acceptEdits`.
    - Escalation in `acceptEdits`: make a step escalate (`calu:escalate` with the fake checker,
      or a deny-list command). It must wait for a decision.
    - Refusals: `/mode plan` and `/mode bypassPermissions` must be refused with their reasons
@@ -1180,15 +1180,11 @@ escalation resolved from the database alone.
    `tests/unit/test_runner_contract.py`, `tests/unit/test_tui_more.py`,
    `tests/unit/test_templates.py`, `tests/unit/test_protocol_side_usage.py`,
    `tests/db/test_schema.py`, `tests/db/test_cli_setup.py`).
-46. The usage panel in the IDEs and a held save across a restart (test plan A18, B24, H38). (a)
-   In VSCode and in PyCharm click the context chip below the message field: the panel shows
-   the 5-hour and weekly limits (each "reported ... ago" or "not reported yet by Claude
-   Code"), Claude Code's `/usage` text and the cost; the session gains no turn. With a real
-   `claude` on a subscription: "Your plan now" lists the plan's limits. (b) PyCharm in the SSH
-   mode: save a file that a running turn edits ("1 file held until the turn ends"), close and
-   reopen the IDE: the file stays held (the server keeps its version) until the turn has ended,
-   then it is merged and uploaded. Scripted tests: `usagePanel.test.ts`, `UsagePanelTest`,
-   `HoldKeeperTest`.
+46. The usage panel in VSCode (test plan A18, B24). Click the context chip below the
+   message field: the panel shows the 5-hour and weekly limits (each "reported ... ago" or
+   "not reported yet by Claude Code"), Claude Code's `/usage` text and the cost; the session
+   gains no turn. With a real `claude` on a subscription: "Your plan now" lists the plan's
+   limits. Scripted tests: `usagePanel.test.ts`.
 47. Git worktrees with a real `claude` (PLAN D251, `agent/records/notes/worktree-design.md`
    section 7; for the agent in the Cua desktop, on Haiku). Set up a project as
    `scripts/manual/worktrees.sh` does, with `honesty.mode enforce`, `traces.enabled` and
@@ -1238,40 +1234,36 @@ escalation resolved from the database alone.
 49. Recording your own edits (PLAN D253), with the scripted server or a real session, in a git
    project. (a) `calu config set human_diffs.enabled true` prints the hint with
    `calu config set traces.enabled true` while the traces are off; switching it on in the
-   VSCode settings panel, in PyCharm's settings dialog and on the web settings page asks
+   VSCode settings panel and on the web settings page asks
    whether to switch on the traces too, and "Not now" leaves them off. (b) Attached in VSCode,
    edit and save a tracked file: `agent/human-diffs/<date>/<user>/<path>.tmp.diff` gets one
    block (`# <path>: saved ... in vscode`, then the diff); the directory has a `.gitignore`,
    and `git status` shows nothing new. A second save appends a second block. Saving an
    untracked file, a change Claude makes, and `echo x >> file` in the terminal add nothing.
-   (c) The same in PyCharm in each mode (local, WSL, SSH with calu's synchronisation): a
-   local save is recorded; a change of Claude that the synchronisation writes into the local
-   copy is not. (d) Rename a file to `<name>.diff`, set `human_diffs.keep_days 1`, age both
+   (c) Rename a file to `<name>.diff`, set `human_diffs.keep_days 1`, age both
    files with `touch -d '3 days ago'` and start a session: the `.tmp.diff` file is deleted and
-   named in the log, the `.diff` file stays. (e) Claude's `Write` into `agent/human-diffs/`
-   waits for a person. (f) In each IDE, edit a tracked file without saving, let Claude (or
-   `echo x >> file`) change it on disk, then save and choose to overwrite (VSCode
-   "Overwrite", PyCharm "Keep Memory Changes" and save): the block shows only your edits, not
-   the removal of Claude's line. Repeat but load the disk version first (VSCode "Revert File",
-   PyCharm "Load File System Changes"), edit and save: the block is diffed against Claude's
-   version. The unit tests are `tests/unit/test_human_diffs.py`, the editors'
-   `test/unit/humanDiffs.test.ts` and `HumanDiffsTest.kt`.
-50. Links to source lines in the chat (VSCode and PyCharm), with the scripted server or a real
+   named in the log, the `.diff` file stays. (d) Claude's `Write` into `agent/human-diffs/`
+   waits for a person. (e) In VSCode, edit a tracked file without saving, let Claude (or
+   `echo x >> file`) change it on disk, then save and choose "Overwrite": the block shows
+   only your edits, not the removal of Claude's line. Repeat but load the disk version first
+   ("Revert File"), edit and save: the block is diffed against Claude's
+   version. The unit tests are `tests/unit/test_human_diffs.py` and
+   `test/unit/humanDiffs.test.ts`.
+50. Links to source lines in the chat (VSCode), with the scripted server or a real
    session. Let Claude answer with `src/app.py:12`, `src/app.py#L12`, `docs/guide.md`, a code
    span `` `src/app.py:3` ``, a bare `hello.py:2` and a Markdown link whose target is `src/app.py#L5`:
    each is a link, and a click opens the file at that line. `README.md` is not a web link any
    more. A URL (`https://example.org/a.py`), an absolute path (`/etc/hosts.conf`), `picture.png`
    and text inside a code block stay plain. In VSCode a path outside the workspace folder
-   (`../../x.py`) opens nothing; in PyCharm's SSH mode a path outside the server's project
-   directory gives the notice that the file is not on this machine.
-51. Trusting commits and files from the IDEs (VSCode and PyCharm), in a git project with honesty
+   (`../../x.py`) opens nothing.
+51. Trusting commits and files from VSCode, in a git project with honesty
    `track` and a worktree. In the chat: `/trust` asks "Trust HEAD?" and after "Trust" the chat says
    which commit is trusted; `/trust main`, `/trust <worktree> HEAD` and `/trust <commit id>` do the
    same for that commit; `/trust a b c` shows an error at the input; `/trust-file src/x.py` asks and
    then trusts the file; `/trust-file` alone asks for the path (the open editor's file is
    suggested); `/honesty-review` starts a review. "Cancel" records nothing (`calu honesty trusted`).
-   The honesty menu's "Trust HEAD…", "Trust a commit or branch…" and "Trust a file…" do the same.
-   VSCode only: "Trust This File as Honest" in the explorer's and the editor's context menu.
+   The honesty menu's "Trust HEAD…", "Trust a commit or branch…" and "Trust a file…" do the same,
+   and "Trust This File as Honest" is in the explorer's and the editor's context menu.
 52. The chat pane of `calu web` (PLAN.md D261), with a running `calu serve` and a session in a
    project. (a) Open the printed `chat pane:` address with `&dir=<project>`: the session of the
    project is attached, the transcript and the composer work as in VSCode, and the address no
@@ -1287,7 +1279,7 @@ escalation resolved from the database alone.
 53. The password experience (PLAN.md D265, REQUIREMENTS 48), on a store with a calu user
    password. Go through each case in each front end: the CLI (`calu sessions`, `calu run`),
    the full-screen client's save (`/checkers`, `e`, ctrl+s), the sign-in page of `calu web`,
-   the password dialogs of VSCode and PyCharm, and the chat pane of `calu web`. The texts are
+   the password dialog of VSCode, and the chat pane of `calu web`. The texts are
    those of `src/calu/logins.py`, the same in every front end.
    (a) A wrong password: "That is not the calu user password" with the tries left ("2 tries
    left", then "1 try left" on a terminal); after the last try "Not done: ..." with the
@@ -1295,7 +1287,7 @@ escalation resolved from the database alone.
    itself (the web page, the dialogs) shows the pointer with every refusal.
    (b) Enter on an empty prompt: "No password was typed, and this login has one", never
    "wrong".
-   (c) Ctrl-D (CLI, full-screen client), Escape or closing the dialog (VSCode, PyCharm, chat
+   (c) Ctrl-D (CLI, full-screen client), Escape or closing the dialog (VSCode, chat
    pane): one message that says what was not done ("Not done: no password was entered. Run
    the command again to retry." on a terminal; in an IDE the action that needed the database
    is not done and the next one asks again), and nothing changed meanwhile.
@@ -1366,13 +1358,6 @@ escalation resolved from the database alone.
    wrong, connects after the right one and asks again after a reload. An empty choice (a
    second "yes") lets every page through and `calu web` warns at each start. Not yet run by
    hand; covered by `tests/unit/test_web_password.py` and `tests/browser/test_web_pane.py`.
-61. The approval of a PyCharm project's settings (PLAN.md D279, S4): open a project whose
-   `.idea/calu.xml` sets a calu command or SSH options. The dialog names the command and those
-   settings; "Don't Start" leaves the chat saying that calu waits for approval, and no `calu
-   ide` and no `ssh` process runs (`ps`). Reopen and "Start calu": the bridge starts. Close and
-   reopen: no dialog. Change `sshOptions` in the file and reopen: the dialog again. Save the
-   settings page: no dialog for what was saved. Not yet run by hand; the decision logic is in
-   `extensions/jetbrains/shared/src/test/.../ApprovalTest.kt`.
 
 ## Measuring the checkers
 

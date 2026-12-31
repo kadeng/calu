@@ -11,9 +11,7 @@
  * (`/etc/x.conf` and `C:\x.py` are left alone). The usual URLs and longer words are left alone
  * too; `SOURCE_REF` names the exceptions.
  * Whether the file exists is decided when the link is clicked. The host opens only files
- * inside the workspace folder. The JetBrains plugin uses the same pattern (`logic/Markdown.kt`),
- * except that its match also includes the end of a line range (`src/app.py#L1-L3`), and that it
- * takes no "#" into a path.
+ * inside the workspace folder.
  */
 
 /** File extensions that make a path a source reference (code, configuration and text files). */

@@ -618,11 +618,9 @@ in the file change with a new recording, and the test names two of them.
 | `ui/` | the screens (Jetpack Compose); the app's own chat is `ChatScreen.kt`, `ChatRows.kt`, `DiffView.kt` and `EscalationCard.kt`, and `Markdown.kt` draws Claude's text; the review is `ReviewScreen.kt`, the web interface and the chat pane `WebScreen.kt`, the terminal with its row of keys `TerminalTab.kt` |
 
 The view model of a session (the transcript, the tool calls with their decisions, the
-escalations, built from the session's events) is not the app's own code. The Gradle module
-`sessionview` compiles it from the PyCharm plugin's shared module
-(`extensions/jetbrains/shared`: the packages `json` and `state`, and five files of `chat` and
-`logic`), so the phone and the IDE show a session from the same reducer. Its tests are the
-PyCharm plugin's. `sessionview/build.gradle.kts` lists the files.
+escalations, built from the session's events) lives in the JVM Gradle module `sessionview`
+(`extensions/android/sessionview/src/main/kotlin`: the packages `json` and `state`, and five
+files of `chat` and `logic`), with its JUnit 5 tests in `sessionview/src/test/kotlin`.
 
 Libraries, all pinned: ConnectBot's SSH library (`org.connectbot:sshlib`, Apache-2.0)
 and its terminal (`org.connectbot:termlib`, Apache-2.0, with libvterm, MIT), kotlinx-serialization,

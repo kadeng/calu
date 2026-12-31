@@ -1,15 +1,15 @@
 # UI-testing desktop (`calu-uitest`)
 
-A Linux desktop in a Docker container for testing the calu VSCode extension and, later, the
-PyCharm plugin by screenshot, click and keyboard input. The desktop is the
-[Cua](https://github.com/trycua/cua) Linux image; this directory adds VSCode, PyCharm and a small
+A Linux desktop in a Docker container for testing the calu VSCode extension by
+screenshot, click and keyboard input. The desktop is the
+[Cua](https://github.com/trycua/cua) Linux image; this directory adds VSCode and a small
 command-line helper.
 
 ```
 host (WSL2)                                   container calu-uitest
 -----------                                   ---------------------
 desktop.py --Cua SDK (gRPC, bearer token)-->  cua-spacesd :3211  --> XFCE on Xvfb :1 (1280x800)
-browser    --http://127.0.0.1:56211/viewer/-> cua-spacesd :3211      user cua: VSCode, PyCharm
+browser    --http://127.0.0.1:56211/viewer/-> cua-spacesd :3211      user cua: VSCode
 MCP client --http://127.0.0.1:56211/mcp ----> cua-spacesd :3211
 ```
 
@@ -22,7 +22,7 @@ Run the commands from the repository root. Inside the desktop, the checkout is m
 uitest/run.sh              # build the image if missing, start or reuse the container
 uitest/run.sh --rebuild    # rebuild the image first (an existing container keeps the old image)
 uitest/stop.sh             # stop; the container and everything inside it are kept
-uitest/stop.sh --remove    # stop and delete the container (VSCode profile, PyCharm settings)
+uitest/stop.sh --remove    # stop and delete the container (VSCode profile)
 ```
 
 After a Dockerfile change: `stop.sh --remove`, then `run.sh --rebuild`.
@@ -97,7 +97,6 @@ $D key ctrl+shift+p                                 # one key or a chord: enter,
 $D shell 'uv --version'                             # shell line as user cua; exit code is passed on
 $D open-vscode                                      # VSCode on /workspace/calu
 $D open-vscode /home/cua/work/demo                  # VSCode on another folder
-$D open-pycharm /home/cua/work/calu                 # PyCharm on a writable folder
 $D windows                                          # titles of the open windows
 $D viewer-url                                       # browser link, see above
 ```
@@ -246,38 +245,9 @@ A long `desktop.py shell` line is cut off after 120 seconds; start the script de
 | A foreground `sleep N` | refused by Claude Code's Bash tool ("Blocked: standalone sleep"); use `python3 -c 'import time; time.sleep(N)'` for a long command | runs |
 | Questions | AskUserQuestion with a header, options with descriptions | the scripted questions |
 
-## Running the PyCharm plugin in the desktop
-
-The plugin (`extensions/jetbrains`) runs in the desktop's PyCharm against the same scripted
-server as the VSCode extension.
-
-```bash
-# host: build the plugin (extensions/jetbrains/README.md, "Building") and put it into the exchange directory
-(cd extensions/jetbrains && ./gradlew check buildPlugin)
-cp extensions/jetbrains/build/distributions/calu-*.zip ~/.cache/calu-uitest/share/
-
-# container: calu, database, demo project, scripted server; then the plugin into PyCharm's plugins directory
-$D shell 'bash /workspace/calu/uitest/setup-demo.sh --no-vscode'
-$D shell 'pkill -f "[/]opt/pycharm/bin/pycharm"; sleep 3; cd ~/.local/share/JetBrains/PyCharm2026.3 && rm -rf calu && unzip -q /share/calu-*.zip'
-$D open-pycharm /home/cua/work/demo
-```
-
-- Write `pkill -f "[/]opt/..."` with the bracket: `desktop.py shell` runs the line through a
-  shell whose own command line would match the plain pattern.
-- PyCharm asks once whether to trust `~/work/demo` (and once more for `~/work`); the tool
-  window "calu" is in the right stripe, under "More tool windows" until it was opened once.
-  The notification "Cannot update plugin" at each start belongs to a plugin unpacked by hand.
-- Menus and popups of the IDE react only after a mouse move: move, then click
-  (`DISPLAY=:1 xdotool mousemove X Y; sleep 0.2; xdotool click 1`). `desktop.py key` knows no
-  `grave`; use `xdotool key ctrl+grave` (Quick Switch Scheme: theme light / dark).
-- The IDE's log: `~/.cache/JetBrains/PyCharm2026.3/log/idea.log`; the plugin's lines contain
-  `[calu]`, among them the time of the chat's renders (every 500th, and each one over 100 ms).
-- `calu serve` runs at most ten sessions (`--max-sessions`); the scripted server keeps the default.
-
 | Script | What it adds |
 | --- | --- |
-| `setup-password-store.sh` | a second calu store with passwords, for the one-password flow: its own XDG directories below `~/pwstore`, its own PostgreSQL cluster on port 5433 (calu's roles are server-wide), a scripted server in the tmux session `calu-fake-pw`. Calu user password `user-pw`. The plugin reaches it with Settings, Tools, calu, "calu command" = `/home/cua/pwstore/calu`. `--stop` stops its server |
-| `pycharm-split.sh` | JetBrains remote development on the desktop: copies the plugin's sources to `~/work/jb` and runs `./gradlew runIdeSplitMode -PlocalIde=/opt/pycharm` in the tmux session `calu-split` (a JDK 25 in `/share/jdk` is needed once; close the ordinary PyCharm first: backend, client and Gradle need about 6 GB). `--stop` ends it. The thin client shows the "JetBrains Team Tools User Agreement" at its first start; a person decides |
+| `setup-password-store.sh` | a second calu store with passwords, for the one-password flow: its own XDG directories below `~/pwstore`, its own PostgreSQL cluster on port 5433 (calu's roles are server-wide), a scripted server in the tmux session `calu-fake-pw`. Calu user password `user-pw`. `--stop` stops its server |
 
 ## What is installed, and where
 
@@ -288,9 +258,7 @@ $D open-pycharm /home/cua/work/demo
 | Node | 24.21.0 (with pnpm) | `/usr/local/bin/node` | base image |
 | git, tmux | 2.43.0, 3.4 | `/usr/bin` | base image, apt |
 | VSCode | 1.147.0 | `/usr/share/code`, command `code` | official `.deb`, SHA-256 pinned |
-| PyCharm (unified) | 2026.3, build 263.7307.206 | `/opt/pycharm`, command `pycharm` | JetBrains tarball, SHA-256 pinned |
 | `uitest-code` | | `/usr/local/bin` | this directory |
-| `uitest-pycharm` | | `/usr/local/bin` | this directory |
 
 `uitest-code` runs `code --no-sandbox --password-store=basic --user-data-dir ~/.vscode-uitest
 --extensions-dir ~/.vscode-uitest/extensions` with `DONT_PROMPT_WSL_INSTALL=1`. Without that
@@ -305,12 +273,6 @@ together.
 - **VSCode** shows "Welcome to VS Code / Sign in to use GitHub Copilot" on the first start. During
   setup "Continue without Signing In" and "Get Started" were clicked; nobody is signed in.
   `/workspace/calu` opens in Restricted Mode until someone clicks "Manage" -> "Trust".
-- **PyCharm** shows the "PyCharm User Agreement" (JetBrains User Agreement) on the first start,
-  then asks about data sharing and about a licence or trial. The helper answers none of these.
-  A person opens the viewer link, reads and accepts or declines. The answers are stored in
-  `/home/cua/.config/JetBrains` and `/home/cua/.java` and survive `stop.sh` (not `--remove`).
-- PyCharm writes `.idea/` into its project, and `/workspace/calu` is read-only. Work on a copy:
-  `$D shell 'mkdir -p ~/work && git clone /workspace/calu ~/work/calu'`.
 
 ## Constraints
 
@@ -434,11 +396,10 @@ The root-only tests (`tests/root/`, `docs/TESTING.md`) run in the box:
 
 ## The SSH box (`calu-sshbox`)
 
-A third container, without a desktop: a server that is reached over SSH only, for the PyCharm
-plugin's SSH mode (requirement 35: "the server needs no Desktop and runs Linux with SSH
-listening, with passwordless public key auth for simplicity"). calu, PostgreSQL and a scripted
-`calu serve` run inside; the plugin on the desktop (or a test on the host) starts
-`ssh sshbox calu ide --cwd /home/dev/project` and synchronises files through that bridge.
+This box is a third container without a desktop. It serves SSH bridge tests and the Android
+app's end-to-end tests (`extensions/android/scripts/e2e.sh`); calu, PostgreSQL and a scripted
+`calu serve` run inside it, and a client starts
+`ssh sshbox calu ide --cwd /home/dev/project`.
 
 ```
 host (WSL2)                         network calu-uitest-net                 container calu-sshbox
@@ -467,37 +428,7 @@ uitest/sshbox/stop.sh --remove        # delete the container and the network (th
 | User | `dev` (uid 1000, sudo without a password inside the container) |
 | The key | `~/.cache/calu-uitest/ssh/id_ed25519` on the host: made by `run.sh` for the tests, no passphrase. `run.sh` installs its public half for `dev` and copies the private half to the desktop's user `cua` (`~/.ssh/calu_sshbox`, mode 600, with a `Host sshbox` entry in `~/.ssh/config`). The owner's keys, agent and `~/.ssh` are never read or changed; the host's entry for the box is the separate file `~/.cache/calu-uitest/ssh/config` |
 | calu | `uv tool install` for `dev` from a copy of the checkout; `/usr/local/bin/calu` links to it, because an SSH command runs without a login shell and so without `~/.local/bin` on its `PATH` |
-| Stores | without passwords: the cluster on port 5432 (`calu ide` as `dev` asks nothing). With passwords: `/home/dev/pwstore/calu` (cluster on port 5433, calu user password `user-pw`), for the one-password rule over SSH: set the plugin's "calu command" to that path |
+| Stores | without passwords: the cluster on port 5432 (`calu ide` as `dev` asks nothing). With passwords: `/home/dev/pwstore/calu` (cluster on port 5433, calu user password `user-pw`) |
 | Project | `/home/dev/project`: a git repository with Python files, a `.gitignore` (and an ignored `build/`), `assets/blob.bin` (200 kB of random bytes), `many/` with 300 small files, `link-inside.py` (a link to a file of the tree) and `link-outside` (a link to `/etc/hostname`) |
 | Scripted servers | tmux sessions `calu-fake` and `calu-fake-pw` of `dev` (`uitest/fake_server.py`); logs `/tmp/calu-fake-server.log`, `/tmp/calu-fake-pw-server.log` |
-
-The desktop image has the OpenSSH client (`openssh-client` in the `Dockerfile`): the plugin's
-SSH mode and PyCharm's remote development start the system's `ssh`. A container built before
-that line was added needs it once:
-`$D shell 'sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-client'` (`run.sh`
-says so if it is missing). PyCharm's JetBrains daemon (`jetbrainsd`) looks for `ssh` when it
-starts: after installing the client by hand, end it (`pkill -f "[j]etbrainsd run"`; it starts
-again by itself), or "Connect to Remote" fails with "Unexpected error" ("Failed to find OpenSSH
-client executable" in `~/.local/share/JetBrains/Daemon/logs/`).
-
-Running the plugin's SSH mode in the desktop: install the plugin as above, open an **empty**
-writable folder (`$D shell 'mkdir -p ~/work/sshproj'`, `$D open-pycharm /home/cua/work/sshproj`;
-PyCharm puts a sample `main.py` into an empty folder, delete it for a plain clone), then
-Settings, Tools, calu: "How calu is reached" = "On a server, over SSH", SSH host `sshbox`,
-remote project directory `/home/dev/project`. The plugin offers "Clone from Server". Useful
-lines: `pkill -f "[s]sh -T -o BatchMode"` in the desktop cuts the bridge's connection (the
-plugin connects again); `docker network disconnect calu-uitest-net calu-uitest` and `docker
-network connect --alias calu-uitest calu-uitest-net calu-uitest` take the network away and give
-it back; `docker stop calu-sshbox` / `docker start calu-sshbox` stop and start the server.
-
-The plugin's tests against the box (the host needs the box running, nothing else):
-
-```bash
-cd extensions/jetbrains
-./gradlew :shared:test --tests '*RealBridgeSyncTest*' -Psshbox=$HOME/.cache/calu-uitest/ssh/config
-```
-
-Without `-Psshbox` (or the environment variable `CALU_SSHBOX`) the test over SSH is skipped;
-the same walk against `uv run calu ide` as a local process always runs when `uv`, `git` and
-the checkout are there.
 

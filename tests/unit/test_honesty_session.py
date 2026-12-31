@@ -4415,3 +4415,80 @@ async def test_with_honesty_switched_off_no_edit_is_judged_for_honesty(repo: Pat
     session, rec, _store = await session_on(repo, [edits, edits], mode="off", judging="units")
     await run_turns(session, rec)
     assert [check.honesty for check in checks(rec)] == [[], []]
+
+
+async def test_external_user_trust_clears_marks_in_both_checkouts_at_same_head(
+    repo: Path,
+) -> None:
+    """When two checkouts share HEAD `H` and `H` receives an external user certification,
+    `_refresh_trust` clears marks in both checkouts rather than only the first one, and
+    moving one checkout off `H` does not discard the other checkout's seen marker."""
+    # Start from a non-user-certified HEAD so certifying `head` later is a new user trust.
+    session, _rec, store = await session_on(repo, [], mode="track")
+    (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
+    git(repo, "commit", "-q", "-a", "-m", "uncertified shared head")
+    wt = repo.parent / "wt-shared-head"
+    git(repo, "worktree", "add", "--detach", str(wt), "HEAD")
+    head = git(repo, "rev-parse", "HEAD")
+    tree = git(repo, "rev-parse", "HEAD^{tree}")
+    session.checkouts.refresh()
+    by_root = {checkout.root: checkout for checkout in session.checkouts.all()}
+    main_state = honesty_states._state_of(session, by_root[repo.resolve()])
+    wt_state = honesty_states._state_of(session, by_root[wt.resolve()])
+    await honesty_gate._refresh_trust(session)
+    mark = CodeMark(path="src/parser.py", symbol="fields", reason="stale mark")
+    main_state.record_step([("honesty", [mark], [])])
+    wt_state.record_step([("honesty", [mark], [])])
+    assert len(main_state.open_marks) == 1 and len(wt_state.open_marks) == 1
+
+    # Externally certify the shared HEAD as "user".
+    await store.certify_commit(head, tree, "user", "operator")
+    session._trust_stale = True
+    await honesty_gate._refresh_trust(session)
+    assert main_state.open_marks == []
+    assert wt_state.open_marks == []
+    assert (repo.resolve(), head) in session._user_trusted_seen
+    assert (wt.resolve(), head) in session._user_trusted_seen
+
+    # Variation: advance main checkout off `head`; wt's seen marker for `head` stays intact.
+    (repo / "src" / "parser.py").write_text(PARSER, encoding="utf-8")
+    git(repo, "commit", "-q", "-a", "-m", "advance main")
+    session._trust_stale = True
+    await honesty_gate._refresh_trust(session)
+    assert (wt.resolve(), head) in session._user_trusted_seen
+
+
+async def test_certify_does_not_log_duplicate_when_commit_already_certified(
+    repo: Path,
+) -> None:
+    """When `_settle_moves` already certified a new HEAD via `_certify_clean_commit`, a
+    following `_certify` call from `tool_succeeded` does not emit a second certification log
+    line and keeps `_heads_settled` updated."""
+    from calu.run_state import PendingHonesty
+
+    session, rec, store = await session_on(repo, [], mode="enforce")
+    base = git(repo, "rev-parse", "HEAD")
+    await store.certify_commit(base, git(repo, "rev-parse", "HEAD^{tree}"), "user", "tester")
+    session.checkouts.refresh()
+    await honesty_gate._refresh_trust(session)
+
+    parser = repo / "src" / "parser.py"
+    change = claude_change("Write", {"content": CHANGED})
+    expected = session.honesty.expect_edit(parser, change)
+    parser.write_text(CHANGED, encoding="utf-8")
+    assert session.honesty.record_edit(parser, expected) is not None
+    git(repo, "commit", "-q", "-a", "-m", "clean change")
+    new_head = git(repo, "rev-parse", "HEAD")
+
+    # Simulate the race: `_refresh_trust` / `_settle_moves` runs before `tool_succeeded._certify`.
+    session._trust_stale = True
+    await honesty_gate._refresh_trust(session)
+    await honesty_gate._certify(session, PendingHonesty(root=repo.resolve(), head_before=base))
+
+    certified_logs = [
+        line
+        for line in logs(rec).splitlines()
+        if f"commit {new_head[:12]} certified as trusted" in line
+    ]
+    assert len(certified_logs) == 1
+    assert session._heads_settled[repo.resolve()] == new_head
