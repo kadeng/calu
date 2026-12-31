@@ -90,7 +90,7 @@ def test_edit_file_and_write_file_predict_single_edits_and_defer_multi_and_appen
 
 
 def test_read_search_agent_question_web_and_schedule_tools() -> None:
-    """Every core Antigravity tool kind decodes with accurate payloads and flags."""
+    """These Antigravity tools decode with accurate kinds, payloads and flags."""
     read = ANTIGRAVITY_VOCABULARY.call(
         "read_file", {"Path": "/ws/a.py", "StartLine": 10, "EndLine": 25}
     )

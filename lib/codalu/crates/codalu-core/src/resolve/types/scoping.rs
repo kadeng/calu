@@ -21,6 +21,10 @@
 //! literal with the scope `S`, `super[T]` the inherited part from `T`, and `f<T>(x)` a call with
 //! a type argument. A function type is `fun[Result,Parameter]`, and
 //! `fun.this[Result,Receiver]` if the function has a receiver.
+//!
+//! C# has four more forms: `x#await` is the result of waiting for `x`, `x#value` is `x` without
+//! its `Nullable`, and `parameter[S,f(x)]` is the parameter of `f` that takes the argument with
+//! the position or name `S`. A site `x.new` builds an object of the type of `x`.
 
 use super::{
     BUDGET, Lookup, UNKNOWN, element, generic, parts, rfind_outer_dot, suffix, ungroup, unknown,
@@ -338,7 +342,7 @@ fn awaited(ty: &str) -> Vec<String> {
 
 /// The parts of a call of a library function.
 struct LibraryUse<'t> {
-    /// Value the function is called on, or its first argument; empty without either.
+    /// Value the function is called on, or its first argument; `this` without either.
     subject: &'t str,
     /// Written arguments.
     args: &'t [&'t str],
@@ -1048,8 +1052,9 @@ impl<'a> Lookup<'a> {
     /// - `depth`: Current recursion depth.
     ///
     /// Returns:
-    /// A function type as it is, and for an interface with one method the type of that method.
-    /// `None` for every other type.
+    /// A function type as it is. For an interface of the project with one method, the type of
+    /// that method with the result `?`. For a type outside the project, what the adapter's table
+    /// [`crate::Scoping::function_type`] gives. `None` for every other type.
     fn lambda_type(&mut self, f: &'a File, ty: &str, depth: u8) -> Option<String> {
         if function_type(ty).is_some() {
             return Some(ty.to_owned());
@@ -1140,7 +1145,8 @@ impl<'a> Lookup<'a> {
     /// - `depth`: Current recursion depth.
     ///
     /// Returns:
-    /// The types, `["?"]` for a part the call does not have.
+    /// The types, `["?"]` for a part the call does not have. Nothing for `elements` if the call
+    /// has neither type arguments nor arguments.
     fn word(
         &mut self,
         f: &'a File,
@@ -1491,7 +1497,8 @@ impl<'a> Lookup<'a> {
     /// - `depth`: Current recursion depth.
     ///
     /// Returns:
-    /// The types the library's table gives, or `["?"]`.
+    /// The types the library's table gives. Without a known one, a capitalized name counts as a
+    /// constructor and gives its own type, except in C#; every other name gives `["?"]`.
     fn library_result(
         &mut self,
         f: &'a File,
@@ -1673,8 +1680,9 @@ impl<'a> Lookup<'a> {
     /// Returns:
     /// Types from the nearest level that has the name, and from farther ones as long as a
     /// nearer function may not fit the arguments. Includes `"?"` if an object of unknown type
-    /// around the place may have the name too. For a call, nothing if no level has the name;
-    /// for a read, `["?"]`.
+    /// around the place may have the name too. If no level has the name, a call gives nothing. A
+    /// read then gives the types of an imported field or the library class of that name, both
+    /// only with [`has_nearest_call`], else `["?"]`.
     fn bare_value(
         &mut self,
         f: &'a File,
@@ -2181,7 +2189,7 @@ fn literal<'f>(f: &'f File, scope: &str) -> Option<&'f crate::FunctionLiteral> {
 /// Check whether a bare name that leads to no declaration is the name of a class.
 ///
 /// Args:
-/// - `f`: File in which it is written, in a language with [`has_separate_names`].
+/// - `f`: File in which it is written, in a language with [`has_nearest_call`].
 /// - `name`: The name.
 ///
 /// Returns:

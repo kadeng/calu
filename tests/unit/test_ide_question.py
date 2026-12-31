@@ -1,8 +1,11 @@
 """Code questions of `calu ide` (`calu.ide.question`, `question_engine`).
 
 No test starts Claude Code: the desk runs scripted engines, and the engine's own tests feed
-it hand-built SDK messages. The tests write into `tmp_path` only; one reads no file outside
-it (the subscription check is pointed at a home below `tmp_path`).
+it hand-built SDK messages. The tests write into `tmp_path` only. The tests of the
+environment read a home below `tmp_path`. The tests that build the real options
+(`question_options`, `open_session`) read the tester's own Claude Code settings and
+credentials files; a failed assertion on the options can print the `env` block of those
+settings, which may hold a key.
 """
 
 import json

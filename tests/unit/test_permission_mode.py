@@ -192,7 +192,7 @@ async def test_a_mode_claude_code_changes_by_itself_reaches_the_clients(tmp_path
 
 
 async def test_no_switch_without_a_running_session(tmp_path: Path) -> None:
-    """A stopped session has no Claude Code to switch; nothing is recorded."""
+    """A session that was not started has no Claude Code to switch; nothing is recorded."""
     session, _rec, store = make_session(tmp_path, [])
     with pytest.raises(SessionError):
         await session.set_permission_mode("default", client="tui")

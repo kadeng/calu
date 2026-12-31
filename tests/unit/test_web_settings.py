@@ -1,7 +1,9 @@
-"""What a save of the settings page stores for an emptied field (`calu.web.settings`).
+"""The settings page (`calu.web.settings`): emptied fields and the routes of tools in use.
 
-The configuration of both scopes is kept in a dict in place of the database. `calu.admin` does
-the rest as in production, its validation against `Config` included.
+Other tests cover how `calu web` answers bad requests, database errors and unknown pages.
+
+The tests of a save keep the configuration of both scopes in a dict in place of the database.
+`calu.admin` does the rest as in production, its validation against `Config` included.
 """
 
 from datetime import UTC, datetime

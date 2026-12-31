@@ -6,6 +6,9 @@
 //!   3. collect the answers until `DEADLINE`, close the files
 //! ```
 //!
+//! A dialect may limit how many files are open at once ([`Dialect::files_at_once`]). Then the
+//! steps are done for one group of files after the other, with one `DEADLINE` for all.
+//!
 //! `hover` gives the type as text, `typeDefinition` where the value's class is defined, and
 //! `definition` where the name is declared. References are never asked for.
 //!
@@ -851,7 +854,8 @@ fn end_of(text: &str, question: &Question) -> Option<usize> {
     None
 }
 
-/// Take the declaration out of a hover: its last block of code that is no path.
+/// Take the declaration out of a hover: its first block of code, or the second if that follows
+/// directly.
 ///
 /// Args:
 /// - `hover`: The hover in Markdown.

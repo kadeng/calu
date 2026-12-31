@@ -531,8 +531,8 @@ def badge(step: StepBlock, palette: Palette, held: bool = False, started: bool =
     Args:
         step: The step.
         palette: The colours.
-        held: Whether calu holds the step back while another step waits for the user
-            (`SessionModel.held`).
+        held: Whether calu holds the step back (`SessionModel.held`): for an open escalation
+            of another step, the user's pause or a spectator's hold.
         started: Whether the step is an Agent call whose subagent the session has listed.
 
     Returns:
@@ -1632,12 +1632,13 @@ def card_step(
 ) -> tuple[list[Text], int]:
     """Render what an escalated step would do, for the card: the command or the change.
 
-    Nothing is cut silently. A command is wrapped; of an edit the path and the changed lines
-    are shown, wrapped as well. A decision with neither shows its file path, or else its
-    title from `step_title` (for a web or search tool a URL, a query or a skill name), or else
-    its tool name. An edit whose changed lines the client does not know (`change_rows`) shows its
-    path and a line in the warning colour that says so. When `room` lines are not enough, the
-    last line says in the warning colour how many lines are missing and that `w` shows all.
+    Nothing is cut silently. A command is wrapped. An edit shows its path and the counts on one
+    line that is not wrapped, and below it the changed lines, which are wrapped. A decision
+    with neither shows its file path, or else its title from `step_title` (for a web or search
+    tool a URL, a query or a skill name), or else its tool name. An edit whose changed
+    lines the client does not know (`change_rows`) shows its path and a line in the warning
+    colour that says so. When `room` lines are not enough, the last line says in the warning
+    colour how many lines are missing and that `w` shows all.
 
     Args:
         decision: The open item (not a question).
@@ -2100,7 +2101,8 @@ def panel_lines(
         caps: What the session offers; a missing function is named as not available.
         selected: The id of the escalation the decision card shows.
         held: The drafts this client holds back until the session is idle, oldest first.
-        focused: Whether the panel has the focus; each section then names its keys.
+        focused: Whether the panel has the focus; the queue, the held drafts and the honesty
+            marks then name their keys.
 
     Returns:
         The lines, and a map from line index to what the line stands for: `("decision", id)`,

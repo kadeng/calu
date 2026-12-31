@@ -1234,7 +1234,8 @@ async def serve(
         be migrated first (`OlderSchema`), or the relay cannot be bound (`RelayPortTaken`).
 
     Raises:
-        psycopg.Error: If the database cannot be reached at the start.
+        ExceptionGroup: With the `psycopg.Error`, if the database cannot be reached at the
+            start.
         calu.asuser.UserError: With `options.run_as`, if the process cannot be switched to
             that user (`calu.asuser.enter`).
     """

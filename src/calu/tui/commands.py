@@ -472,7 +472,8 @@ CLAUDE_COMMANDS: tuple[Command, ...] = (
     ),
 )
 """Claude Code's commands the completion list offers; each one is sent as chat text, and
-Claude Code runs it without the model, as it does for the editor plugins.
+Claude Code carries it out itself, as it does for the editor plugins. Only `/compact` asks the
+model, for the summary.
 Any other slash word that is not calu's is sent the same way."""
 
 CLAUDE_WORD = re.compile(r"/[\w:.-]+")

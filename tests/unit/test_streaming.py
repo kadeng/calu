@@ -1,4 +1,4 @@
-"""Optional token streaming: `assistant.delta` events (off by default)."""
+"""Optional token streaming: `assistant.delta` events (on by default)."""
 
 from pathlib import Path
 

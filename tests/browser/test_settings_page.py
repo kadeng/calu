@@ -370,7 +370,9 @@ async def test_enter_in_a_field_saves_and_presses_no_other_button(
 async def test_enter_in_the_duration_of_a_temporary_rule_presses_add(
     stored: dict[str | None, dict[str, Any]], page: Any
 ) -> None:
-    """The first submit button was "Remove" of the first rule, and the typed rule was lost."""
+    """Enter presses the first submit button of a form. That was "Remove" of the first rule, and
+    the typed rule was lost. The test presses no key: it checks that the first submit button is
+    "add" and that the duration field belongs to the same form."""
     async with serve(create_app(object())) as base:  # type: ignore[arg-type]
         await page.goto(f"{base}/settings")
         pressed = await page.evaluate(

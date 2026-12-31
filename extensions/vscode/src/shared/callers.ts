@@ -157,7 +157,8 @@ export function rootRows(answer: IdeCodaluUsesResult, shorten: (path: string) =>
  * @param answer The answer for that function, in one direction.
  * @param direction The direction asked for.
  * @param shorten Makes an absolute path relative to the workspace.
- * @returns The rows, without the group of that direction; one note if there is nothing.
+ * @returns The rows, without the group of that direction; one note if there is nothing. The
+ *   answer's `notes` and `unresolved` are left out, so nothing says that a list is incomplete.
  */
 export function moreRows(answer: IdeCodaluUsesResult, direction: Direction, shorten: (path: string) => string): CallerRow[] {
   const rows = direction === 'callees' ? calleeRows(answer, shorten) : answer.callers.map((c) => usingRow(c, 'caller', shorten));

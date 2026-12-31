@@ -8,7 +8,8 @@
 `tui.toml`:
 
     theme = "calu-dark"      # any theme `/theme` lists
-    bell = true              # ring the terminal bell when a step begins to wait
+    bell = true              # ring the terminal bell when a step begins to wait, and when a
+                             # turn ends while the terminal window is not focused
     toasts = true            # show a short notice for what happened elsewhere
     thinking = true          # show thinking in full (false: one line per block)
     panel_width = 36         # columns of the side panel on a wide terminal (28 to 60)
@@ -35,7 +36,10 @@ from pathlib import Path
 from typing import Any
 
 HISTORY_LIMIT = 500
-"""How many sent texts the history file keeps (the oldest are dropped)."""
+"""How many sent texts are loaded, the newest ones.
+
+The history file is cut back to this number once it holds more than twice as many.
+"""
 
 PANEL_WIDTHS = (28, 60)
 """The narrowest and the widest side panel `panel_width` may ask for."""

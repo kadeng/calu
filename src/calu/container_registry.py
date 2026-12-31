@@ -49,10 +49,10 @@ class Installed:
     source: str
     """The git repository calu was installed from."""
     ref: str
-    """The branch, tag or commit the join installed."""
+    """The branch, tag or commit installed last, by the join or by `calu upgrade`."""
     calu: str
-    """What `calu --version` printed in the container after the join; "" if it printed
-    nothing."""
+    """What `calu --version` printed in the container after that installation; "" if it
+    printed nothing."""
     recorded_at: str
     """When it was recorded, ISO 8601 in UTC."""
 

@@ -716,7 +716,7 @@ pub struct Unit {
     /// Explicit Python metaclass expression (`class C(metaclass=Meta):`) extracted from the AST.
     #[serde(skip)]
     pub metaclass: Option<String>,
-    /// What only a language with overloads and extension functions declares.
+    /// Parts that only some languages declare, see [`Declared`].
     #[serde(skip)]
     pub declared: Declared,
     /// Own-text BLAKE3 digest after [`Facts::finish`]. Covers `doc`, the unit's own source
@@ -726,7 +726,8 @@ pub struct Unit {
     pub hash: String,
 }
 
-/// Parts of a declaration that only a file with [`Facts::scoping`] has.
+/// Parts of a declaration that only some languages have: those of a file with
+/// [`Facts::scoping`], and `is_abstract` and `file_private` also in C, C++ and CUDA.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Declared {
     /// Type an extension function or property is called on: `Money` for
@@ -737,7 +738,8 @@ pub struct Declared {
     pub returned: Option<String>,
     /// True if the source says that the member overrides an inherited one.
     pub overrides: bool,
-    /// True for a member without a body or a value, which another class has to supply.
+    /// True for a member without a body or a value, which another class has to supply. In C, C++
+    /// and CUDA true for every declaration of a function without its body.
     pub is_abstract: bool,
     /// True for a class whose only instance goes by the class's name.
     pub is_object: bool,
@@ -1022,14 +1024,14 @@ pub enum SiteKind {
     Include,
     /// Literal name used in a dynamic lookup (e.g. `getattr(obj, "foo")` or a config key).
     Lookup,
-    /// Identifier harvested from a file that failed to parse; in a configuration file also a
-    /// whole dotted name.
+    /// Identifier harvested from a file that failed to parse, or from a part of a C# file that
+    /// was not parsed; in a configuration file also a whole dotted name.
     Text,
     /// Name of a function where it is declared or defined, for a language in which one function
     /// can have several declarations.
     Declaration,
-    /// Identifier inside unexpanded Rust macro input, where tokens alone cannot establish dispatch,
-    /// or a path named by a `#[serde(...)]` option.
+    /// Identifier inside unexpanded Rust macro input or in the text of a C, C++ or CUDA macro,
+    /// where tokens alone cannot establish dispatch, or a path named by a `#[serde(...)]` option.
     Macro,
 }
 
@@ -1504,7 +1506,7 @@ impl Facts {
     /// - `parent`: Enclosing file-local lexical scope name.
     /// - `label`: What the scope is, as specific as the code itself says it: the function a
     ///   callback is passed to and the title given with it, or else the kind of syntax. Characters
-    ///   other than ASCII letters, digits, `_`, `$` and `-` are left out, because names are split
+    ///   other than ASCII letters, digits, `_` and `-` are left out, because names are split
     ///   at dots, brackets and `#`.
     /// - `kind`: Whether the scope is a function's.
     ///

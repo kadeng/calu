@@ -82,7 +82,7 @@ class TestPolicy:
 
         The exceptions are the todo and task tools (`TodoWrite`, `TaskCreate`, `TaskUpdate`),
         the subagent tools (`Agent`, `Task`, `SendMessage`) and `Skill` and `EnterWorktree`;
-        `READ_ONLY_TOOLS` documents why each one may run unchecked.
+        `CLAUDE_READ_ONLY_TOOLS` documents why each one may run unchecked.
         """
         from calu.harness.adapters.claude.vocabulary import CLAUDE_READ_ONLY_TOOLS
 

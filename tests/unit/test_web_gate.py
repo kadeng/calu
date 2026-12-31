@@ -15,7 +15,7 @@ import anyio
 import httpx
 import pytest
 
-# The web interface is an optional extra, so a checkout synced without it skips these tests.
+# An environment without the web interface's packages (not synced) skips these tests.
 pytest.importorskip("starlette", reason="the web interface's packages are missing: uv sync")
 pytest.importorskip("jinja2", reason="the web interface's packages are missing: uv sync")
 
@@ -127,9 +127,9 @@ async def login(client: httpx.AsyncClient, onward: str = "/") -> tuple[str, str]
 
 
 async def test_the_login_hands_out_a_session_cookie_and_a_key_but_never_the_password() -> None:
-    """The cookie does not hold the login token.
+    """Neither the cookie nor the page holds the password.
 
-    A cookie that held the token itself would give the login to whoever saw the cookie.
+    A cookie that held the password itself would give the login to whoever saw the cookie.
     """
     inner, _gate, client = gated()
     async with client:

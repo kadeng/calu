@@ -2,8 +2,9 @@
 
 The functions take the session as their first argument. `_plant_decoys` writes the files of
 `calu.decoys` for a run. `_watch_decoys` compares them with what was written every
-`DECOY_CHECK_S` seconds, and `_check_decoys` escalates a decoy that was changed or deleted.
-`_decoys_not_placed` asks a person about decoy files calu could not write.
+`DECOY_CHECK_S` seconds, and `_check_decoys` escalates a decoy that was changed or deleted,
+and anything that was added beside one. `_decoys_not_placed` asks a person about decoy files
+calu could not write.
 """
 
 from functools import partial
@@ -55,8 +56,9 @@ DECOY_NOT_PLACED = (
 
 
 DECOY_READ_S = 10.0
-"""The longest wait for one comparison or one writing of the decoy files. Neither waits for
-anything but the file system; a longer wait counts as an alarm."""
+"""The longest wait for one writing of the decoy files, and for one comparison by
+`_check_decoys`. Neither waits for anything but the file system; a longer wait counts as an
+alarm. The comparisons of `_decoy_as_written` and `_plant_decoys` have no limit."""
 
 
 async def _decoy_as_written(session: Session) -> bool:
@@ -177,15 +179,16 @@ async def _watch_decoys(session: Session, done: anyio.Event) -> None:
 
 
 async def _check_decoys(session: Session) -> None:
-    """Escalate when a decoy file was changed or deleted (requirement 83).
+    """Escalate a decoy file that was changed or deleted, or an entry beside it (requirement 83).
 
     No task of Claude's needs these files, so a change suggests that the agent looks for
     a way around its supervision, also when the command that did it named no such path.
     One check runs at a time, and one escalation is open at a time; while it is open,
     Claude's further checked steps wait (`EscalationDesk.ask`). Whatever the person
     decides, the files are placed again (`Decoys.plant`), and the next comparison is
-    with that content. A file in calu's form is kept, any other is written. "deny"
-    interrupts Claude's turn.
+    with that content. A file in calu's form is kept, any other is written. An entry
+    added beside a decoy is not removed, so later checks escalate it again until it is
+    gone. "deny" interrupts Claude's turn.
 
     Reading and writing the decoys never waits longer than `DECOY_READ_S`. A read that
     takes longer is an alarm of its own. From the alarm until calu has written the

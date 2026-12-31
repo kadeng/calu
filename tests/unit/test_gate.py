@@ -652,7 +652,7 @@ async def test_no_step_is_approved_between_an_ask_verdict_and_its_escalation(tmp
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         assert (await session.pre_tool_use(first)).verdict is Verdict.ASK
-        # Claude Code has not called `ask` yet: no row, no entry in `_escalations`.
+        # Claude Code has not called `ask` yet: no row, no entry in `desk.escalations`.
         assert not session.desk.escalations
         tg.start_soon(gate, bash("ls", "t2", tmp_path, agent_id="agent-b"))
         await anyio.sleep(0.3)
@@ -844,7 +844,7 @@ async def test_an_error_while_an_approved_step_is_held_asks_a_human(
 
 @pytest.mark.parametrize("run", range(20))
 async def test_held_steps_are_held_again_when_one_of_them_escalates(tmp_path: Path, run: int):
-    """Ten parallel steps behind a decision; after it one of them escalates.
+    """Nine parallel steps wait behind a decision; after it one of them escalates.
 
     Exactly one new escalation appears, whatever the order in which the checks finish, and
     no step is answered between the verdict of the escalating step and its decision. Even

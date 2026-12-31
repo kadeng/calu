@@ -260,7 +260,8 @@ def peer_uid(connection: socket.socket) -> int | None:
         connection: A connected Unix socket.
 
     Returns:
-        The peer's uid at the time it connected, or None if the kernel does not say.
+        The peer's uid at the time it connected, or, if the peer is the listening side, at the
+        time it began to listen. None if the kernel does not say.
     """
     try:
         raw = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))

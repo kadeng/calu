@@ -1460,7 +1460,8 @@ async def instruction_states(db: Db) -> list[InstructionState]:
 
     Reads the instructions of each checker type that calu ships a text for, and the stored
     values of `SHIPPED_SETTINGS` in the global scope and in each project's scope. A setting a
-    scope does not store uses the shipped text and is not listed.
+    scope does not store is not listed: the shipped text applies there, or in a project the
+    global value if one is stored.
 
     Args:
         db: A connection that may read `checker_types`, `config` and `projects`.

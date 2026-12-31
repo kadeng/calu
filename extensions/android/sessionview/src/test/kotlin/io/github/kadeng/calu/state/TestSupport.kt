@@ -1,5 +1,5 @@
 /**
- * Builders for the JSON values and reducer events of the tests in this package.
+ * Builders for the JSON values and reducer events of this module's tests.
  *
  *     jo("a" to 1, "b" to listOf("x", null))  ->  {"a":1,"b":["x",null]}
  *     ev("tool.use", "tool_use_id" to "t1")   ->  ViewEvent("tool.use", {"tool_use_id":"t1"})

@@ -23,12 +23,13 @@ place would be root's.
 | `gate` | a method of `ToolGate`, with a number for `cancel` |
 | `cancel` | nobody waits for that `gate` call now; the answer comes when it has ended |
 
-The process gets one secret, the key of its model's provider, in `run` and never in its first
-environment or its arguments. The agent's commands run as the same user, so its memory must not be
-readable for them: it starts as root, becomes the user without an `execve` and clears its
-"dumpable" flag, all before it asks for the key (`main`). No program that it starts gets the key
-(`calu.asuser.hide`). As root it runs only the imports of this module, all from calu's
-installation; the agent and its libraries are imported as the user.
+The process gets the key of its model's provider in `run`, and that of a new model's provider in
+`set_model`, but never in its first environment or its arguments. The agent's commands run as the
+same user, so its memory must not be readable for them: it starts as root, becomes the user
+without an `execve` and clears its "dumpable" flag, all before it takes a key (`main`). No
+program that it starts gets a key (`calu.asuser.hide`). As root it runs only the
+imports of this module, all from calu's installation; the agent and its libraries are imported as
+the user.
 """
 
 from __future__ import annotations
@@ -130,7 +131,8 @@ def provider_environment(model: str, environ: Mapping[str, str]) -> dict[str, st
     Returns:
         The provider's key and its other variables, such as `MISTRAL_BASE_URL`; for both
         Bedrock providers the `AWS_*` variables. No key of another provider, and nothing of
-        calu's own.
+        calu's own. Empty for a prefix with other signs than letters, digits and hyphens, such
+        as `gateway/openai`.
     """
     prefix = model.partition(":")[0]
     base = prefix.partition("-")[0]

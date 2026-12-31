@@ -249,9 +249,11 @@ impl Walk<'_> {
     /// - `node`: The expression.
     ///
     /// Returns:
-    /// Names, member accesses and calls as written, without `?` and `!!`. A constant, cast or
-    /// comparison becomes `as[Type]`, an expression with branches `when[a,b]`, an operator a
-    /// call of its function. Everything else is `?`.
+    /// Names, member accesses and calls as written, without `?` and `!!`. An expression whose form
+    /// gives its type, such as a constant, cast, comparison or object expression, becomes
+    /// `as[Type]`, one with branches `when[a,b]`, an index access `a[?]`, a function literal with
+    /// a known scope `literal[scope]`, and most other operators a call of their function. `?`
+    /// stands for what is not written out, and for a text longer than `MAX_VALUE`.
     pub(super) fn value(&self, node: Node) -> String {
         let text = self.whole_value(node);
         if text.len() > MAX_VALUE {

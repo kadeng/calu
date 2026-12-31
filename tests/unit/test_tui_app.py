@@ -2,10 +2,11 @@
 
 Textual's `App.run_test()` runs the real app without a terminal; `Pilot` presses keys. The
 clock is controlled by the test and the app draws every change at once (`live=False`). Most
-tests therefore do not depend on timing. Three wait for a fixed time instead: the palette test
+tests therefore do not depend on timing. Four depend on real time: the palette test
 (`pilot.pause(0.5)` while the palette filters its entries), the test of the connection state
-(`pilot.pause(0.2)` while the client reconnects), and the test of a long session, which fails
-when 50 steps take 5 s or more.
+(`pilot.pause(0.2)` while the client reconnects), the test of the wrapped card buttons (it
+polls for about 2 s at most until the layout has settled), and the test of a long session,
+which fails when 50 steps take 5 s or more.
 """
 
 import time
@@ -136,7 +137,7 @@ async def running(
             as history, which the app gets replayed.
         session: A prepared session to attach to instead of a new one.
         options: How the client starts; without them the bell is off.
-        admin: What stands for the `admin` credential; one without a password if None.
+        admin: What stands for the access with the `user` login; one without a password if None.
     """
     clock = Clock()
     session = session or FakeSession()
@@ -912,6 +913,10 @@ async def test_the_palette_runs_a_command_by_name() -> None:
 
 
 async def test_a_history_that_was_replayed_is_drawn_once_and_can_be_answered() -> None:
+    """A replayed history shows its open decisions, and the first one can be answered.
+
+    The test does not check how often the history is drawn.
+    """
     async with running("showcase", live_events=False) as run:
         assert "2 need you" in run.line("status")
         assert "since before attach" in run.line("card"), "the short form: the id took the room"

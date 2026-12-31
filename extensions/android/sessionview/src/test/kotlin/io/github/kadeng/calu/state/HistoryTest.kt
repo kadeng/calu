@@ -1,5 +1,5 @@
 // The recorded conversation of a session as transcript entries, and its place in the view state.
-// Port of extensions/vscode/test/unit/history.test.ts (same cases, same order).
+// Port of extensions/vscode/test/unit/history.test.ts; each file has some cases the other lacks.
 package io.github.kadeng.calu.state
 
 import kotlinx.serialization.json.JsonObject

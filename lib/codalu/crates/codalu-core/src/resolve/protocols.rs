@@ -231,9 +231,10 @@ impl View {
     ///
     /// Applies explicit bindings (inheritance, inline comments, [`ProtocolConfig::declared`],
     /// and direct typed hand-overs) before [`ProtocolConfig::excluded`] so concrete evidence
-    /// always overrides an older exclusion, then structurally matches remaining non-`@deps/`,
-    /// non-Rust classes (Rust traits are nominal rather than duck-typed). Mutates `providers`
-    /// to register all explicitly bound and pending concrete providers under their protocols.
+    /// always overrides an older exclusion, then structurally matches the remaining classes
+    /// outside `@deps/`, except those of nominal languages (`Language::is_nominal`), whose types
+    /// belong to a contract only if they name it. Mutates `providers` to register all explicitly
+    /// bound and pending concrete providers under their protocols.
     ///
     /// Args:
     /// - `roles`: Required and optional members per named protocol (empty marker protocols omitted).

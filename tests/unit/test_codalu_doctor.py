@@ -64,8 +64,8 @@ def test_the_doctor_reports_what_the_program_read(
     """The report has the counts of the program's reply, the gaps by cause with the most
     frequent first, and the languages split by whether the program has an outline for a
     file of them. A language of the project without a type checker is named; Rust is not,
-    because the project has none. The worker gets git's list of files and is stopped
-    afterwards."""
+    because the project has none. The worker gets git's list of files and is asked for one
+    outline per language."""
     checkers = {"python": {}} | ({"typescript": {}} if complete else {})
     monkeypatch.setattr(doctor, "oracles", lambda *_: checkers)
     control = tmp_path / "control.json"

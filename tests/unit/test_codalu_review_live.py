@@ -10,7 +10,8 @@ a session with a scripted Claude on the clone, and saves a changed doc comment f
 of some functions, as a person does in an editor. After each save it waits until the
 background review has judged all it has to: the changed unit, the lookup of the code
 that uses it, and that code. It prints one line per save and a table per mode: the time,
-the units recorded to judge again, and the requests and tokens of each model.
+the units recorded to judge again, and the requests and tokens of each model. A request
+in the table is one finished agent run, which can take several requests to the model.
 
     off       no codalu: the word search and its judge; a file is judged whole
     outline   the search and its judge decide; units are judged one by one
@@ -77,7 +78,8 @@ REVIEWERS = ("unit review", "file review", "edit checker")
 unit by unit, and their speed is the provider's."""
 
 type Used = dict[str, dict[str, int]]
-"""Model -> its requests, input tokens, input tokens read from the cache, output tokens."""
+"""Model -> its finished runs ("requests"), input tokens, input tokens read from the cache,
+output tokens."""
 
 SPANS: list[tuple[str, float, float]] = []
 """(model, start, end) of every counted model call, on the monotonic clock."""
@@ -100,7 +102,10 @@ def covered(spans: list[tuple[float, float]]) -> float:
 
 
 def counting(name: str, real: Callable[..., Awaitable[Any]], used: Used) -> Any:
-    """Wrap a module's model call so that its requests and tokens are counted.
+    """Wrap a module's model call so that its finished runs and their tokens are counted.
+
+    "requests" grows by one per finished run, also when the run took several requests to the
+    model. A run that raises is not counted. The time of every run goes into `SPANS`.
 
     Args:
         name: The name to count under.

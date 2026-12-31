@@ -238,7 +238,8 @@ def run_tui(
         address: The address `calu run` printed (`ws://host:port` or `unix:<path>`).
         token: The client token.
         after_seq: The first subscription continues after this sequence number.
-        show_thinking: Whether thinking is shown in full at the start.
+        show_thinking: False starts with thinking collapsed; True leaves it to the setting
+            `thinking` of `tui.toml`.
         database: The login of `calu_admin` at the session's database, without a password
             (`calu.setup.user_login`): settings are then changed there with the calu user
             password the user types. None uses this machine's `user` login.

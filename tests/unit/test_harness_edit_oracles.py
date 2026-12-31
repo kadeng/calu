@@ -1,7 +1,8 @@
 """Pin the pre-abstraction edit-prediction oracles and the seven disagreement cases (S0 / T6).
 
 Verifies that `tests.unit.edit_oracles` matches today's `honesty.expected_edit` and
-`render._edited_contents` across normal edits and every row of design section 4.2.
+`render._edited_contents` on normal edits. For every row of design section 4.2 it pins the
+results of the oracles and of the live functions, which differ on most rows.
 Writes only inside `tmp_path`.
 """
 

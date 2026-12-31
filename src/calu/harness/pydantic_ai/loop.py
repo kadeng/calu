@@ -297,8 +297,9 @@ class CodingAgent:
     ) -> None:
         """Open the conversation and run its turns until `stop`.
 
-        Side effects: creates or copies the conversation's file, adds a line to it after every
-        turn, sends requests to the model's provider, and does what the approved tool calls do.
+        Side effects: creates or copies the conversation's file, adds to it at every step, after
+        every turn and when the goal changes, sends requests to the model's provider, and does
+        what the approved tool calls do.
         With the sandbox on, starts bubblewrap once as a test. With `use_claude_settings`, reads
         Claude Code's settings, and starts or connects to its MCP servers until the end of the
         session; they run outside the sandbox, and the gate is not asked about their start.
@@ -719,7 +720,8 @@ class CodingAgent:
 
         Returns:
             The tokens in use, as the provider counted them for the newest answer, and the size
-            of the window; None before this process has seen an answer.
+            of the window; None before this process has begun a turn, or while no answer in the
+            conversation has a count.
         """
         messages = self._run.all_messages() if self._run is not None else self._history
         tokens = context_tokens(messages)

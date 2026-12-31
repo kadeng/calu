@@ -3,9 +3,9 @@ command checker is told about a tool.
 
 `calu.unsupervised` finds such calls. The gate sends them to the command checker and turns a PASS
 into the outcome of the setting `unsupervised`, while a checker's explicit decision stands.
-`calu.checkers.tool_docs` gives the command checker a description of every tool whose call
-it sees as raw input. The tests use the scripted session of `tests.unit.helpers` with fake
-checker models and write only below `tmp_path`.
+`calu.harness.adapters.claude.tool_docs` gives the command checker a description of every tool
+whose call it sees as raw input. The tests use the scripted session of `tests.unit.helpers` with
+fake checker models and write only below `tmp_path`.
 """
 
 from pathlib import Path

@@ -279,7 +279,7 @@ def setting_source_warnings(
 
     Returns:
         One warning listing what is left out and the command that includes it, or [] when
-        nothing is left out.
+        none of the user's own files is left out. A missing "project" source is not reported.
     """
     sources = set(config.claude.setting_sources)
     home = home if home is not None else claude_home()

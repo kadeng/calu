@@ -1,7 +1,10 @@
-"""The scripts outside `src/` and `tests/` import only modules of calu that exist.
+"""The scripts in `uitest/`, `scripts/` and `extensions/` import from modules of calu that exist.
 
-Nothing else notices one that does not: the type check covers `src/` and `tests/`, and the
-scripts run by hand or in an editor's integration test. When the harnesses got their own
+Of `from package import name` only `package` is checked, so a missing submodule `name` is not
+found.
+
+Nothing else notices a module that does not exist: the type check covers `src/` and `tests/`,
+and the scripts run by hand or in an editor's integration test. When the harnesses got their own
 packages, two scripts kept importing modules that had moved.
 """
 

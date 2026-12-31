@@ -117,7 +117,8 @@ pub struct Answers {
     /// The meaning per question, by index. A question without a certain answer is missing.
     pub meanings: HashMap<usize, Meaning>,
     /// How many of the questions were put to the program. A site in a language it doesn't read
-    /// is none of them.
+    /// is none of them. If the time ran out before some files were reached, all questions about
+    /// those files count too.
     pub asked: usize,
     /// Why the program gave nothing or not everything; empty if all went well.
     pub problem: String,

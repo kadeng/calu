@@ -1,8 +1,10 @@
 """The registry of containers calu installed itself in, and `calu upgrade` offering them.
 
-Every test works on a registry file below the test's temporary directory (the autouse
-fixture `isolated_container_registry`). Docker, the download and the installers are fakes
-that record their arguments; no command runs and nothing is printed when a test passes.
+The registry file is always below the test's temporary directory (the autouse fixture
+`isolated_container_registry`). Docker, the download and the installers are fakes that record
+their arguments; nothing is printed when a test passes. The only programs that run are
+made-up shell scripts, which stand for the installation's Python in the test of the protocol
+version.
 """
 
 import io

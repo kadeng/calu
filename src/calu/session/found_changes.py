@@ -430,7 +430,8 @@ def _saved_by_user(session: Session, paths: Iterable[str]) -> frozenset[str]:
         paths: The files, as the honesty state names them.
 
     Returns:
-        Those of `paths` whose last save by the user left the content they have now.
+        Those of `paths` whose present content the user saved during this run, as far as
+        the write log still keeps the save. It need not be the user's last save of the file.
     """
     saved = session._run_state.writes.saved_since
     found: set[str] = set()
@@ -783,11 +784,13 @@ async def _tell_late(session: Session) -> None:
     ended. Then nothing would carry the note until the user writes again, and Claude may
     have reported success meanwhile (requirement 71).
 
-    Two places call it: the end of a turn (`events._on_runner_event`) and the end of
-    every background task (`events._tracked`). It does nothing unless a note waits, the
-    session is idle, no background task is left and no message of the user is held. So
-    the notes go out together, once, when the turn and the last background task have
-    both ended, in whichever order. The narration of a turn's last words is such a task
+    Three places call it: the end of a turn (`events._on_runner_event`), the end of
+    every background task (`events._tracked`), and the answer "Run anyway" to the question
+    about incomplete standing instructions (`instructions._ask_about_instructions`). It
+    does nothing unless a note waits, the session is idle, no background task is left, no
+    message of the user is held and that question is not open. So the notes go out
+    together, once, when the turn and the last background task have both ended, in
+    whichever order. The narration of a turn's last words is such a task
     and usually ends after the turn.
 
     It sends the notes as one message of calu's own (`Runner.send_note`), which

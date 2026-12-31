@@ -139,6 +139,8 @@ async def test_grep_never_reads_a_denied_file(tmp_path: Path):
 
 
 async def test_a_checker_has_exactly_these_three_tools(tmp_path: Path):
+    """The checker here has no step times. With them it also gets `step_times` and
+    `changed_files`."""
     seen: list[str] = []
 
     def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:

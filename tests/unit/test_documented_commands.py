@@ -1,10 +1,11 @@
-"""Every `calu ...` command in the documentation has to parse.
+"""Every `calu ...` command in the code blocks of `DOCUMENTS` has to parse.
 
 Hand checks have already found three bugs of this shape: a hint that printed a command the
 parser refused, a documented `calu config set` that silently did nothing, and a `/help` line
 that left out the command an escalation is decided with. A command line in the documentation
-is a promise. This test holds the parser to it: it takes every `calu ...` line out of the
-Markdown code blocks and parses it with the real parser.
+is a promise. This test holds the parser to it: it takes the `calu ...` lines out of the code
+blocks of these files (`commands_in` says which lines it leaves out) and parses them with the
+real parser.
 
 It checks that the line **parses**, not that it works. Running it would need a database and
 credentials. So it catches a renamed flag, a wrong order of positional arguments and a

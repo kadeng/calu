@@ -129,7 +129,7 @@ def test_a_command_gives_at_most_a_few_reads_without_repeats(work: Path) -> None
 @pytest.mark.anyio
 async def test_the_session_sends_file_read_after_a_successful_call_only(work: Path) -> None:
     """A `Read` and a `sed` that succeed send one `file.read` each, with the path relative
-    to the workspace and the checkout; a failed call sends none."""
+    to the workspace; a failed call sends none."""
     import anyio
 
     from calu.protocol.messages import ChatSendParams, FileRead, TurnResult

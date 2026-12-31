@@ -125,7 +125,7 @@ CFG
 chmod 600 "$KEYDIR/$HOSTCONFIG"
 
 if [ "$desktop_runs" = yes ]; then
-    # The plugin's SSH mode starts the system's `ssh`. A desktop container built before the
+    # `ssh sshbox` in the desktop needs the system's `ssh`. A desktop container built before the
     # image had openssh-client lacks it.
     if ! docker exec "$DESKTOP" sh -c 'command -v ssh >/dev/null'; then
         echo "desktop: no ssh client. Install it once:" >&2

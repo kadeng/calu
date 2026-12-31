@@ -612,8 +612,9 @@ async def test_no_escalation_stays_open_for_a_session_that_is_known_to_be_gone(
     """The queue a human works through holds only questions a session may still wait for.
 
     A session whose process is gone cannot close its own escalations. Listing the herd closes
-    them where the session is known to be gone (it ended, and its process no longer exists on
-    this host), as cancelled and with the reason: nobody decided them (D57). A session that
+    them where the session is known to be gone (it ended, its process no longer exists on this
+    host, or this host was restarted since), as cancelled and with the reason: nobody decided
+    them (D57). A session that
     is only silent keeps its question and is marked (D56) until the silence has lasted a day
     (`herd.CLOSE_SILENT_AFTER_S`). This test uses a silence of ten minutes and does not reach
     that limit.

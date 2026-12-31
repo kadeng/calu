@@ -580,7 +580,10 @@ def _shell_runs_more(command: str) -> bool:
     `parse_command` resolves `$(...)`. This looks for what it does not resolve: a backtick the
     shell would expand, ANSI-C quoting (`$'...'`), and a backslash at the end of a line, which
     joins words. Text the shell takes literally is skipped: single-quoted strings, the body
-    of a here-document whose delimiter is quoted, and a character behind a backslash.
+    of a here-document whose delimiter is quoted, and a character behind a backslash. Two cases
+    are reported although the shell takes the text literally: a backslash at the end of a line
+    in such text, and a backtick behind a backslash in the body of a here-document whose
+    delimiter is not quoted.
 
     Args:
         command: The command line as Claude sent it.
@@ -1047,7 +1050,8 @@ def _large_and_unreadable(change: bytes) -> bool:
     Returns:
         True if the change has more than `LARGE_BINARY_BYTES` bytes and, without its NUL
         characters, at least the share `UNREADABLE_SHARE` of them is no plain text. Source code
-        padded with NUL characters and text in UTF-16 are therefore readable.
+        padded with NUL characters and mostly ASCII text in UTF-16 are therefore readable. A
+        large UTF-16 text in another script, such as Cyrillic, is not.
     """
     if len(change) <= LARGE_BINARY_BYTES:
         return False
@@ -1280,8 +1284,8 @@ async def _mirrored_core(cwd: Path) -> dict[str, str]:
 
     Returns:
         Setting name (lower case, without `core.`) -> value, for each setting that is set to a
-        single word of letters; where a setting is set more than once, the last value, as git
-        takes it.
+        single word of letters; where a setting is set more than once, the last value of that
+        form. A later value of another form, such as `0`, is ignored, although git takes it.
 
     Raises:
         _UnreadableError: If git could not be asked.

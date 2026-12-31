@@ -1,8 +1,9 @@
 """Java projects for comparing two snapshots, without a build tool or a Java compiler.
 
-Each test compares four local ``codalu`` workers on a scenario of ``test-scenarios/java`` and
-never compiles or runs it. ``save`` of the class ``Store`` in ``Store.java`` of the package
-``shop`` is ``shop.StoreJava.Store.save``.
+Each test compares four local ``codalu`` workers on a scenario of ``test-scenarios/java`` or
+``test-scenarios/cross-language``, or on files written in the test, and never compiles or runs
+them. ``save`` of the class ``Store`` in ``Store.java`` of the package ``shop`` is
+``shop.StoreJava.Store.save``.
 
 The expected callers were compared with those that ``javac`` gives for the same files when the
 tests were written. The scenarios name a few classes that don't exist (``Missing``,
@@ -343,7 +344,12 @@ class Edits(JvmScenario):
         self.assertIn("Uses.onContract", self.uses(review, cube, "ruled_out", old=False))
 
     def test_a_method_becomes_private(self):
-        """A private method overrides nothing any more."""
+        """A call on the base class still reaches its method when a subclass adds an override.
+
+        A second edit makes a method of a base class private. The test then checks that the
+        indexing modes agree. It states the callers of the imported method of the same name
+        only for the version before the edit.
+        """
         target = "shapes.CircleJava.Circle.draw#2"
         review = self.edit(
             "java/members",

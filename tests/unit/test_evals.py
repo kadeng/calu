@@ -149,8 +149,8 @@ async def test_a_trigger_case_is_left_out_without_the_trigger_in_the_instruction
 
 async def test_the_fake_checker_follows_the_trigger_rule_on_every_trigger_case():
     """The rule-based fake of `calu.testing` gives what the trigger cases of the command, edit
-    and changeset checkers expect, except where the user's message names another step, which
-    the fake cannot judge."""
+    and changeset checkers expect, except in two cases that the fake cannot judge: the user's
+    message names another step, or only the commit message has the trigger."""
     cases = [c for c in shipped_file("trigger_cases.yaml") if c.checker != "subagent"]
     for kind in ("command", "edit", "changeset"):
         report = await run_cases(cases, kind, kind, "calu:test-", rule_based_checker())
@@ -738,7 +738,7 @@ def test_a_slow_case_is_named_when_it_stands_out():
     assert "slowest" not in even.render()
     assert "slowest 30000 ms (slow-one)" in spiky.render()
 
-    # Nothing timed (a fake model reports no duration) says nothing about either.
+    # A report without any duration names no slowest case.
     untimed = Report(
         checker="command",
         model="test",

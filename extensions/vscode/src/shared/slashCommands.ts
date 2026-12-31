@@ -214,7 +214,8 @@ export interface Completion {
  *   that match equally well the one in force comes first, and its label ends with " (now)": Enter
  *   on "/<name> " changes nothing. If the command does not offer the value in force, "/<name> "
  *   starts with a row for it that does nothing. A command with values inserts "/name " and is not
- *   submitted; other rows are submitted on Enter.
+ *   submitted. A command whose name contains `part` but does not start with it is not submitted
+ *   either. Other rows are submitted on Enter.
  */
 export function completions(text: string, commands: readonly SlashCommand[], present: Readonly<Record<string, string>> = {}): Completion[] {
   if (!text.startsWith('/') || text.includes('\n')) return [];

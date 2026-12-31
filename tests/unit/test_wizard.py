@@ -137,8 +137,10 @@ def test_calu_wizard_tells_the_session_whether_sudo_is_needed(
     monkeypatch: pytest.MonkeyPatch, store: CredentialStore
 ) -> None:
     """An empty store and a trustworthy place file of root: the prompt says sudo. Replaced:
-    `cli._place_or_none` (no file of this machine is read) and `claude_path`. A made-up
-    `ANTHROPIC_API_KEY` keeps the Bedrock question away."""
+    `cli._place_or_none` (root's real place file is not read) and `claude_path`. A made-up
+    `ANTHROPIC_API_KEY` keeps the Bedrock question away. Side effect: `cmd_wizard` looks for a
+    subscription login in the real Claude Code credentials file of the user who runs the test;
+    nothing of it is kept or printed."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "made-up")
     monkeypatch.setattr(cli, "claude_path", lambda configured: "/opt/claude")
     monkeypatch.setattr(cli, "_place_or_none", lambda: object())

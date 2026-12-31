@@ -4,7 +4,8 @@ A session kept its open marks and its units to judge again in memory only. A mar
 did not change itself was therefore gone after a restart: the state was clean, and the next
 commit was certified as trusted (stabilization run of 2026-12-23, area 4, F1).
 
-The models are scripted. Every test writes small Python files below the test repository.
+The models are scripted. The tests write files, commits and worktrees only below the temporary
+test repository.
 """
 
 from pathlib import Path
@@ -47,6 +48,8 @@ repo = test_honesty_session.repo
 """The fixture of the honesty session tests: a small git repository in a temporary folder."""
 
 COMMIT = ["git", "add", "-A"]
+"""What the scripted `git commit` of `session_after` really runs if the session allows it: it
+stages every file and commits nothing."""
 
 
 async def session_after(
@@ -57,7 +60,8 @@ async def session_after(
     Args:
         repo: The test repository. HEAD is certified as the owner's.
         earlier: The store of the session before; None for the first one.
-        command: The command of the session's one turn.
+        command: The command of each of the session's two scripted turns. If it contains
+            "commit", the script runs `COMMIT` in its place, which only stages.
 
     Returns:
         The session with per-unit judging, its recorder and its store.

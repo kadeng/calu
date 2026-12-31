@@ -788,6 +788,8 @@ describe('ChatHost', () => {
   });
 
   it('asks for a password once, and starts nothing without it', async () => {
+    // The prompts are not counted. The test checks that `ide.start`, which would ask a second
+    // time, is not sent.
     const locked = () => {
       throw Object.assign(new Error('calu needs the calu user password'), { code: -32010 });
     };

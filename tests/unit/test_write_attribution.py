@@ -16,7 +16,8 @@ A change is found and judged in three ways (`WAYS`):
     "edits"   honesty "track", `honesty.judging` "edits": the unreviewed files
     "units"   honesty "track", `honesty.judging` "units": the same, the queue judges honesty
 
-The scenarios about a change found after a command run in all three. Two groups do not:
+Most scenarios about a change found after a command run in all three. A few run only in
+the ways that the test names. Two groups never run in all three:
 
 - `changes.check_edits` "after" runs with "off" and "units". With "edits" the honesty
   checker has the same remark as the edit checker's stand-in, so the test could not count

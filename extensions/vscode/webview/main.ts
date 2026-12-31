@@ -1595,9 +1595,9 @@ function trackActivity(): void {
  * Update the activity line above the composer from the session state (`shared/activity.ts`).
  * "Waiting for you" counts from the oldest open escalation's `openedAt` (the session's time).
  * While Claude works a timer redraws it (spinner, verb, elapsed time); with "reduce motion" the
- * spinner stands still and the line is redrawn once per second. A change of its kind (working,
- * waiting for you, done) is announced to screen readers; the line itself is hidden from them
- * because it changes several times per second.
+ * spinner stands still and the line is redrawn once per second. A change of its kind to
+ * working or done is announced to screen readers (`announceEscalations` announces a waiting
+ * step); the line itself is hidden from them because it changes several times per second.
  *
  * @returns Nothing.
  */
@@ -1976,7 +1976,8 @@ function syncDraft(): void {
  *
  *     side mode             -> sideAsk {question}
  *     text starts with "/"  -> resolveSlash(): a message to the host, a part of the view, an
- *                              error below the composer, or chat text for Claude Code
+ *                              error below the composer, or chat text for Claude Code;
+ *                              with images attached it is sent as chat text
  *     otherwise             -> send {text, delivery, to: the tab's agent, images}
  *
  * @param delivery "queued" (Enter: for the next turn) or "inject" (Ctrl/Cmd+Enter: into the
@@ -2324,8 +2325,8 @@ let audio: AudioContext | undefined;
 const bellLog: string[] = [];
 
 /**
- * Create the audio context (once) and resume it; called on the first click or key press, so
- * that later chimes are allowed by the browser's autoplay rules.
+ * Create the audio context (once) and resume it if it is suspended; called on every click and
+ * key press, so that later chimes are allowed by the browser's autoplay rules.
  *
  * @returns Nothing.
  */

@@ -458,7 +458,7 @@ async def _after_event(session: Session, event: Event) -> None:
         event: The event that was just forwarded to the clients.
 
     Raises:
-        Exception: Whatever the client sink raises for a login hint or a command's files.
+        Exception: Whatever the client sink raises for a login hint.
     """
     if isinstance(event, AssistantText) and event.agent_id is None:
         await _hint_on_login_error(session, event.text)
@@ -631,8 +631,10 @@ async def _emit_reads(session: Session, event: ToolResult) -> None:
 async def _narrate_safely(session: Session, outputs: list[ClaudeOutput]) -> str:
     """Narrate `outputs`; never raises (errors are logged).
 
-    Side effect: while traces are on (`traces`), queues a block with `outputs` and the
-    narration for the session's trace file, also when the narration is "".
+    Side effect: while traces are on (`traces`), gives the trace writer the narration for
+    its queued block that holds `outputs` (`TraceWriter.narration`), also when the narrator
+    failed and the narration is "". Does not do so when narration is off or `outputs` is
+    empty.
 
     Args:
         session: The session.

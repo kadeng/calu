@@ -1,12 +1,14 @@
 """The read-only question session against the real `claude` CLI (`live`).
 
-What only the real CLI can show: that the options of `calu.ide.question_engine` give Claude
-Code reading tools and nothing else, with no hook and no permission callback, that a lookup
-tool reaches the editor's side, and that no transcript is kept.
+What only the real CLI can show: that the options of
+`calu.harness.adapters.claude.question_engine` give Claude Code reading tools and nothing
+else, with no hook and no permission callback, that a lookup tool reaches the editor's side,
+and that no transcript is kept.
 
 The test makes real model calls with Haiku, billed to the key in `ANTHROPIC_API_KEY`; it is
 skipped without that key. Claude Code's configuration directory is a fresh one below
-`tmp_path` (`CLAUDE_CONFIG_DIR`), so no login of the person who runs the test is used. The
+`tmp_path` (`CLAUDE_CONFIG_DIR`), so no stored login of the person who runs the test is used.
+If `CLAUDE_CODE_OAUTH_TOKEN` is set, the session uses that subscription and not the key. The
 project the session reads is below `tmp_path` too, and so is the one file outside the
 project that it is asked to read. The session could read any file the tester can read; the
 prompts name only those.

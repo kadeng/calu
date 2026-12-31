@@ -1900,7 +1900,7 @@ def test_many_files_are_judged_as_each_one_alone(
 ) -> None:
     """`_read_denied_among` asks once per directory what `read_denied` asks per file. Both find
     the same: a file at the root, in a directory, in one of calu's own directories, in a
-    worktree, a decoy, and links to a file and out of calu's directory."""
+    worktree, a decoy, and links to a file in calu's directory and to that directory."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
     worktree = ".claude/worktrees/w"
     names = [

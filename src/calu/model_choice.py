@@ -100,7 +100,7 @@ def bedrock_choice(
     """
     try:
         if session_factory is None:
-            # Optional: boto3 comes with the Bedrock extra of Pydantic AI.
+            # Imported here, so that this module loads without boto3.
             from boto3.session import Session
 
             session_factory = Session

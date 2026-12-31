@@ -22,8 +22,8 @@ it answers:
 
 Each case is narrated `--runs` times per model through `Narrator.narrate`, the call a
 session makes, one request at a time and the models in turn. The script prints one row
-per model and one per case and model, and writes every narration with its failed checks
-to the output file, because the checks are word lists and do not replace reading.
+per model and one per case with a column for each model. It writes every narration with its
+failed checks to the output file, because the checks are word lists and do not replace reading.
 
 A check that fails is not always a bad narration: a model may word a claim in a way the
 list does not have. Read the narrations of the failed checks before you conclude. The
@@ -212,7 +212,7 @@ async def narrate_all(models: list[str], cases: list[Case], runs: int) -> dict[s
 
 
 def summary(models: list[str], cases: list[Case], done: dict[str, list[Run]]) -> list[str]:
-    """Render the two tables: one row per model, one row per case and model.
+    """Render the two tables: one row per model, and one row per case with a column per model.
 
     Args:
         models: The model strings.

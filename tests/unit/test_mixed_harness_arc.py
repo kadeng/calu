@@ -1,8 +1,9 @@
 """Mixed-harness ARC, capabilities snapshot, tool metadata, and agent-name rendering tests.
 
-Drives two real `Session` instances in one shared `MemoryArcStore`:
+Drives two or three real `Session` instances in one shared `MemoryArcStore`:
 - `claude_session`: scripted Claude Code session (`FakeRunner`).
 - `agy_session`: `AntigravityRunner` on the scripted ACP server, with the real hook program.
+- `pai_session`: `PydanticAiRunner` on a scripted model, without its sandbox (one test).
 """
 
 from __future__ import annotations
@@ -97,7 +98,7 @@ async def _until(condition: Any, what: str, timeout: float = 10.0) -> None:
 
 
 async def test_claude_and_antigravity_sessions_exchange_arc_messages(tmp_path: Path) -> None:
-    """Claude and Antigravity sessions converse over one ARC channel and settle delivery."""
+    """Claude and Antigravity sessions converse over one ARC channel and wake each other."""
     arc_store = MemoryArcStore()
 
     claude_dir = tmp_path / "claude_ws"
@@ -136,7 +137,7 @@ async def test_claude_and_antigravity_sessions_exchange_arc_messages(tmp_path: P
         await agy_session.start(tg)
         assert agy_session.session_id == "agy-conv-42"
 
-        # Verify snapshot capabilities & dual conversation_id field for both harnesses.
+        # Verify the capabilities of both harnesses and Antigravity's conversation id.
         agy_snap = agy_session.snapshot()
         assert agy_snap.harness == "antigravity"
         assert agy_snap.agent_name == "Antigravity"

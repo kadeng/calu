@@ -570,8 +570,8 @@ function subagentRuns(tool: ToolView, ctx: Ctx): boolean {
 }
 
 /**
- * Build the head of a tool row: the text `toolHead` picks, from the input or, for an edit with no
- * file in its input, from the path of its diff. For edits and reads it is the file
+ * Build the head of a tool row: the text `toolHead` picks from what the session reported about the
+ * call and from the call's input. For edits and reads it is the file
  * name as a link of its own (cut in the middle, full path in the tooltip); for other tools the
  * text with the files it names as links. A path is plain text in a recorded step (`stored`) and
  * for a tool that is neither an edit nor a read. A recorded step without its input shows the

@@ -6,8 +6,8 @@
 //! `"?budget"` marks a chain cut short by the visit or depth limit.
 //!
 //! Budget and evidence:
-//! - Every top-level lookup shares 128 expression/annotation visits across all branches
-//!   and caps recursion at depth 24.
+//! - Every top-level lookup shares 128 expression/annotation visits (256 in
+//!   `View::found_cached`) across all branches and caps recursion at depth 24.
 //! - Plain lookups (`types`, `types_cached`, `declared`) compute only candidate type strings;
 //!   `View::evidence` (used by `impact`, `lint`, and `duck_types`) also records explicit
 //!   type claims and upstream diagnostic origins (missing/imprecise annotations, unknown
@@ -536,7 +536,8 @@ pub(super) struct Evidence {
 struct Lookup<'a> {
     /// Snapshot supplying definitions, hierarchies, and file facts.
     view: &'a View,
-    /// Remaining expression/annotation visit budget (starts at 128).
+    /// Remaining expression/annotation visit budget (starts at 128, or at 256 in
+    /// [`View::found_cached`]).
     remaining: usize,
     /// Stack of currently active binding keys (by pointer identity in `Facts::types`)
     /// to break self-referential assignments like `rest = rest.strip()`.
@@ -616,7 +617,9 @@ impl<'a> Lookup<'a> {
     /// class without calling it (`!called`) returns `[type[id]]` so class-object aliases
     /// (`cls = MyClass`, `CLASSES = [MyClass]`) stay distinct from instances (`x = MyClass()`).
     /// In TypeScript and Rust an uncalled class reference returns `[id]`, the same as an instance.
-    /// Units that are neither classes nor getters return `["?"]` when `!called` because
+    /// An uncalled class with a companion object returns that object, and an enum entry also
+    /// returns its base classes. A type alias returns the types it stands for, called or not.
+    /// Other units that are neither classes nor getters return `["?"]` when `!called` because
     /// referencing a function does not invoke it. Recognizes `@contextlib.contextmanager` and
     /// `@contextlib.asynccontextmanager` (including alongside safe stacked decorators such as
     /// `@staticmethod`/`@classmethod`, wrapping the yielded type in `ContextManager`).
@@ -726,7 +729,7 @@ impl<'a> Lookup<'a> {
 
     /// Estimate candidate types for `expr`, consulting and updating `self.cache` when safe.
     ///
-    /// Enforces the depth-24 and 128-visit limits (returning `["?budget"]` when exhausted)
+    /// Enforces the depth-24 limit and the visit budget (returning `["?budget"]` when exhausted)
     /// and delegates uncached work to [`Lookup::infer_uncached`].
     ///
     /// Args:
@@ -781,7 +784,8 @@ impl<'a> Lookup<'a> {
     /// Perform one uncached step of expression type inference, consuming one visit from
     /// `self.remaining`.
     ///
-    /// Handles `await` unwrapping (`Promise`/`Awaitable`/`Coroutine` last type arg), `super`,
+    /// A file with [`crate::Facts::scoping`] goes to [`Lookup::infer_scoped`]. For other files it
+    /// handles `await` unwrapping (`Promise`/`Awaitable`/`Coroutine` last type arg), `super`,
     /// adapter projection suffixes (`#0`, `#iter`, `#aiter`), local bindings (with cycle
     /// detection, type-claim recording, and `=` deferred expressions in their original scope),
     /// list literals, tuple literals (a Python tuple keeps its positions where they are certain;
@@ -1340,7 +1344,8 @@ impl<'a> Lookup<'a> {
     /// candidates, unwraps single-argument wrappers (`Optional`, `Annotated`, `Final`,
     /// `ClassVar`, `Required`, `NotRequired` — dropping `None` from `Optional[T]` since
     /// `dispatch` rules out `None` anyway), and maps `typeof X` to `type[X]` and `T[]` to
-    /// `Array[T]`.
+    /// `Array[T]`. In a file with [`crate::Facts::scoping`] no generic type is such a wrapper:
+    /// `Optional[T]`, `Union[...]` and those named below keep their name and arguments.
     /// A Python library `Callable[P, R]` becomes `Callable[R]` when every arm of `R` is `None`,
     /// a built-in type or an indexed class; every other `Callable` keeps only its base name.
     ///

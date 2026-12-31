@@ -1,9 +1,10 @@
-"""The full-screen client against a real session: protocol server, session and the fake runner.
+"""The full-screen client against a real session, and how `calu attach` starts and ends it.
 
-Everything between the keys and the scripted Claude is the real code: `protocol_connector`
-opens a WebSocket to a `SessionServer`, the session checks the scripted tool call with the
-fake checkers, escalates it and waits, and the side question goes through the runner's side
-channel.
+In the first test everything between the keys and the scripted Claude is the real code:
+`protocol_connector` opens a WebSocket to a `SessionServer`, the session checks the scripted
+tool call with the fake checkers, escalates it and waits, and the side question goes through
+the runner's side channel. The other tests check which client `calu attach` starts and the
+lines it prints at the end. None of them connects to a real session.
 """
 
 from collections.abc import Callable

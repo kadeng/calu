@@ -1,9 +1,10 @@
 """`calu.session.codalu_link`: when a session uses codalu, and what it says when it stops.
 
-The worker is the scripted one of `fake_codalu.py`. Three tests use the real program and
+The worker is the scripted one of `fake_codalu.py`. Four tests use the real program and
 are skipped when it was not built: two of the honesty graph, on the scenario
-`test-scenarios/codalu/search_and_codalu_differ`, and the one about a review that mixes
-languages, on `test-scenarios/codalu/users_in_other_languages`.
+`test-scenarios/codalu/search_and_codalu_differ`, the one about a review that mixes
+languages, on `test-scenarios/codalu/users_in_other_languages`, and the one about what the
+judged units use, on `test-scenarios/codalu/callee_contracts`.
 The sessions are built on the small repository of the honesty session tests and never run
 a turn.
 """

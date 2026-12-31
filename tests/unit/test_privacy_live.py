@@ -1,8 +1,9 @@
 """The narrator and the checkers' summaries leave secrets and personal data out, with a real model.
 
-Every test here is marked `live` and calls the model of `CALU_TEST_CHECKER_MODEL` (see
-`tests/conftest.py`) once per case; none runs in the default test suite. The secrets below are
-made-up example values. The tests read and write nothing outside `tmp_path`.
+Every test here is marked `live` and runs the narrator or a checker once per case, with the model
+of `CALU_TEST_CHECKER_MODEL` (see `tests/conftest.py`). A case can take a few model requests. None
+runs in the default test suite. The secrets below are made-up example values. The tests read and
+write nothing outside `tmp_path`.
 """
 
 from pathlib import Path

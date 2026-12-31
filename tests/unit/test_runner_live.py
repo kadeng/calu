@@ -1,18 +1,20 @@
-"""The SDK runner against the real `claude` CLI: whose words a user-role message is (`live`).
+"""The SDK runner and the reading of tool definitions against the real `claude` CLI (`live`).
 
-The other runner tests build the SDK's messages by hand. What only the real CLI can show is the
-shape in which it replays a prompt, a queued message and a message injected into a running turn,
-and what it puts into the user role by itself. calu's rule is fixed (`SdkRunner._user_source`):
-a text counts as the user's words only when the session sent it for a human; this test checks
+The first test is about whose words a user-role message is. The runner tests in other files
+build the SDK's messages by hand. What only the real CLI can show is the shape in which it
+replays a prompt, a queued message and a message injected into a running turn, and what it
+puts into the user role by itself. calu's rule is fixed (`SdkRunner._user_source`):
+a text counts as the user's words only when the session sent it for a human; the first test checks
 that the real stream lets that rule recognise all three, and nothing else.
 
 Needs a logged-in `claude`, `bwrap` and `socat` (the sandbox is on, as in a real session). The
 checkers are the rule-based fakes, so no checker API key is needed.
 
-The test makes real model calls through `claude`, which are billed to the account that is
-logged in, and runs a Bash command that sleeps for 12 seconds. It is marked `live`, so only
-`-m live` selects it. It stays in `tests/unit/` although the layer is described there as
-running without `claude`; the marker keeps it out of the unit run.
+The tests make real model calls through `claude`, which are billed to the account that is
+logged in. Two of them run short Bash commands in a temporary project; one command sleeps for
+12 seconds. The other two start the MCP server of `test-scenarios/harness/mcp`. The tests are
+marked `live`, so only `-m live` selects them. They stay in `tests/unit/` although the layer is
+described there as running without `claude`; the marker keeps them out of the unit run.
 """
 
 import json

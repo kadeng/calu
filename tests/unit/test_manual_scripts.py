@@ -1,7 +1,8 @@
 """What the scripts below `scripts/` do, without a build, a container, a key or a paid model.
 
 A Python script is loaded from its file, and the models it asks are played. A shell script runs
-in bash with stand-ins for the programs it starts, below the test's directory.
+in bash below the test's directory, with a stand-in for `jq` and the machine's own `git` and
+`find`.
 """
 
 import asyncio

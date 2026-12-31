@@ -118,11 +118,13 @@ struct Record {
     micros: u64,
     /// Final outcome of reading, decoding, and parsing.
     outcome: Outcome,
-    /// Syntax error count (`0` for non-syntax failures and Python `Unsupported`; `1` for Rust `Fatal`).
+    /// Syntax error count (`0` for non-syntax failures and Python `Unsupported`; at most `1` for
+    /// Rust, Kotlin, Java and C#, where only the first error is reported).
     problem_count: usize,
     /// First three syntax or unsupported-version diagnostics, or the single failure reason.
     problems: Vec<ReportedProblem>,
-    /// Adapter declaration count (outline entries for Python and JS/TS, top-level items for Rust).
+    /// Adapter declaration count (outline entries for Python and JS/TS, top-level items for Rust,
+    /// declarations at any depth for Kotlin, Java and C#, units for C, C++ and CUDA).
     definitions: usize,
 }
 
@@ -150,8 +152,10 @@ struct Options {
 /// configured dependency directories, `RAYON_NUM_THREADS`, and Linux
 /// `/proc/self/status`, writes reports or JSON to stdout, and writes errors to
 /// stderr, followed by the usage text when the arguments of `parse-check` are
-/// invalid. Without arguments it writes only the usage text to stderr. Writes to
-/// disk only when `parse-check --jsonl FILE` is specified.
+/// invalid. Without arguments it writes only the usage text to stderr. Writes a
+/// report file only when `parse-check --jsonl FILE` is specified. A request with
+/// `type_oracles` starts the type checkers it names, which use cache and
+/// temporary directories.
 ///
 /// Returns:
 /// Exit code `0` on success (including `parse-check` runs that find syntax
@@ -411,11 +415,13 @@ fn check_file(path: &Path, language: Language) -> Record {
 struct Parsed {
     /// Most severe outcome for the buffer.
     outcome: Outcome,
-    /// Number of syntax errors (`0` for non-syntax outcomes and Python `Unsupported`; `1` for Rust `Fatal`).
+    /// Number of syntax errors (`0` for non-syntax outcomes and Python `Unsupported`; at most `1`
+    /// for Rust, Kotlin, Java and C#, where only the first error is reported).
     problem_count: usize,
     /// Up to three syntax or unsupported-version diagnostics, or the single decode error.
     problems: Vec<ReportedProblem>,
-    /// Adapter-reported declaration count (`0` on decode or fatal Rust failure).
+    /// Adapter-reported declaration count (`0` when decoding fails, and on a syntax error in Rust,
+    /// Kotlin, Java and C#).
     definitions: usize,
 }
 

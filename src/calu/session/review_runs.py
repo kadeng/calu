@@ -645,8 +645,10 @@ async def _run_review(
                          of the files it was given
         the result       `HonestyState.apply_current_review`: an honest file is verified
                          at the content the reviewer was shown and stored with the source
-                         "review"; findings replace the file's marks; "review required"
-                         is cleared when no mark is open
+                         "review"; findings replace the file's marks; a complete review
+                         clears "review required" unless more than
+                         `honesty.max_open_marks` marks are open or a lookup is left
+                         (`_apply_review`)
         no baseline      a person asked: every file is judged whole; if HEAD then
                          records only verified contents, HEAD is certified with the
                          source of those verifications (`_certify_reviewed`).

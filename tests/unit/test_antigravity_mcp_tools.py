@@ -114,7 +114,8 @@ def test_a_call_that_names_no_tool_stays_as_it_is(given: dict[str, Any]) -> None
 
 
 def test_a_call_without_arguments_has_an_empty_input() -> None:
-    """`null` is no other shape, and without `agy`'s directory the name is known all the same."""
+    """`null` is no other shape. Without `agy`'s directory `call_mcp_tool` still names its tool,
+    and a name such as `mcp_notes_list_notes` stays as it is."""
     given = wrapped("notes", "list_notes", None)
     assert decode("call_mcp_tool", given, None) == ("mcp__notes__list_notes", {}, None)
     assert decode("mcp_notes_list_notes", {}, None) == ("mcp_notes_list_notes", {}, None)
@@ -129,7 +130,11 @@ def test_an_input_of_another_shape_is_shown_whole() -> None:
 
 @pytest.mark.parametrize("made", ["no JSON", "a list", "deep", "large", "a link", "a pipe", "bare"])
 def test_a_file_that_is_no_definition_gives_none(tmp_path: Path, made: str) -> None:
-    """The agent could write there, too. Reading never waits, fails or follows a link."""
+    """The agent could write there, too. Reading never waits, fails or follows a link.
+
+    A JSON object without a description and a schema ("bare") is the exception: it gives an
+    empty definition.
+    """
     folder = tmp_path / "antigravity-cli/mcp/notes"
     folder.mkdir(parents=True)
     file = folder / "add_note.json"

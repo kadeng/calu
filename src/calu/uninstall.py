@@ -13,9 +13,10 @@ What it removes (the owner's request of 2026-11-24, agent/records/PLAN.md D267),
                                          (/usr/local/lib/calu, its commands in /usr/local/bin)
                                          if this calu runs from it; else a "Kept" line names it
 
-Your own installation (left) and the root installation (right) are removed only by the calu
-that runs from them. A calu that root runs from a checkout or from a user's installation
-leaves /usr/local/lib/calu in place, and the plan does not mention it.
+The root installation is removed only by the calu that runs from it. A calu that root runs
+from a checkout or from a user's installation leaves /usr/local/lib/calu in place, and a "Kept"
+line of the plan names it. A user's own installation is removed by the calu that runs from it,
+and by any calu that this user runs through sudo.
 
 What it keeps: prerequisites (uv, Python installed by uv for other tools, Docker and its
 postgres image, Claude Code, bubblewrap, socat, git, curl), a database on another server

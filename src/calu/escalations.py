@@ -54,9 +54,10 @@ ASK_PENDING_S = 30.0
 after the hook answered. This bound applies only when it does not. Without it, such a step
 would hold every later one for `calu.gate.HOLD_BUDGET_S`."""
 STORE_DECISION_TIMEOUT_S = 30.0
-"""Upper bound for writing a client's decision about an escalation, or the cancellation of an
-escalation, to the database. These writes are shielded from cancellation, so without a bound a
-database that does not answer would keep the escalation from ever being decided here."""
+"""Upper bound for writing a client's decision about an escalation to the database, and for
+cancelling a row with `_close_row(bounded=True)`. The decision, and the cancellation at the end
+of an interrupted `ask`, are shielded from cancellation, so without a bound a database that does
+not answer would block them for ever."""
 OPEN_ESCALATION_RETRY_S: tuple[float, ...] = (0.5, 2.0)
 """Pauses before the second and the third attempt to store an escalation. A step whose
 escalation cannot be stored is denied, so one failed INSERT should not decide that."""
@@ -420,7 +421,8 @@ class EscalationDesk:
         is cancelled (stop, interrupt, end of the session), with decision "cancelled". The row
         is closed in every case: if this call itself is cancelled while it waits (Claude Code
         cancels the permission callback on an interrupt), the row is cancelled with a note.
-        The wait has no time limit except the configured escalation timeout.
+        The wait has no time limit except the configured escalation timeout. When that runs out,
+        the step is denied and the session is stopped (`_timed_out`).
 
         Args:
             step: The tool call that needs a decision.
@@ -588,7 +590,8 @@ class EscalationDesk:
         Reads the escalation row every `ESCALATION_POLL_S` seconds, and at once when
         `note_resolution` was called for it, until it is no longer open; a local
         `decide` ends the wait as well. Store errors are logged and the poll
-        continues, so a short database outage does not turn into a denial.
+        continues, so a short database outage does not turn into a denial. If the escalation
+        timeout runs out first, the step is denied and the session is stopped (`_timed_out`).
 
         Args:
             esc: The open escalation; its `answer` and `done` are set by this call or by

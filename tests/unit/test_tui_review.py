@@ -816,7 +816,8 @@ def test_ctrl_c_in_the_git_program_leaves_the_client_attached(tmp_path: Path) ->
     The test starts the client (`python -m calu.tui`) as a child process on a pseudo-terminal
     and sets `CALU_GIT_TOOL` to `sleep 30`. It presses f4 and sends ctrl+c while the program
     has the terminal. The client then writes its own message "back from sleep" (the name of
-    the program), is still running, and ends with exit code 0 on ctrl+d.
+    the program), is still running, and ends with exit code 0 on ctrl+d. If an expected text
+    does not appear, the failure message shows up to 400 bytes of the client's terminal output.
     """
     environment = {
         **os.environ,
@@ -1214,7 +1215,7 @@ def test_an_unsupported_textual_falls_back_to_the_line_client(
 
 
 async def test_a_refused_request_keeps_its_exception_type() -> None:
-    # `ClosesWhileAsked` relies on the scripted session refusing with `RequestFailed`.
+    # The client's `Link` catches `RequestFailed`, so the scripted session has to raise it too.
     with pytest.raises(RequestFailed):
         await FakeSession().handle("no.such.method", {})
 

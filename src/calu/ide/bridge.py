@@ -601,8 +601,8 @@ class Bridge:
         """Answer `ide.status`: what is installed, and whether the database answers.
 
         Side effects:
-            - Runs `claude --version`, `uv --version` and the sandbox test of `calu.doctor`
-              (a start of `bwrap`).
+            - Runs `claude --version` and the sandbox test of `calu.doctor` (a start of
+              `bwrap`).
             - Reads Claude Code's settings files.
             - Opens one database connection if a login is readable without a password. A
               stopped local Docker database is not started.
@@ -616,7 +616,7 @@ class Bridge:
 
         Returns:
             `findings` (`calu.doctor.local_findings` without those of the other coding agents,
-            which no editor shows, plus uv, tmux and screen, each as
+            which no editor shows, plus tmux and screen, each as
             `finding_json`), `database` (`{reachable, place, problem}`, and `needs` with the
             credential's name when only a password is missing), `server`
             (`{sessions_running, servers_running}`: the sessions of this host that say they
@@ -1646,7 +1646,9 @@ class Bridge:
         return await self.access.change(work, _password(params))
 
     async def _settings_unset(self, params: dict[str, Any]) -> dict[str, Any]:
-        """Answer `ide.settings.unset`: remove one setting, so that the default applies.
+        """Answer `ide.settings.unset`: remove one setting, so that the inherited value applies.
+
+        For a project that is the global value if one is stored, otherwise the default.
 
         Args:
             params: `key`, `project`, `password`.

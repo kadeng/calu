@@ -948,8 +948,8 @@ impl<'t> Walk<'t> {
         });
     }
 
-    /// Visit a `switch`. Each case gets a scope, and a bare name in a label is a constant of the
-    /// type that is switched on.
+    /// Visit a `switch`. Each case with `->` gets a scope of its own, and the cases of the older
+    /// form share one. A bare name in a label is a constant of the type that is switched on.
     ///
     /// Args:
     /// - `node`: `switch_expression`.

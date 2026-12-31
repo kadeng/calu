@@ -545,7 +545,10 @@ def _stop_soon(session: Session) -> None:
 
 
 async def _stop_quietly(session: Session) -> None:
-    """Stop the session (too many failed store writes, `calu.recorder`); never raises.
+    """Stop the session for a reason of calu's own; never raises.
+
+    The reasons are too many failed store writes (`calu.recorder`) and incomplete standing
+    instructions that nobody agreed to run with (`calu.session.instructions`).
 
     Args:
         session: The session.

@@ -441,7 +441,10 @@ async def test_a_hint_is_weaker_than_a_notification() -> None:
 async def test_a_login_leaves_the_event_loop_running(db_url: str) -> None:
     """libpq computes the answer to a password challenge in one go, about a second with calu's
     number of rounds. On the event loop each start of a session stopped all others (2026-12-27).
-    The login still works as an async connection in autocommit mode."""
+    The login still works as an async connection in autocommit mode.
+
+    Side effect: creates the server-wide role `calu_slow_login` on the test server and drops it
+    at the end."""
     owner = await connect(db_url)
     try:
         # One transaction: the setting holds for the role's password alone.

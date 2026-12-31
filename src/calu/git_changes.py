@@ -138,7 +138,8 @@ class ChangedFile:
     old: str | None
     """The object id of the old content; None for an added file and for a submodule."""
     new: str | None
-    """The object id of the new content; None for a deleted file and for a submodule."""
+    """The object id of the new content; None for a deleted file, for a submodule and for an
+    untracked file larger than `MAX_BLOB_BYTES`."""
     diff: FileDiff = field(default_factory=FileDiff)
     too_large: bool = False
     """A content is larger than `MAX_BLOB_BYTES`, so the file is listed without a diff."""
@@ -236,8 +237,9 @@ class GitChanges:
                 against nothing if it has no parent. None for the uncommitted changes.
 
         Returns:
-            The files in git's order, up to `MAX_FILES`. A diff is cut at `MAX_FILE_LINES`, and all
-            of them together at `MAX_LINES`.
+            The files in git's order, then the untracked files larger than `MAX_BLOB_BYTES`; up to
+            `MAX_FILES` in all. A diff is cut at `MAX_FILE_LINES`, and all of them together at
+            `MAX_LINES`.
 
         Raises:
             GitError: If the commit does not exist, the directory is in no working tree, or git

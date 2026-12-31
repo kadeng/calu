@@ -10,8 +10,8 @@ from calu.store import DatabaseSessionStore, StepRow
 from tests.browser.conftest import serve
 from tests.db.test_web import populate
 
-# The web interface is an optional extra, so a checkout synced without it skips these
-# tests instead of failing to collect them (`uv sync`, docs/TESTING.md).
+# An environment that lacks the web interface's packages skips these tests instead of failing
+# to collect them (`uv sync` installs them).
 WEB_EXTRA = "the web interface's packages are missing: uv sync"
 pytest.importorskip("starlette", reason=WEB_EXTRA)
 pytest.importorskip("jinja2", reason=WEB_EXTRA)
@@ -35,7 +35,7 @@ async def test_an_operator_can_work_through_a_session_in_the_browser(db_url: str
             assert "1 waiting" in await page.inner_text("header")
             assert "/w" in await page.inner_text("table")
 
-            # Clicking "open" leads into the session.
+            # Clicking "history" leads into the session.
             async with page.expect_navigation():
                 await page.get_by_role("link", name="history").first.click()
             assert session_id in await page.inner_text("main")

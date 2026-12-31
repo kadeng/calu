@@ -820,7 +820,7 @@ def test_a_boolean_option_is_offered_only_to_a_client_that_takes_one() -> None:
 
 
 def test_setting_one_option_changes_only_that_switch() -> None:
-    """A boolean option is one switch; the select option replaces all three."""
+    """A boolean option is one switch; the select option replaces all four."""
     start = AutoEscalate(edits=True)
     assert modes.with_option(start, "auto_escalate_commands", True) == AutoEscalate(
         commands=True, edits=True

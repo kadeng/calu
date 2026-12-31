@@ -107,7 +107,8 @@ impl Dialect for Ty {
     ///
     /// Returns:
     /// The meaning. `None` if a part of the type is not known to the type checker, or if a
-    /// value's type is a function type, a protocol or anything else that says too little.
+    /// value's type is a protocol of a library or anything else that says too little. A protocol
+    /// of the checkout is given like any other class of it.
     fn meaning(&self, sources: &mut Sources<'_>, answer: &Answer) -> Option<Meaning> {
         let shape = arms(code_block(&answer.hover)?)?;
         if let Shape::Returns(names) = shape {

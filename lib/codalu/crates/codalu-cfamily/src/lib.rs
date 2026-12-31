@@ -5,9 +5,9 @@
 //!
 //! - **Units.** Functions, methods, prototypes, classes and function-like macros, found by a
 //!   parser that reads the text as it stands. One grammar serves all three languages.
-//! - **Uses.** Every other word outside comments and strings, as a search for whole words
-//!   (`rg -w`) would find it. That also holds where the parser gave up, in the text of a macro
-//!   and in a branch of an `#if`.
+//! - **Uses.** Every other word outside comments and strings that is not in `KEYWORDS`, as a
+//!   search for whole words (`rg -w`) would find it. That also holds where the parser gave up and
+//!   in a branch of an `#if`. In the text of a macro, words in comments and strings count too.
 //!
 //! `codalu-core` answers for a name that only one function has, and leaves the others open.
 //! `clangd` can then say which function a use means.
@@ -17,7 +17,9 @@ use codalu_core::{Access, Facts, SiteKind, Unit, join};
 use std::collections::BTreeMap;
 use tree_sitter::{Node, Parser, Tree};
 
-/// Words that name nothing of the project.
+/// Words that are never recorded as uses: keywords of C and C++ and words of the preprocessor.
+///
+/// A function with such a name, for example `error` or, in C, `new`, gets no uses.
 const KEYWORDS: &[&str] = &[
     "alignas",
     "alignof",
@@ -279,7 +281,8 @@ struct Walk<'a> {
     facts: Facts,
     /// Words the tree says something about, by their start.
     marks: BTreeMap<usize, Mark>,
-    /// Byte ranges of comments, strings and included paths, in ascending order.
+    /// Byte ranges of comments, strings and included paths outside macro bodies, in ascending
+    /// order.
     hidden: Vec<(usize, usize)>,
     /// Byte ranges of macro bodies, in ascending order.
     macros: Vec<(usize, usize)>,
@@ -563,6 +566,9 @@ impl Walk<'_> {
     }
 
     /// Record every word that is no keyword, no number and in no comment or string.
+    ///
+    /// The parser does not divide the body of a macro, so words in comments and strings there are
+    /// recorded too.
     fn record_words(&mut self) {
         let word = |c: char| c.is_alphanumeric() || c == '_';
         let (mut hidden, mut macros) =

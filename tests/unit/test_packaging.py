@@ -1,6 +1,6 @@
 """Does an installed calu still find the files it ships with (agent/records/PLAN.md D41)?
 
-calu reads five kinds of data out of its own package at runtime: the schema migrations, the
+calu reads data files out of its own package at runtime, among them the schema migrations, the
 default checker instructions, the default rules, the eval cases, and the web interface's
 templates and static files. In a source checkout they are simply there, so a mistake in
 `pyproject.toml` -- or a new data directory nobody declared -- is invisible until someone
@@ -9,7 +9,7 @@ installs the wheel.
 These tests fail in the source tree too, but they are the cheap half of the guard.
 
 - They use `importlib.resources` exactly as the shipped code does.
-- They check that every resource the code names is present and not empty.
+- They check that the resources listed here are present and not empty.
 - They check that the set of data directories has not grown beyond the ones listed here.
 
 A new directory makes `test_no_undeclared_data_directory` fail,
@@ -28,7 +28,8 @@ from calu.evals.cases import builtin_cases
 from calu.setup import recommended_rules
 
 CHECKERS = ["command", "edit", "changeset", "narrator", "subagent-result"]
-"""The checker instruction files that `calu setup` installs."""
+"""The checkers that `calu setup` installs enabled. It also installs `honesty`, disabled, whose
+instruction file is not tested here."""
 
 PAGES = [
     "base.html",
@@ -41,10 +42,11 @@ PAGES = [
     "summary.html",
     "triage.html",
 ]
-"""The templates `calu.web.app` renders; a missing one is a 500 on that page."""
+"""The templates of `calu.web.app` tested here, not all of them; a missing one is a 500 on its
+page."""
 
 ASSETS = ["calu.css", "calu.js", "live.js", "settings.js", "triage.js"]
-"""The static files the pages reference."""
+"""The static files of the pages tested here, not all of them."""
 
 DATA_DIRECTORIES = {
     "calu.db": {"migrations"},
@@ -95,7 +97,7 @@ def test_the_local_compose_file_ships() -> None:
 
 @pytest.mark.parametrize("page", PAGES)
 def test_each_page_template_ships(page: str) -> None:
-    """Every template the web app renders is present and not empty.
+    """Each template in `PAGES` is present and not empty.
 
     Args:
         page: The template file name.
@@ -107,7 +109,7 @@ def test_each_page_template_ships(page: str) -> None:
 
 @pytest.mark.parametrize("asset", ASSETS)
 def test_each_static_asset_ships(asset: str) -> None:
-    """Every static file the pages reference is present and not empty.
+    """Each static file in `ASSETS` is present and not empty.
 
     Args:
         asset: The static file name.
@@ -136,7 +138,7 @@ def test_no_undeclared_data_directory(package: str) -> None:
 
 
 def test_the_package_says_what_it_is_and_where_it_lives() -> None:
-    """The metadata is the PyPI page: without it a visitor gets no link and no platform.
+    """The metadata names the platform, the state, the licence and the repository.
 
     `importlib.metadata` reads it from the installed distribution, which is what a user gets,
     not from `pyproject.toml`.

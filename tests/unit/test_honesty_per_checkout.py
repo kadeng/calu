@@ -1663,8 +1663,9 @@ MOVES: dict[str, tuple[Any, dict[str, str]]] = {
     "no reflog": (without_reflog, {"src/new.py": ""}),
 }
 """The moves of HEAD a person makes between two looks at the honesty state. After commits
-alone, files get no settled content. After any other move, a changed file's settled content
-is its content before the move."""
+alone, files get no settled content. After any other move, and after a commit when the reflog
+cannot be read, a changed file's settled content is its content before the move ("" for a new
+file)."""
 
 
 @pytest.mark.parametrize("move", list(MOVES))
@@ -1701,9 +1702,9 @@ async def test_only_commits_alone_leave_the_files_without_settled_contents(
 
 
 def test_a_reflog_longer_than_the_bound_counts_as_a_move(repo: Path) -> None:
-    """`commits_only` reads at most `limit` reflog entries. Three commits after the HEAD
-    before are commits alone within a bound of 5. With a bound of 2 the HEAD before is not
-    found, and the move counts."""
+    """`commits_only` looks at no more than `limit` moves in the reflog. Three commits after
+    the HEAD before are commits alone within a bound of 5. With a bound of 2 the HEAD before
+    is not found, and the move counts."""
     old = git(repo, "rev-parse", "HEAD")
     for name in ("one", "two", "three"):
         (repo / f"{name}.txt").write_text(name, encoding="utf-8")

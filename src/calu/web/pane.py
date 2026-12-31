@@ -22,7 +22,8 @@ gets none and finds its login itself, as `calu ide` does.
 Framing: only `/pane` may be shown in a frame, and only by the origins of
 `web.pane_frame_ancestors` (`SecurityHeaders`); every other page keeps `frame-ancestors 'none'`.
 
-What a pane may ask its bridge (`PANE_METHODS`): listing, attaching, starting and renaming
+What a pane may ask its bridge (`PANE_METHODS`): starting and ending the bridge, its status,
+unlocking it with the calu user password, listing, attaching, starting and renaming
 sessions, which agents a new session can run on, the session protocol except `shutdown`,
 reading, setting and removing calu's stored settings (`ide.settings.*`; any key, global or of a
 project), the temporary rules (`/rule`, `/rules`, `/rule-remove`), and reading project files for

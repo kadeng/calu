@@ -445,7 +445,8 @@ def test_the_line_above_a_folded_transcript_counts_every_block_that_is_gone() ->
     model = SessionModel()
 
     def gone_after(total: int) -> str:
-        """Send user inputs until there were `total` of them; return the first line."""
+        """Send user inputs until there were `total` of them and check the count in the first
+        line. Return the text of the oldest input that is still kept."""
         for number in range(len(model.blocks), total):
             model.apply("user.input", {"text": f"input {number}", "source": "user"})
         line, oldest = model.blocks.kept[0], model.blocks.kept[1]

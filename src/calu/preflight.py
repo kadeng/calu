@@ -59,7 +59,10 @@ write context for them (`key_warnings`)."""
 
 
 def configured_models(config: Config) -> dict[str, str]:
-    """List the model strings the session will call, by role.
+    """List the model strings the configuration gives the session's roles.
+
+    The further checkers of the database (`checker_types`, such as "honesty") have models of
+    their own and are not listed.
 
     Args:
         config: The session configuration.

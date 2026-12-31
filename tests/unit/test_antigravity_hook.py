@@ -118,7 +118,11 @@ async def test_hook_server_cancels_handler_when_client_is_killed(tmp_path: Path)
 
 
 def test_calu_hook_imports_only_stdlib() -> None:
-    """The hook program starts for every tool call, so it imports only the standard library."""
+    """The hook program starts for every tool call, so it should import only the standard library.
+
+    The test checks that five heavy packages are not loaded, and that a Python process that
+    imports the hook ends within 2 seconds.
+    """
     code = (
         "import sys, calu.harness.adapters.antigravity.hook; "
         "heavy = [m for m in ('pydantic', 'pydantic_ai', 'claude_agent_sdk', 'anyio', 'psycopg') "

@@ -304,6 +304,8 @@ def test_only_full_object_ids_are_taken(repo: Path, changes: GitChanges, bad: st
 def test_a_directory_outside_git_and_an_unknown_commit_are_errors(
     repo: Path, changes: GitChanges, tmp_path: Path
 ) -> None:
+    """Both raise `GitError`. The test removes `GIT_DIR` from the environment of the test
+    process and does not restore it."""
     os.environ.pop("GIT_DIR", None)
     with pytest.raises(GitError, match="not a git repository"):
         GitChanges(tmp_path).log(5)

@@ -50,7 +50,8 @@ GITIGNORE = (
 """The `.gitignore` calu writes into the directory when it creates it."""
 
 MAX_CHARS = 1_000_000
-"""The longest `before` or `after` text a request may carry."""
+"""The longest `before` or `after` text a request may carry. This value is for information:
+the limit in force is `calu.protocol.messages.HUMAN_DIFF_MAX_CHARS`."""
 
 CONTEXT_LINES = 3
 """Unchanged lines around each change in a block."""
@@ -301,8 +302,8 @@ def cleanup(workspace: Path, directory: str, keep_days: int, now: float | None =
     directory are removed, including those that were empty before; the directory itself stays.
 
     Side effects: deletes files and empty folders; logs each removed file. An
-    error on a single file is logged and the file skipped. A folder that cannot be read or
-    removed is skipped without a log line.
+    error on a single file is logged and the file skipped. A folder below the directory that
+    cannot be read or removed is skipped without a log line.
 
     Args:
         workspace: The project directory.
@@ -312,6 +313,9 @@ def cleanup(workspace: Path, directory: str, keep_days: int, now: float | None =
 
     Returns:
         The removed files, relative to the project directory, in walk order.
+
+    Raises:
+        OSError: If the directory itself cannot be read.
     """
     if keep_days <= 0:
         return []

@@ -52,8 +52,8 @@ impl View {
     /// - `cache`: Type lookups of this file.
     ///
     /// Returns:
-    /// The kind of use, the answer and its reason. `None` if the site cannot use the target,
-    /// whatever the types are.
+    /// The kind of use, the answer and its reason. `None` if the site is no use of the target.
+    /// Its form or name can show that, and for a called value or an untyped `new` also the types.
     pub(super) fn classify_scoped(
         &self,
         plan: &ImpactPlan<'_>,
@@ -289,8 +289,10 @@ impl View {
     /// - `has_setter`: True if a unit of its own writes the property.
     ///
     /// Returns:
-    /// False for a plain read of a function's name, which does not run it, and for a read of
-    /// a setter or a write of a getter.
+    /// False for a plain read of a function's name, which does not run it, for a read of a
+    /// Java-style setter or a write of such a getter, and for a write of a property that has a
+    /// setter of its own. Always true for a unit of kind `set`: the caller must have dropped
+    /// the reads of it.
     fn can_use(unit: &Unit, s: &Site, is_property: bool, has_setter: bool) -> bool {
         let write = s.kind == SiteKind::Write;
         match unit.kind {
@@ -480,7 +482,8 @@ impl View {
     /// - `found`: What the use can run.
     ///
     /// Returns:
-    /// The answer, or `None` for a plain read of the class's name.
+    /// The answer, or `None` for a plain read of the class's name and for a use that builds a
+    /// subclass, whose call of this constructor is a site of its own.
     fn construction(
         &self,
         plan: &ImpactPlan<'_>,
@@ -613,7 +616,7 @@ impl View {
             if answer.0 != "ruled_out"
                 && let Some(member) = self.member_before(f, s, ty, name)
             {
-                // A member comes first if it fits. Codalu does not compare argument types.
+                // A member comes first if it fits. The argument types are not compared here.
                 answer = if s.args.is_empty() {
                     ("ruled_out", format!("the member {member} comes first"))
                 } else {
@@ -655,7 +658,8 @@ impl View {
         })
     }
 
-    /// Decide a use for a unit that is no extension.
+    /// Decide a use for a unit that is no extension, or for an extension that is called like a
+    /// static method, with the extended object as the first argument.
     ///
     /// Args:
     /// - `plan`: The prepared query.
@@ -890,7 +894,8 @@ impl View {
     ///
     /// Returns:
     /// Ruled out only if the type can be neither a base class nor a subclass of the member's
-    /// class, nor the class itself under a name Codalu could not resolve.
+    /// class, nor the class itself under a name Codalu could not resolve. For a member that no
+    /// subclass overrides (`is_fixed`), only a top type such as `Object` counts as a base class.
     fn member_of_library_type(&self, f: &File, ty: &str, target: &str) -> Answer {
         let class = parent(target);
         if is_final(f, ty) {
@@ -1014,7 +1019,8 @@ impl View {
     /// - `s`: The site.
     ///
     /// Returns:
-    /// Unit IDs in the order of [`Found`]: by name, on the receiver's types, extensions.
+    /// Unit IDs without repetition: those found by name, the operators that a called value runs,
+    /// then for each type of the receiver its members and the extensions that fit it.
     pub(in crate::resolve) fn scoped_callees(&self, f: &File, s: &Site) -> Vec<String> {
         let mut cache = types::QueryCache::default();
         let found = self.found_cached(&mut cache, f, s);

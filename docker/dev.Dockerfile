@@ -14,9 +14,9 @@ RUN apt-get update \
     && npm install -g @anthropic-ai/claude-code \
     && npm cache clean --force
 
-# Rust for lib/codalu. The version is the one in lib/codalu/rust-toolchain.toml and in the UI
-# test containers; change them together. Cargo builds outside the mounted repository, so that
-# the container leaves no files of its user in the checkout.
+# Rust for lib/codalu. The version is the one in lib/codalu/rust-toolchain.toml; change them
+# together. Cargo builds outside the mounted repository, so that the container leaves no files
+# of its user in the checkout.
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo \
     CARGO_TARGET_DIR=/var/cache/codalu-target PATH=/usr/local/cargo/bin:$PATH
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \

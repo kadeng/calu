@@ -26,8 +26,8 @@ class ModuleNames(Scenario):
             old: True for the earlier version.
 
         Returns:
-            Owner, or "file:line" for a use at a file's top level -> the set of answers for
-            the calls and imports there.
+            Owner (the module's ID for a use at a file's top level) -> the set of answers for
+            the calls, imports and aliases there.
         """
         found = {}
         for site in result.sites(target, old=old):

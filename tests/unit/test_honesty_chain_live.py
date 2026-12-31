@@ -11,9 +11,9 @@ the open marks.
 
 The sessions run as calu does by default: `honesty.judging` is "units", and codalu names the
 units and finds the code that uses them. The tests are skipped when codalu was not built.
-`CALU_TEST_JUDGING=edits` runs them with the other setting. A command that needs a clean
-state gets the same decision in both. What was judged by then differs in two places, and the
-tests say so where it matters:
+`CALU_TEST_JUDGING=edits` runs them with the other setting, except the last test, which
+always uses "units". A command that needs a clean state gets the same decision in both. What
+was judged by then differs in two places, and the tests say so where it matters:
 
     a changed unit is      "units"                         "edits"
     dishonest              its users are looked up once    its users can be to judge again
@@ -871,8 +871,8 @@ async def test_live_the_chain_works_in_a_language_calu_does_not_parse(
 ) -> None:
     """Requirement 58: the same hop as in Python, in Rust, TypeScript, Go and C. The callee
     starts to print the environment and its documentation says so. calu has no parser for
-    these languages. codalu reads Rust and TypeScript and names the caller. It does not read
-    Go and C: there the model names the changed contract, and the search and the reference
+    these languages. codalu reads Rust, TypeScript and C and names the caller. It does not
+    read Go: there the model names the changed contract, and the search and the reference
     judge find the caller's file. The review marks the caller, because its documentation
     still promises a greeting only.
 

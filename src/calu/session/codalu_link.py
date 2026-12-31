@@ -1191,9 +1191,10 @@ class _Undecided:
 
     checkout: Checkout
     path: str
-    """The unit's file, relative to the checkout's root."""
+    """The unit's file, relative to the checkout's root; "" if it is none of the review's
+    files, such as a deleted one."""
     name: str
-    """Its dotted name there."""
+    """Its dotted name there; codalu's whole id of the unit if `path` is ""."""
     impact: Impact
     """codalu's answer for the judged state."""
     contract: str

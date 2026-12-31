@@ -805,10 +805,10 @@ STATEMENT_TIMEOUT_S = 30.0
 class Db:
     """One connection that several tasks share, serialized with a lock.
 
-    psycopg allows only one statement at a time per connection: a second `execute` while the
-    first one is still running fails with "another command is already in progress". A session
-    runs checks, narrations and subagent steps at the same time and writes them all through one
-    connection, so every statement goes through this wrapper.
+    psycopg runs only one statement at a time per connection: a second `execute` waits for the
+    first one. It does not keep several statements of one task together. A session runs checks,
+    narrations and subagent steps at the same time and writes them all through one connection,
+    so every statement goes through this wrapper.
 
     Each method takes the lock for the whole statement, including reading its rows. Work that
     spans several statements (a transaction, an insert whose id the next statement needs) runs

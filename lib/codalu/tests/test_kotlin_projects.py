@@ -1,9 +1,10 @@
 """Kotlin projects for comparing two snapshots, without Gradle or a Kotlin compiler.
 
-Each test compares four local ``codalu`` workers on a scenario of
-``test-scenarios/kotlin`` and never compiles or runs it. A unit is named after its
-package, its file and its place in the file: ``save`` in ``Store.kt`` of the package
-``shop.store`` is ``shop.store.StoreKt.save``.
+Most tests compare four local ``codalu`` workers on a scenario of
+``test-scenarios/kotlin`` or on files written in the test. Some checks ask a single
+worker. No test compiles or runs the files. A unit is named after its package, its file
+and its place in the file: ``save`` in ``Store.kt`` of the package ``shop.store`` is
+``shop.store.StoreKt.save``.
 
 The expected callers of the scenarios that a compiler accepts were compared with the
 Kotlin compiler's own resolution when they were written.

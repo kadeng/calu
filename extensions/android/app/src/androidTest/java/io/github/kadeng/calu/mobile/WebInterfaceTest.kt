@@ -48,7 +48,12 @@ import java.security.KeyStore
 private const val ALIAS = "calu-test-web"
 private const val OTHER_ALIAS = "calu-test-web-other"
 
-/** The page measures an element half as high as the screen. It signs in as `calu web` does, then sends a form's POST and a message on a WebSocket, and reports the echo. */
+/**
+ * The page measures an element half as high as the screen and reports whether it is taller than 100 pixels.
+ * It stores a key and a cookie as a sign-in to `calu web` does, then sends a message on a WebSocket. It
+ * reports the echo, with the key that was stored before, and the code the socket closed with. Each
+ * report is a POST request.
+ */
 private val PAGE = """
     <!doctype html><title>fake</title><div id="tall" style="height: 50vh"></div><script>
     fetch("/tall", { method: "POST", body: document.getElementById("tall").offsetHeight > 100 });

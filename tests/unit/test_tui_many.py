@@ -739,6 +739,10 @@ async def test_a_token_that_ended_with_the_only_row_known_leaves_the_client_deta
 
 
 async def test_the_stored_history_is_listed_in_plain_columns() -> None:
+    """`/history` opens a text page without `::`.
+
+    The scripted session has no stored history, so the test checks no row or column.
+    """
     session = FakeSession()
     async with running("simple_turn", session=session) as run:
         await command(run, "/history")

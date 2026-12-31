@@ -2588,10 +2588,11 @@ impl View {
 
     /// Find all candidate impact sites for `target` across review-scope files in this view.
     ///
-    /// Uses Rayon's global thread pool to scan files in parallel, preserving `View::paths`
-    /// order in the returned rows. For a diff between two snapshots, call `impact` in both
-    /// directions (`new.impact(t, .., &old)` and `old.impact(t, .., &new)`) and keep each
-    /// result paired with its own view.
+    /// Uses Rayon's global thread pool to scan files in parallel. The rows found in the files
+    /// come first, in `View::paths` order. The rows for transfer hand-overs follow them.
+    /// For a diff between two snapshots, call `impact` in both directions
+    /// (`new.impact(t, .., &old)` and `old.impact(t, .., &new)`) and keep each result paired
+    /// with its own view.
     ///
     /// Key behaviors:
     /// - Language conventions (e.g. `__iter__`) return an empty list because they are

@@ -350,6 +350,7 @@ def test_a_discarded_upload_removes_its_file_and_the_directories_it_made(root: P
 
 
 def test_check_base_distinguishes_every_case():
+    """Both cases of a missing file. The tests of `Tree.write` cover a path where something is."""
     check_base("a", MISSING, None, 10)
     with pytest.raises(RpcError) as mismatch:
         check_base("a", MISSING, sha(b"x"), 10)

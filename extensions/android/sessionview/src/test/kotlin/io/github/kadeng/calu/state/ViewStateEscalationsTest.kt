@@ -1,5 +1,5 @@
 // Escalations (also questions of the agent), subagent tasks and results, and attaching.
-// Port of extensions/vscode/test/unit/viewStateEscalations.test.ts (same cases, same order).
+// Port of extensions/vscode/test/unit/viewStateEscalations.test.ts, which has further cases.
 package io.github.kadeng.calu.state
 
 import kotlinx.serialization.json.JsonObject

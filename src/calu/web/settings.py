@@ -128,8 +128,8 @@ MODEL_OPTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
 """The models offered for every setting that takes a Pydantic AI model string (the checkers, the
 narrator, the summarizer, the honesty reviewer and appeal judge, the redaction agent, calu's own
 coding agent): (provider, ((model string, label), ...)). The provider's text is the heading in the
-list and names the variable with its key in parentheses. A suggestion list, not a limit: the
-field takes any model string.
+list and names the variable with its key in parentheses, for Bedrock the AWS credentials. A
+suggestion list, not a limit: the field takes any model string.
 The Bedrock entries are model ids; an account that reaches a model only through a regional
 inference profile needs that profile's id instead (`calu config models auto` finds one)."""
 
@@ -456,7 +456,8 @@ async def load(db: Db, project: str | None, record: bool = True) -> Sources:
 
     Args:
         db: A connection that may read `config`, `checker_types`, `rules`, `temporary_rules`
-            and `projects`, and for the record `steps`, `checker_runs` and `escalations`.
+            and `projects`, for the tools in use (always read) `steps`, `sessions`, `hosts` and
+            `tool_definitions`, and for the record also `checker_runs` and `escalations`.
         project: The project whose scope to show, or None for the global scope.
         record: Whether to read what the checkers decided so far as well; False where only
             the editable values are needed.
@@ -1420,7 +1421,8 @@ def _tool_fields(src: Sources) -> list[Field]:
     """Build one route field per tool that was called lately (`Sources.tools`).
 
     The field stores the key of that tool in `tool_routes`. Left out are the tools of
-    `CHECKED_BY_FORM`. A name that several agents call is one field, because it is one key. Its
+    `CHECKED_BY_FORM`, the tools of an agent calu does not know, and names with a ".", which a
+    dotted key cannot hold. A name that several agents call is one field, because it is one key. Its
     calls can have another route per agent while no route is stored for it, because each agent
     has its own groups and defaults (`ToolPolicy.route_call`). The field then has no value, and
     its help names the route of each agent.

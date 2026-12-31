@@ -1,7 +1,8 @@
 """The ARC tab of the web interface against a real database: the page, the JSON, a typed line.
 
 The app runs in-process (`httpx.ASGITransport`) without a password gate, as the other web
-tests do. Every test works in a fresh test database and touches nothing else.
+tests do. Every test works in a fresh test database. Outside it, `setup` gives the test
+server's role `calu_admin` a login with a new password.
 """
 
 import pytest

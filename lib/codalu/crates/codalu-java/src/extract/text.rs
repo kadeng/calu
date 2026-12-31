@@ -203,9 +203,11 @@ impl<'t> Walk<'t> {
     ///
     /// Returns:
     /// Names, member accesses and calls as written. The type of a string or class literal has its
-    /// package, because a project can have a `Class` of its own. A new object, a constant, a cast or a
-    /// comparison becomes `as[Type]`, and an expression with branches `when[a,b]`. Everything
-    /// else is `?`.
+    /// package, because a project can have a `Class` of its own. A new object, a constant, a cast,
+    /// a comparison or a method reference becomes `as[Type]`, and an expression with branches
+    /// `when[a,b]`. Arithmetic whose type is not known becomes a `when` of the possible types. A
+    /// lambda with a scope becomes `literal[scope]`, an array item `array[?]`, and an assignment
+    /// its right side. An expression without a rule, or one that gets too long, is `?`.
     pub(super) fn value(&self, node: Node<'t>) -> String {
         let text = self.whole_value(node);
         if text.len() > MAX_VALUE {

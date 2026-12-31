@@ -351,7 +351,7 @@ class UnusableAnswer(RedactionFailed):
     """The redaction agent answered, but its answer is no redaction of the text (`checked`).
 
     The final pass (`Redactor.redact_stretch`) withholds such a piece and goes on; any other
-    `RedactionFailed` (no answer, a model error, a timeout) fails the whole pass.
+    `RedactionFailed` (no answer, a model error, a timeout) fails the pass for that file.
     """
 
 

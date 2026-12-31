@@ -222,7 +222,9 @@ class Adapter:
 
     @property
     def session_id(self) -> str | None:
-        """The ACP session id handed out or loaded last that is still live.
+        """The live ACP session id that became live last.
+
+        Loading an id that is already live does not change the order.
 
         Returns:
             That id, or None before `session/new` and `session/load` and after every id was

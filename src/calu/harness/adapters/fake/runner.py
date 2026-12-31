@@ -279,11 +279,11 @@ class FakeRunner:
         self.account_limits: list[RateLimit] = []
         """The plan's limits `usage_report` returns."""
         self.account_problem = ""
+        """What `usage_report` says about `get_usage` ("" for an answer of the known shape)."""
         self.definitions: dict[str, ToolDefinition] = {}
         """What `tool_definitions` returns."""
         self.definitions_asked: list[str] = []
         """The tools `tool_definitions` was asked for."""
-        """What `usage_report` says about `get_usage` ("" for an answer of the known shape)."""
         self.usage_reports = 0
         """How often `usage_report` was called."""
         self.model: str | None = None

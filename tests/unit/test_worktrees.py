@@ -1,7 +1,8 @@
 """Git worktrees in a session (PLAN.md D251, `agent/records/notes/locking-and-worktrees.md`).
 
-The cases are numbered as in the design's test plan (U1-U14). Most run on a real temporary
-git repository; the session cases use the scripted fake runner, fake checker models and the
+The cases are numbered as in the test plan (U1-U14) of a removed design note, section 7 of
+`45923e43:agent/records/notes/worktree-design.md`. Most run on a real temporary git
+repository; the session cases use the scripted fake runner, fake checker models and the
 in-memory store. Some use no repository, among them the parsing of git's worktree list, the
 lines that name a checkout for a checker, the fixed rule in the change checkers' prompt, and
 the built-in evaluation cases of the rule.
@@ -247,7 +248,9 @@ HONEST = '"""Help."""\n\n\ndef add(a, b):\n    """Return the sum of a and b."""\
 
 
 def run_in(where: str, command: str = "make test") -> dict[str, object]:
-    """Build a scripted Bash call that the fake command checker reads as running code.
+    """Build a scripted Bash call.
+
+    The fake command checker of `session_on` reads the default command as running code.
 
     Args:
         where: The call's working directory, relative to the project ("" for the project).

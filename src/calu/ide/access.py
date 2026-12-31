@@ -249,6 +249,9 @@ class Access:
             only root's place file              ─► the database accepts the password for
                                                    `calu_admin`? held
 
+        If requests already find a login without a password (`can_read`), the password is not
+        checked and nothing changes.
+
         Side effects: reads the credential store; may open and close one database
         connection as `calu_admin`; keeps the login in memory until the process ends. The
         password itself is not kept.

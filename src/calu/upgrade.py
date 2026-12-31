@@ -58,8 +58,8 @@ class InstallSource:
     ref: str
     """The branch, tag or commit."""
     origin: str
-    """Where this was found: "recorded by install.sh", "from direct_url.json" or "the
-    default"."""
+    """Where this was found: "recorded by install.sh", "from direct_url.json", "the default"
+    or "given on the command line" (`calu upgrade` with `--source` or `--ref`)."""
     codalu: bool | None = None
     """The codalu option the installation was made with: True for `install.sh
     --with-codalu`, False for `--without-codalu`, None for neither. An upgrade passes the

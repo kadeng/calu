@@ -55,7 +55,7 @@ def play(project: Path, *turns: list[dict[str, Any]], **settings: Any) -> Pydant
     """Make a runner whose model plays turns.
 
     Args:
-        project: The project directory; the conversations go beside it.
+        project: The project directory; the conversations go into `.conversations` in it.
         *turns: The actions of each turn.
         **settings: Settings of the harness.
 

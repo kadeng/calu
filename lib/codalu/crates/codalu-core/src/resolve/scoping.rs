@@ -137,13 +137,14 @@ impl File {
     }
 }
 
-/// Build the tables and give every public top-level declaration an alias under its qualified
-/// name, so that imports, configuration files and string literals can name it without knowing
-/// its file.
+/// Build the tables and give every public top-level declaration in a package an alias under its
+/// qualified name, so that imports, configuration files and string literals can name it without
+/// knowing its file.
 ///
 /// A name with several declarations gets the class among them, since only a class can have
-/// names below it, or the one that the others implement for their platforms. Without exactly
-/// one such the alias is ambiguous.
+/// names below it, or the one that the others implement for their platforms. Several C# classes
+/// of one name get the one with the fewest type parameters, and the first part of a `partial`
+/// class. In every other case the alias is ambiguous.
 ///
 /// Args:
 /// - `files`: All files of the view.
@@ -309,9 +310,10 @@ pub(super) fn fits<'a>(
 /// - `args`: The arguments that are given for its parameters.
 ///
 /// Returns:
-/// False if [`fits`] is false, or if a C# call writes another number of type arguments than the
-/// function has type parameters: `Query<Item>(sql)` never means `Query(string sql)`, and
-/// `Query(sql)` never means `Query<T>(string sql)`.
+/// False if [`fits`] is false, if a C# call writes another number of type arguments than the
+/// function has type parameters, or if it writes none and the function's parameters don't show
+/// them: `Query<Item>(sql)` never means `Query(string sql)`, and `Query(sql)` never means
+/// `Query<T>(string sql)`.
 pub(super) fn accepts<'a>(
     f: &File,
     s: &Site,
@@ -352,8 +354,8 @@ fn same_operation(a: &Unit, b: &Unit) -> bool {
 /// - `b`: The other one, with as many parameters.
 ///
 /// Returns:
-/// True if each pair of parameters names the same type or an array of it, packages and type
-/// arguments aside.
+/// True if each pair of parameters names the same type, packages and type arguments aside. An
+/// array is another type than its element.
 fn same_parameters(a: &Unit, b: &Unit) -> bool {
     let same = |((_, x), (_, y)): (&(String, String), &(String, String))| is_same_type(x, y);
     a.params.iter().zip(&b.params).all(same)
@@ -394,8 +396,8 @@ fn fills(x: &str, y: &str, is_type_parameter: &dyn Fn(&str) -> bool) -> bool {
 /// - `y`: The other one.
 ///
 /// Returns:
-/// True for the same type or an array of it, packages and type arguments aside. `int?` in C# is
-/// another type than `int` and than `long?`.
+/// True for the same type, packages and type arguments aside. An array is another type than its
+/// element, and `int?` in C# is another type than `int` and than `long?`.
 fn is_same_type(x: &str, y: &str) -> bool {
     let arrays = |ty: &str| ty.matches("[]").count();
     if let (Some(("Nullable", x)), Some(("Nullable", y))) = (generic(x), generic(y)) {
@@ -537,16 +539,20 @@ impl View {
             if same_operation(a, b) && same_parameters(a, b))
     }
 
-    /// Check whether two members with the same number of parameters are no two overloads.
+    /// Check whether two members with the same number of parameters can be the same operation in
+    /// two classes.
     ///
     /// Args:
     /// - `id`: One member.
     /// - `target`: Another one of the same name.
     ///
     /// Returns:
-    /// False if no class can override one of them, if one is in a base class of the other's
-    /// class and the other does not say that it overrides something, or if it overrides another
-    /// overload, by its parameter types.
+    /// True for two members of the same class ID, also for two overloads. For two parts of a
+    /// class, true only if the parameters have the same types. Otherwise false if no class can
+    /// override one of them, or if one only hides the other. If the parameter types differ and
+    /// one class is below the other, also false in two cases: the lower member neither says that
+    /// it overrides something nor fills in type parameters ([`View::fills_types`]), or its
+    /// parameter types are those of another overload in the upper class.
     fn corresponds(&self, id: &str, target: &str) -> bool {
         let (home, other) = (parent(id), parent(target));
         let (Some(a), Some(b)) = (self.unit(id), self.unit(target)) else {
@@ -1026,8 +1032,8 @@ impl View {
     /// - `id`: Unit ID or unindexed name.
     ///
     /// Returns:
-    /// The type's name, or `id` itself for everything that is no alias, for an alias of a
-    /// type with arguments, and after 16 steps.
+    /// The name reached after at most 16 steps. An alias of a type with arguments is not
+    /// followed. `id` itself if there is nothing to follow.
     fn behind_alias(&self, id: &str) -> String {
         let mut id = id.to_owned();
         for _ in 0..16 {

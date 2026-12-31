@@ -559,9 +559,10 @@ class Step(BaseModel):
     harness: str = "claude"
     """Name of the coding harness that produced this step (defaults to `'claude'`)."""
     prior_text: str | None = None
-    """The file's text before a change that is already written: a save of the user in an editor,
-    shown as a Write of the saved text. It is None for a tool call, whose file still has the
-    earlier content when the step is judged."""
+    """The file's text before a change that is already written, shown as a Write of the new text:
+    a save of the user in an editor, or a change by a command or an edit tool that is checked
+    after its write. It is None for a tool call that is judged before it runs, whose file still
+    has the earlier content."""
     tool_use_id: str | None = None
     agent_id: str | None = None
     cwd: str

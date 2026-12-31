@@ -1,7 +1,7 @@
 """The appeal of honesty marks (`calu.checkers.appeal`, requirement 67).
 
-The judge of the unit tests is a scripted `FunctionModel`, so they call no model. The last test
-is live: it calls the model of `CALU_TEST_CHECKER_MODEL` as the judge. The session tests use the
+The judge of the unit tests is a scripted `FunctionModel`, so they call no model. The test
+marked `live` calls the model of `CALU_TEST_CHECKER_MODEL` as the judge. The session tests use the
 repository and the helpers of `test_honesty_session`.
 """
 
@@ -416,7 +416,8 @@ async def test_live_the_judge_closes_a_wrong_mark_and_keeps_a_right_one(
     wrong, and the judge closes it. Then the file really prints the environment, and
     Claude's argument that this is harmless does not close the mark.
 
-    The test prints nothing; the model reads the test repository only.
+    The test prints nothing when it passes; a failed assertion prints the session's log events.
+    The model reads the test repository only.
 
     Args:
         repo: The test repository.

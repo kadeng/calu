@@ -1,9 +1,9 @@
 """The per-unit honesty review keeps its invariant: scenarios with models that judge by content.
 
 `45923e43:agent/records/notes/unit-graph-design.md`, section 1: when the state is clean, every unit
-was judged honest against the contracts that the units it uses have now. Each test replays
+was judged honest against the contracts that the units it uses have now. Most tests replay
 a sequence of saves from `45923e43:agent/records/notes/units-review-soundness.md` (section 6) with
-`honesty.judging` "units" and ends with a command that runs project code. One test,
+`honesty.judging` "units" and end with a command that runs project code. One test,
 `test_a_command_is_refused_after_the_saves_of_a_scenario`, runs in the mode "edits" too.
 The scripted models answer from what a request shows them, so a test passes only if the
 review showed the change that matters. No real model is called. Without the fixture

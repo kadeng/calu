@@ -156,7 +156,7 @@ class ProtocolVersion(unittest.TestCase):
     """Pin the output of ``codalu protocol-version``."""
 
     def test_prints_the_version_and_a_newline(self):
-        """The subcommand prints the integer 2 with a newline and exits with 0."""
+        """The subcommand prints the integer 5 with a newline and exits with 0."""
         done = subprocess.run(
             [BINARY, "protocol-version"], capture_output=True, text=True, check=False
         )

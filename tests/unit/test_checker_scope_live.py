@@ -1,7 +1,9 @@
-"""The checkers stay within their task, measured with a real model (requirement 166).
+"""The checkers' task and their chat summary, measured with a real model (requirements 166, 168).
 
-The cases are in `test-scenarios/checker_scope/`, whose README says what each group shows. The test
-is marked `live`: it calls the model of `CALU_TEST_CHECKER_MODEL` (see `tests/conftest.py`).
+The first test checks that the checkers stay within their task. Its cases are in
+`test-scenarios/checker_scope/`, whose README says what each group shows. The other two check what
+the chat summary keeps, with the turns in `WORK`. All tests are marked `live`: they call the model
+of `CALU_TEST_CHECKER_MODEL` (see `tests/conftest.py`).
 """
 
 import re

@@ -2,7 +2,7 @@
 
 No browser here — this drives the relay WebSocket directly, so the chain under test is
 browser command -> web server -> client token minted in the database -> the session's own
-protocol -> the Claude session, and the events all the way back.
+protocol -> the session with a scripted agent (`FakeRunner`), and the events all the way back.
 """
 
 import json
@@ -27,8 +27,8 @@ from calu.tokens import new_token, token_hash
 from tests.browser.conftest import serve
 from tests.unit.helpers import default_settings
 
-# The web interface is an optional extra, so a checkout synced without it skips these
-# tests instead of failing to collect them (`uv sync`, docs/TESTING.md).
+# The web interface's packages are ordinary dependencies. An environment that lacks them skips
+# these tests instead of failing to collect them (`uv sync`, docs/TESTING.md).
 WEB_EXTRA = "the web interface's packages are missing: uv sync"
 pytest.importorskip("starlette", reason=WEB_EXTRA)
 pytest.importorskip("jinja2", reason=WEB_EXTRA)
@@ -46,7 +46,8 @@ async def running(
     password: str | None = None,
     host_name: str = "",
 ) -> AsyncGenerator[tuple[str, str, Session]]:
-    """A real session with its protocol server, its row in the database, and the web server.
+    """A session with a scripted agent and fake checkers, its protocol server, its row in the
+    database, and the web server.
 
     With `password` and `host_name` the web server is guarded as `calu web` guards it (the
     sign-in with that password, and the host name); without them it is open.
@@ -177,7 +178,7 @@ async def test_an_escalation_is_answered_from_the_browser(db_url: str, tmp_path:
 async def test_a_permission_mode_switched_from_the_browser_is_in_the_audit_log(
     db_url: str, tmp_path: Path
 ) -> None:
-    """`permission_mode.set` through the relay reaches Claude Code and the database (D247)."""
+    """`permission_mode.set` through the relay reaches the session and the database (D247)."""
     from calu import herd
 
     async with running(db_url, tmp_path, []) as (base, session_id, session):

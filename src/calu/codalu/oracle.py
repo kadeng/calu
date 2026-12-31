@@ -25,9 +25,10 @@ installed JavaScript packages are unknown and the places that need them stay und
 `ty`, the TypeScript compiler and `rust-analyzer` come with calu, in the versions whose answers
 codalu was tested with: `ty` as a Python package, the others by `scripts/get-type-checkers.sh`,
 which `install.sh` runs. `clangd` is the system's (`SYSTEM_CLANGD`), because it is five times as
-large and most systems have it as a package. codalu only asks it where a name is defined, so
-its version matters little. No program is looked for in the project or on the `PATH`, so nothing
-the supervised agent writes answers for them.
+large and most systems have it as a package. If that script was told to install a `clangd` too,
+calu uses that one. codalu only asks it where a name is defined, so its version matters little.
+No program is looked for in the project or on the `PATH`, so nothing the supervised agent writes
+answers for them.
 """
 
 import logging

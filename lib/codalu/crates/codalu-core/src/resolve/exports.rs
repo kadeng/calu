@@ -146,7 +146,8 @@ impl View {
     ///    also go into `resolved_conventions` or `resolved_externals`.
     /// 3. Blanket impls: fixed-point propagation (up to 8 rounds) so chained blanket impls
     ///    attach trait bases and fallback method aliases without creating hierarchy cycles.
-    ///    Bounds that are not indexed are ignored beside indexed ones. A blanket impl without an
+    ///    Bounds that are not indexed are ignored beside indexed ones. A bound with a path in
+    ///    the crate counts as indexed even if it is not found. A blanket impl without an
     ///    indexed bound may cover any type and is attached to none. The names of its methods
     ///    and of its trait's methods, if the trait is indexed, go into
     ///    `external_blanket_methods` instead.

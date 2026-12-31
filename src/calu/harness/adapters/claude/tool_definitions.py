@@ -119,8 +119,9 @@ def parsed(tools: object, copied: bool = False) -> dict[str, ToolDefinition]:
 class _Endpoint:
     """The endpoint that takes the tools out of Claude Code's first request with tools.
 
-    It refuses every request with status 400. The address holds a random part, so that another
-    program of this machine cannot hand calu made-up definitions.
+    It refuses every request with status 400. The address holds a random part, so that a program
+    that does not know it cannot hand calu made-up definitions. A program of the same user can
+    read it from the settings file (see the module docstring).
     """
 
     def __init__(self) -> None:
@@ -252,7 +253,8 @@ async def sent(
         Code ended.
 
     Raises:
-        OSError: If the port, the file or the program cannot be opened.
+        OSError: If the port cannot be opened.
+        ExceptionGroup: With the `OSError` in it, if the file or the program cannot be opened.
     """
     endpoint = _Endpoint()
     listener = await anyio.create_tcp_listener(local_host="127.0.0.1", local_port=0)

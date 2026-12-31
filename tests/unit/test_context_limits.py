@@ -19,7 +19,7 @@ def builder(workspace: Path, limit: int) -> ContextBuilder:
     """Build a context builder with a small character budget.
 
     Args:
-        workspace: A directory to read project files from (none need exist).
+        workspace: The workspace root; no file is read from it.
         limit: The budget in characters.
 
     Returns:

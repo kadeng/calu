@@ -150,7 +150,8 @@ def test_the_project_is_mounted_after_tmp_and_the_hidden_places_last(tmp_path: P
 
 async def test_a_sandboxed_command_writes_only_in_the_project(tmp_path: Path) -> None:
     """Runs bubblewrap for real; skipped where it cannot start. The project is writable, the
-    directory beside it is not, a private key cannot be read, and there is no network."""
+    directory beside it is not, and a private key cannot be read. The sandbox is started without
+    network, which is not checked here."""
     project = tmp_path / "project"
     project.mkdir()
     if problem := sandbox_problem(project, network=False):
@@ -376,7 +377,8 @@ def test_the_network_follows_the_projects_policy() -> None:
 
 
 def test_the_seven_tools_are_decoded(tmp_path: Path) -> None:
-    """Each tool's kind, flags and payload, and the sandbox line of a command."""
+    """The kind, flags and payload of seven of the nine tools (not of `write_todos` and
+    `start_subagent`), and the sandbox line of a command."""
     v = PYDANTIC_AI_VOCABULARY
 
     sh = v.call("shell", {"command": "pytest -q", "description": "Run tests", "timeout_s": 30})
@@ -594,7 +596,7 @@ class Gate:
         self.seen.append(f"succeeded:{step.tool_name}")
 
     async def review_subagent_result(self, result: SubagentResult) -> GateResult:
-        """Fail: this harness has no subagents."""
+        """Fail: no test with this gate starts a subagent."""
         raise AssertionError(result)
 
 
@@ -703,7 +705,8 @@ def parts_of(messages: list[ModelMessage], kind: type[Any]) -> list[Any]:
 
 
 async def test_every_tool_works_behind_the_gate(tmp_path: Path) -> None:
-    """The eight tools in a row. The gate is asked before each, hears of each result before
+    """Eight of the nine tools in a row; `start_subagent` is tested in
+    `test_pydantic_ai_subagents.py`. The gate is asked before each, hears of each result before
     the session does, and its remark reaches the model below the output. What the model
     thought before a call is reported before the call, and the turn's result is its answer."""
     script = [
@@ -1498,9 +1501,8 @@ async def test_the_session_knows_how_full_the_context_window_is(tmp_path: Path) 
 
 
 async def test_the_agent_reads_the_projects_rules_and_never_calus_name(tmp_path: Path) -> None:
-    """The system prompt has the project's `AGENTS.md`, cut if it is long, the guide to honest
-    code and what the session adds. Neither it nor a tool's description names calu
-    (requirement 82)."""
+    """The system prompt has the project's `AGENTS.md`, cut if it is long, and the guide to
+    honest code. Neither it nor a tool's description names calu (requirement 82)."""
     (tmp_path / "AGENTS.md").write_text("Keep functions small.\n" + "x" * 500_000, encoding="utf-8")
     prompts: list[str] = []
 

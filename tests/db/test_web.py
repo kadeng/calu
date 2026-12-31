@@ -23,8 +23,8 @@ from calu.store import (
     StepRow,
 )
 
-# The web interface is an optional extra, so a checkout synced without it skips these
-# tests instead of failing to collect them (`uv sync`, docs/TESTING.md).
+# The web interface's packages are ordinary dependencies. An environment that lacks them skips
+# these tests instead of failing to collect them (`uv sync`, docs/TESTING.md).
 WEB_EXTRA = "the web interface's packages are missing: uv sync"
 pytest.importorskip("starlette", reason=WEB_EXTRA)
 pytest.importorskip("jinja2", reason=WEB_EXTRA)
@@ -615,8 +615,8 @@ async def test_a_refused_value_is_reported_at_its_field_and_the_rest_is_saved(
 async def test_the_codalu_mode_is_chosen_among_its_four_values_on_the_settings_page(
     db_url: str,
 ) -> None:
-    """`honesty.codalu.mode` is a select with the four modes and no empty entry, and
-    "outline" is selected while nothing is stored. A post stores each of the other three,
+    """`honesty.codalu.mode` is a select with the three modes and no empty entry, and
+    "enforce" is selected while nothing is stored. A post stores each of the three,
     and the page then shows the stored one selected. A value that is no mode is not stored,
     and an empty value removes the stored one. `claude.effort`, which may be empty, keeps
     its empty entry."""
@@ -921,7 +921,8 @@ async def test_an_old_settings_page_undoes_no_setting_somebody_else_saved(db_url
 async def test_a_value_changed_on_both_sides_is_refused_and_a_second_save_stores_it(
     db_url: str,
 ) -> None:
-    """Two people changed the same settings: a text, a number, a switch and a Markdown text."""
+    """Two people changed the same number and the same Markdown text. Only one of them changed
+    a switch, and only the other a choice."""
     conn = await connect(db_url)
     try:
         await setup(conn, db_url, "test:model")
@@ -1088,7 +1089,7 @@ async def test_a_question_of_the_agent_is_answered_from_the_triage_queue(db_url:
             assert answered.json()["ok"] is True
             row = await herd.escalation(db, asked)
             assert row is not None
-            # Neither allowed nor denied: answered, with the answer as the note (migration 0011).
+            # Neither allowed nor denied: answered, with the answer as the note.
             assert row.state == "answered" and row.note == "Spaces"
     finally:
         await conn.close()
@@ -1399,7 +1400,7 @@ async def test_the_checkers_page_shows_the_cases_to_fix_the_instructions_against
         _session_id, escalation = await populate(db)
         async with await client_for(db) as client:
             page = (await client.get("/settings")).text
-            # The fixture's checker escalated once, so there is a record but no miss.
+            # The fixture's checker passed one step, so there is a record but no miss.
             assert "Decided" in page and "1 run(s)" in page
             assert "Approved, then denied by a human" not in page
 
@@ -2158,7 +2159,7 @@ async def test_the_new_session_dialog_continues_a_conversation_of_the_folder(
     continued = "4d5e6f70-1a2b-4c3d-8e9f-0a1b2c3d4e5f"
 
     def kept(directory: Path, limit: int | None = None) -> list[Transcript]:
-        """Stand in for Claude Code's transcripts: one conversation, in `shop` only.
+        """Stand in for Claude Code's transcripts: two conversations, in `shop` only.
 
         Args:
             directory: The folder asked about.

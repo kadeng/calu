@@ -683,7 +683,8 @@ export interface ViewState {
  * - `ui.busy` `{id, text}` or `{id}`: a slow action of the host (`BUSY_IDS`) runs with that
  *   text / is over; an unknown id is ignored;
  * - `ui.detached` `{}`: the session was detached; the transcript stays, nothing is open, and
- *   the settings are a fresh window's;
+ *   the honesty settings and `session` are a fresh window's, except for its `workspace`. The
+ *   supervision level, permission mode, pause and status bar keep their last values;
  * - `ui.sessions` `{running: RunningSession[], error?}`: the answer of `ide.sessions`;
  * - `ui.serverHelp` `{command, tool, detach, note}` or `{}`: set or clear `serverHelp`;
  * - `ui.hints` `{hints: SetupHint[]}`: replace `hints`;

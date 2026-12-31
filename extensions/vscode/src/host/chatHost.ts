@@ -63,7 +63,8 @@ const COMMAND_FIELDS: readonly string[] = ['command', 'description', 'timeout'];
  * Word the step of an escalation for a notification.
  *
  * @param card The escalation.
- * @returns `text`: the tool and its command, else the step in one line (`subject`), cut to
+ * @returns `text`: the tool and its command, else the step in one line (`subject`), then the
+ *   reason why a person is asked, if there is one. Command and reason are each cut to
  *   `MAX_NOTIFIED_COMMAND` characters. `whole`: true if the text shows everything that an
  *   Allow would approve: a short command on one line, without invisible characters, no
  *   other input than `COMMAND_FIELDS`, and a reason why a person is asked that is as short.
@@ -190,7 +191,7 @@ export interface HostUi {
   handle(message: WebviewMessage): Promise<void>;
 }
 
-/** The chat's host logic. Create one per window or browser tab. */
+/** The chat's host logic. Create one per chat: per root folder of a VSCode window, or per browser tab. */
 export class ChatHost implements Disposable {
   /** The session commands. */
   readonly sessions: Sessions;

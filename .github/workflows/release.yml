@@ -6,8 +6,9 @@
 # a debug build of the Android app, on a **draft** release. A draft, because nobody should
 # publish a release by pushing a tag alone; a person opens it and presses publish.
 #
-# A manual run from the Actions tab (`workflow_dispatch`) builds and verifies everything and
-# publishes nothing, so it is the way to check this workflow.
+# A manual run from the Actions tab (`workflow_dispatch`) on a branch builds and verifies
+# everything and publishes nothing, so it is the way to check this workflow. A manual run on a
+# `v*` tag also writes the draft release, like the push of that tag.
 # Release:
 #
 #   git tag v0.1.0 && git push origin v0.1.0
@@ -43,7 +44,8 @@ jobs:
             exit 1
           fi
       - run: uv build --out-dir dist
-      # The same check as in checks.yml: what calu reads at runtime must be in the wheel.
+      # A shorter check than in checks.yml: the installed wheel starts and writes the protocol's
+      # schema. Only checks.yml looks for the migrations and default instructions in the wheel.
       - name: the wheel runs when installed
         run: |
           set -euo pipefail

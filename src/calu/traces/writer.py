@@ -582,8 +582,9 @@ class TraceWriter:
     async def _text_of(self, entry: _Entry) -> str:
         """Return what a block adds to the file: narrated if need be, and redacted.
 
-        Never raises (except for a cancellation): every failure gives the block's heading
-        with `WITHHELD`.
+        Never raises (except for a cancellation): a block without a narration, also after a
+        failed one, gets its heading with `NOT_NARRATED`. Every other failure gives the
+        heading with `WITHHELD`.
 
         Args:
             entry: The queued block; it is closed.

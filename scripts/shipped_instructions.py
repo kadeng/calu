@@ -7,8 +7,10 @@ Run from the repository root after changing a shipped text in `src/calu/defaults
 It reads every version that each editable text ever had: the git history (all branches and
 tags), the copies in `legacy/` and `legacy/v2/`, and the text in the working tree. It writes,
 per text name, the list of `[sha256 of the text, sha256 of the text without its test
-triggers]`, oldest first, without repeats. The hashes are of the normalised text: LF line ends
-and no white space at either end (`calu.defaults.instructions.text_hash`).
+triggers]`, without repeats: first the versions of the copy in `legacy/`, then of the one in
+`legacy/v2/`, then of the text itself, each oldest first. The hashes are of the
+normalised text: LF line ends and no white space at either end
+(`calu.defaults.instructions.text_hash`).
 `tests/unit/test_shipped_instructions.py` fails while the present text is not in the file, so
 the unit tests report a changed default for which this script was not run. The earlier versions
 stay in the file. That is how calu tells a stored text that is an older shipped one, unchanged,

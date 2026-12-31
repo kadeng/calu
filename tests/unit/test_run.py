@@ -588,7 +588,7 @@ class _SocketServer(_TakenPortServer):
 
 
 async def test_a_taken_port_is_reported_and_ends_a_session_that_stays(tmp_path, capsys):
-    """`_listen` keeps "Never raises" when the protocol server cannot bind its port.
+    """`_listen` does not raise the `OSError` when the protocol server cannot bind its port.
 
     The bind fails inside `_listen`'s task group, which raises an exception group; the
     function still prints "could not start" and sets `shutdown` of a session that stays.

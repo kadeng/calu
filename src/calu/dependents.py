@@ -277,8 +277,9 @@ def import_time_code(tree: ast.Module, source: str) -> str:
     imports, functions, classes, the doc comment, and an assignment to a plain name whose
     value calls nothing or only a call named in `DEFINING_CALLS`. Left out as well are a block
     under `if TYPE_CHECKING:` and a block under `if __name__ == "__main__":`, which does not
-    run at import. What remains has an effect or changes state outside the module's own
-    names: a call as a statement, an assignment to an attribute or an item
+    run at import. Such an `if` statement is left out as a whole, also its `else` branch,
+    although that one can run at import. What remains has an effect or changes state outside
+    the module's own names: a call as a statement, an assignment to an attribute or an item
     (`os.environ["X"] = ...`, `module.f = g`), a loop, a `with` block, and an `if` or `try`
     block that holds such a statement.
 

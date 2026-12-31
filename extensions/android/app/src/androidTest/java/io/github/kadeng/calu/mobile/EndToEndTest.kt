@@ -530,6 +530,7 @@ class EndToEndTest {
      * The Terminal tab with a real login shell of the SSH user: the size of the terminal before, during
      * and after a turn of the phone and with the soft keyboard open, umlauts and wide characters, a full-screen program (`less`), Ctrl-C,
      * `exit` and a new shell. The shell starts with the tab and not before.
+     * If an expected text does not come, the failure message has the last 2,000 characters of the terminal.
      */
     @Test
     fun aLoginShellRunsInTheTerminalTab() {

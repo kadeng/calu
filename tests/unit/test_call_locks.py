@@ -2,7 +2,8 @@
 
 `CallLocks` on its own with stand-in checkouts, and a session with locking on (the fake runner).
 Locking uses the "files" backend with its directory below `tmp_path`, so tests do not share
-locks. Threads of this process only, no output.
+locks. The waiting calls are threads of this process. The sessions also run `git`, one of them
+for write-set snapshots below `tmp_path`. No output.
 """
 
 import errno
@@ -142,7 +143,7 @@ def edit(path: str, call: str, agent: str | None = None) -> Step:
     """Return an Edit call.
 
     Args:
-        path: The file, absolute or relative to the main checkout.
+        path: The file, as an absolute path (a relative one would be resolved against `CWD`).
         call: The tool call's id.
         agent: The subagent's id, or None for the main agent.
 

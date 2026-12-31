@@ -15,9 +15,10 @@
 //! `.git` entry (nested checkouts, worktrees, submodules). They read git's
 //! administrative files to tell whose checkout a nested one is: a coverage gap
 //! reports it unless it is a worktree of the scanned repository. The service never
-//! writes project files or executes project code. Commands other than `schema` and
-//! `protocol-version` initialize the process-wide Rayon pool (respecting
-//! `RAYON_NUM_THREADS`, capped at 8 threads by default). Caught parser panics are
+//! writes project files or executes project code. It starts the type checkers that a
+//! request names in `type_oracles` and keeps them running for later queries.
+//! Commands other than `schema` and `protocol-version` initialize the process-wide
+//! Rayon pool (respecting `RAYON_NUM_THREADS`, capped at 8 threads by default). Caught parser panics are
 //! converted into coverage gaps, though
 //! the default panic hook may still emit diagnostics to stderr.
 
@@ -550,8 +551,10 @@ fn scanned_repository(root: &Path) -> Option<PathBuf> {
 ///    files and using PEP 263 decoding for Python) and parses inside
 ///    `panic::catch_unwind`. Decoding errors, syntax errors, and caught parser
 ///    panics fall back to [`config::broken`] for non-tsconfig configuration files
-///    and `Facts::broken` otherwise. The global panic hook is not suppressed
-///    here, so caught panics may still print to stderr.
+///    and `Facts::broken` otherwise. Syntax errors in C, C++ and CUDA are an
+///    exception: the file keeps the facts that could be extracted, without a gap.
+///    The global panic hook is not suppressed here, so caught panics may still
+///    print to stderr.
 ///
 /// The text of a config that [`is_ts_config`] accepts is stored without parsing
 /// it, so its syntax errors are not found here;
@@ -1289,8 +1292,10 @@ impl Server {
     }
     /// Dispatch one worker method against the resident view table.
     ///
-    /// Only `open` and `view` may read checkout or configured dependency files;
-    /// each successful `open` or `view` increments the handle count for the
+    /// Only `open` and `view` may read checkout or configured dependency files, and
+    /// `impact` when `type_oracles` names a type checker. `impact` starts that
+    /// program on first use; `open` starts one that needs long to get ready.
+    /// Each successful `open` or `view` increments the handle count for the
     /// resulting view ID, and `release` decrements it (evicting the snapshot at
     /// zero). Read-only queries (`changes`, `stats`, `types`, `unit`, `outline`,
     /// `bindings`, `callees`, `lint`, `duck_types`, `impact`) leave stored views
@@ -1577,10 +1582,10 @@ impl Server {
 ///   threads unless `RAYON_NUM_THREADS` is set in the environment.
 /// - `serve`: reads one JSON-RPC 2.0 request per line from stdin until EOF,
 ///   validating each message with [`crate::protocol::validate`] and flushing a
-///   single-line JSON response to stdout (`-32700` parse error, `-32600` invalid
-///   envelope, `-32601` unknown method variant, `-32602` invalid params/service
-///   error). Valid requests omitting `"id"` are treated as notifications and
-///   produce no reply even on error.
+///   single-line JSON response to stdout (`-32700` parse error, `-32600` missing
+///   or wrong `jsonrpc` or `method`, `-32601` unknown method, `-32602` any other
+///   validation error or a service error). Valid requests omitting `"id"` are
+///   treated as notifications and produce no reply even on error.
 /// - One-shot commands (`stats`, `lint`, `duck_types`, `impact`, `query`): open
 ///   `ROOT`, derive a second view if `JSON_PARAMS` includes `"files"` (an
 ///   in-memory overlay) or `"full_hash"` without `"files"` (a second disk scan),
@@ -1589,6 +1594,9 @@ impl Server {
 ///   methods get only the last view. Indexing may read hidden/ignored files and
 ///   configured dependency directories outside `ROOT`, never modifies files,
 ///   and never runs project code.
+///
+/// `serve` and `query impact` start the type checkers that `type_oracles` names in
+/// the parameters.
 ///
 /// Args:
 /// - `args`: Command-line arguments following the `codalu` executable name.

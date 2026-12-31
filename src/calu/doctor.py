@@ -22,10 +22,11 @@ find. To find out, some of them start programs or contact services:
   started once for its protocol version and once as a worker that reads the project
   (`codalu_findings`). It runs as the session's user, inside bubblewrap if that can start a
   sandbox;
-- with `--db`, the database, with the user login;
+- with `--db`, the database, with the user login. A local Docker database that does not
+  answer is started first, also with `--keys`;
 - with `--keys`, the database with the user login, to read the checker keys kept there
-  (`calu.keys`), each provider whose checker key is set, with that key, and AWS STS with the
-  credentials boto3 finds.
+  (`calu.keys`), each provider of `KEY_PROBES` whose checker key is set, with that key, and
+  AWS STS with the credentials boto3 finds.
 """
 
 import json
@@ -653,6 +654,9 @@ def extra_findings() -> list[Finding]:
 
 async def database_findings(url: str) -> list[Finding]:
     """Check that the database answers and that its schema is current.
+
+    Side effect: starts the local Docker database if it does not answer
+    (`calu.db.connection.open_stored`).
 
     Args:
         url: The connection string of the user login.
@@ -1418,12 +1422,14 @@ def key_source_findings(
 def key_validity_findings(
     environ: Mapping[str, str] | None = None, client: Any = None
 ) -> list[Finding]:
-    """Ask each provider whether the key calu holds for it is accepted (agent/records/PLAN.md D131).
+    """Ask the providers of `KEY_PROBES` whether calu's keys for them are accepted.
+
+    See agent/records/PLAN.md D131.
 
     `key_findings` only sees that a key is **set**. A key that is set and expired passes it.
     Every check on that provider then fails and escalates the step. That is how an expired
-    Mistral key went unnoticed on the development machine. This makes one request per key that
-    is set, to the provider it belongs to. Mistral's key goes to the server that
+    Mistral key went unnoticed on the development machine. This makes one request per key of
+    `KEY_PROBES` that is set, to the provider it belongs to. Mistral's key goes to the server that
     MISTRAL_BASE_URL in `environ` names, by default https://api.eu.mistral.ai, and SubQ's key
     goes to SUBQ_BASE_URL, by default https://api.subq.ai/v1.
 
@@ -1434,10 +1440,11 @@ def key_validity_findings(
             timeout. Tests pass one with a mock transport.
 
     Returns:
-        One finding per key that is set: accepted, rejected with the provider's reason, or not
-        checked. A key is not checked when the provider cannot be reached, limits the rate
-        (429) or has an error of its own (5xx); that is not called a bad key. Providers whose
-        key is not set are left out; `key_findings` reports those.
+        One finding per key of `KEY_PROBES` that is set: accepted, rejected with the provider's
+        reason, or not checked. A key is not checked when the provider cannot be reached, limits
+        the rate (429) or has an error of its own (5xx); that is not called a bad key. Providers
+        whose key is not set are left out; `key_findings` reports those. A key of a provider
+        that is not in `KEY_PROBES` (Google, Groq) is neither checked nor reported.
     """
     import httpx
 

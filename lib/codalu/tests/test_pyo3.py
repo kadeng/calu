@@ -58,7 +58,7 @@ class PythonBindings(Scenario):
         self.assertFalse(r.sites(CTOR, owner="client.load"))
 
     def test_operations(self):
-        """Separate reads, writes, associated functions and calls through a property value."""
+        """Separate reads, writes and associated functions; ignore a call by a Rust name."""
         get = MODEL + ".get_cost"
         put = MODEL + ".update_cost"
         load = MODEL + ".from_bytes"

@@ -333,13 +333,13 @@ impl<'t> Walk<'t> {
 
     // ---- declarations ----
 
-    /// Collect the modifier keywords of a declaration.
+    /// Collect the kinds of the entries in the modifier list of a declaration.
     ///
     /// Args:
     /// - `node`: The declaration.
     ///
     /// Returns:
-    /// The kinds of the keywords, annotations left out.
+    /// The kinds of the modifier keywords, and of annotations and other entries of the list.
     fn modifiers(&self, node: Node) -> Vec<Kind> {
         let list = self.t.child(node, Kind::MODIFIER_LIST);
         list.into_iter()
@@ -1021,8 +1021,9 @@ impl<'t> Walk<'t> {
     /// Record a property or a local variable.
     ///
     /// A property becomes a unit if it runs code when it is read, or if another class can
-    /// supply it: with an accessor, a delegate, a receiver, or without a value in a class. So
-    /// does each property at the top level. Other members are fields of their class.
+    /// supply it: with an accessor, a delegate, a receiver, or without a value in a class, unless
+    /// it is `lateinit`. So does each property at the top level. Other members are fields of
+    /// their class.
     ///
     /// Args:
     /// - `node`: `PROPERTY`.
@@ -1680,7 +1681,10 @@ impl<'t> Walk<'t> {
         }
     }
 
-    /// Record the class in `Class::class`, or visit the value in `value::class`.
+    /// Record the class or value before `::class`.
+    ///
+    /// A name or a dotted expression becomes one reference. Calls inside a dotted expression are
+    /// not recorded. Any other expression is visited.
     ///
     /// Args:
     /// - `node`: Expression before the colons.
@@ -1716,8 +1720,10 @@ impl<'t> Walk<'t> {
         }
     }
 
-    /// Record a call of an operator function. A constant on the left side makes that a function
-    /// of the library, which is not recorded.
+    /// Record a call of an operator function, unless it is called on a constant.
+    ///
+    /// An operator on a constant is nearly always one of the library. An extension operator of
+    /// the project that is called on a constant, as in `2.0 * vector`, is missed.
     ///
     /// Args:
     /// - `whole`: Expression to report as the place.

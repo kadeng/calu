@@ -21,8 +21,11 @@ from calu.tui.connection import Link
 from calu.tui.model import MAIN, Diff, SessionModel
 
 METHOD_NOT_FOUND = -32601
-UNAUTHENTICATED = -32001
 """The JSON-RPC code of a request the session does not know."""
+
+UNAUTHENTICATED = -32001
+"""The JSON-RPC code of a request refused because this client is not authenticated, for
+example after its token was revoked."""
 
 VERBATIM = frozenset({"checkers.get"})
 """Requests whose result is not changed by `calu.controls.visible_in`: the checkers'

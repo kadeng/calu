@@ -212,6 +212,9 @@ async def accepts_token(session: Session, token: str) -> bool:
     the same question by hash (`SessionServer.observe`), for every token, and falls back to
     the printed token it holds in memory only when the database cannot be asked.
 
+    Side effects: the database stamps `last_used_at` of a valid token. The store keeps the
+    token's hash for recording decisions if it has none yet.
+
     Args:
         session: The session.
         token: The token the client sent in `initialize`.
@@ -733,9 +736,9 @@ async def set_conversation_setting(
     - an audit entry (`note_setting_change`, the key prefixed with "conversation:");
     - all of the conversation's own settings in the run's row, if the run has one yet (a
       failed write is reported like the recorder's other writes);
-    - the settings laid over the stored ones (`apply_settings`): a changed reporting
-      level is told to the agent at once, a changed honesty mode or way of judging applies
-      from the next tool call;
+    - the settings laid over the stored ones (`apply_settings`): the main agent
+      hears of a changed reporting level with its next checked tool call, and a changed
+      honesty mode or way of judging applies from the next tool call;
     - the honesty state sent again (`announce_honesty`);
     - `conversation_settings.changed` and a `log` line emitted.
 
@@ -1093,7 +1096,9 @@ async def send_queued_now(session: Session, message_id: str) -> None:
     Then the turn is interrupted (`interrupt`), and its end writes the marked messages
     alone to Claude Code (`_release_held`). The other held messages stay held, so they
     can still be sent or retracted, until the turn that the sent one starts has ended.
-    If no turn runs any more, the message is written at once.
+    If no turn runs any more, the message is written at once. While the question about
+    incomplete standing instructions is open, it stays held until a person has answered
+    that the session runs anyway.
 
     Side effects: sends `chat.queue`; interrupts the turn unless a background subagent
     runs. An interrupt also forgets the steps counted for open escalations, wakes the held
@@ -1342,7 +1347,8 @@ async def decide_escalation(
         session: The session.
         escalation_id: Id from the `escalation.request` event.
         decision: "allow" or "deny"; ignored when `answer` is given.
-        note: Optional text from the user; Claude receives it with a denial.
+        note: Optional text from the user; the agent receives it with a denial and also
+            with an allowed step. Not used when `answer` is given.
         client: Name of the client that decided, for the record.
         answer: The answer to a question of the agent (`escalation.request` with `questions`,
             agent/records/PLAN.md D35). The call does not run; Claude receives this text as its

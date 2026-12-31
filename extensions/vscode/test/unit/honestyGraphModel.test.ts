@@ -1,6 +1,8 @@
 // The honesty graph without its drawing (src/shared/honestyGraphModel.ts): reading the
 // session's answer, the texts of the special states, a node's menu, settled nodes, and when the
-// graph is asked for again. Pure functions; the refresh tests use vitest's fake timers.
+// graph is asked for again. The refresh tests use vitest's fake timers. Only the last tests draw:
+// they show collapsed callers with the real view in a headless browser (`inPage`) and are
+// skipped without one.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EVERYTHING_TEXT,

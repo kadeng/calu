@@ -22,7 +22,8 @@ that timed out can still run on the connection, also when `work` handled the `Ti
 itself, so the state of the connection decides and not the error.
 
 The connection stays open until a request finds it dead or for another login, until
-`drop`, or until the process ends. `calu serve` and `calu web` hold theirs as long as they run.
+`drop`, or until the process ends. An editor bridge (`calu.ide.access`) holds one until the
+bridge closes; each chat pane of `calu web` has such a bridge.
 """
 
 import logging

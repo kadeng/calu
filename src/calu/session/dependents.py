@@ -362,10 +362,11 @@ async def _follow_command_changes(session: Session, checkouts: Sequence[Checkout
     also change without an edit: a command rewrites it (`sed`, a formatter, `git
     checkout`), or an edit could not be predicted. Such a file is unreviewed. Before an
     honesty review plans its work, this compares the units of each unreviewed file with the
-    ones of the text it had when it was last clean (`HonestyState.earlier_text`,
-    `codalu_link._edited_units`). It records the users of every unit whose signature or
-    documentation changed, as `_judge_dependents` does for an edit. The same review then
-    judges them. A file codalu does not read is not followed.
+    ones of the text it had when it was last verified, else of the baseline's
+    (`HonestyState.earlier_text`, `codalu_link._edited_units`). It records the
+    users of every unit whose signature or documentation changed, as `_judge_dependents`
+    does for an edit. The same review then judges them. A file codalu does not read is not
+    followed.
 
     A file is compared once per content, and again with the same content after another one
     was verified for it or the baseline moved: the code that uses its units may have been
@@ -398,9 +399,9 @@ async def _follow_command_changes(session: Session, checkouts: Sequence[Checkout
         Side effects: notes in `Session._followed` what each file is compared as.
 
         Returns:
-            (path, text when it was last clean, text now) of each. A path is relative to
-            the session directory, or absolute for a file of a worktree outside it
-            (`HonestyState.key`). A checkout that the registry no longer lists is skipped
+            (path, text last verified or else the baseline's, text now) of each. A path is
+            relative to the session directory, or absolute for a file of a worktree outside
+            it (`HonestyState.key`). A checkout that the registry no longer lists is skipped
             and gets no state.
         """
         found: list[tuple[str, str, str]] = []
@@ -549,10 +550,10 @@ def _search_index(session: Session, checkout: Checkout) -> SearchIndex:
 
     Returns:
         A search of the checkout's own files. It reads nothing of a worktree nested in
-        the checkout. It reads no file the honesty checks leave out
-        (`HonestyState.left_out`), which it asks once per file. For a file of git's list,
-        git is not asked whether it ignores the file (`listed`). Only a file of the
-        walk, when git could not list the files, costs a git call.
+        the checkout. If the checkout has an honesty state, it also reads no file the
+        honesty checks leave out (`HonestyState.left_out`), which it asks once per file.
+        For a file of git's list, git is not asked whether it ignores the file
+        (`listed`). Only a file of the walk, when git could not list the files, costs a git call.
     """
     root = checkout.root
     nested = _nested(session, checkout)
@@ -643,12 +644,13 @@ async def _judge_dependents(
     Side effects: reads the project's files, may ask codalu and make model calls,
     changes the honesty state, emits `log` events and `honesty.update`. Notes each
     recorded change in the session's unit ledger (`UnitLedger.note_change`) for later
-    contract questions, and drops the kept failed lookup of the same unit. The agent
-    waits meanwhile. Never raises: a failure is logged, the other changes are still looked
-    up, and an honesty review of the checkout concerned is then required, so that its state
-    is not cleaner than it is. For each change the debug log gets a line at level INFO: how
-    many units were found, how many of them were recorded to judge again, the first of those
-    by name, and the time of the lookup.
+    contract questions, and drops the kept failed lookup of the same unit. The caller
+    waits meanwhile: the agent too, unless a background review calls this. Never raises: a
+    failure is logged, the other changes are still looked up, and an honesty review of the
+    checkout concerned is then required, so that its state is not cleaner than it is. For each
+    change the debug log gets a line at level INFO: how many units were found, how many of
+    them were recorded to judge again, the first of those by name, and the time of the
+    lookup.
 
     With `honesty.codalu.mode` "enforce", codalu's answer decides which units use a changed
     function, method or class (`codalu_link._enforced`), within the same time. The index

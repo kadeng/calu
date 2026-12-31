@@ -1,4 +1,5 @@
-// The rows of the tree "Callers and Callees" (shared/callers.ts). Pure: no VSCode, no bridge.
+// The rows of the tree "Callers and Callees" (shared/callers.ts), and the files for which
+// package.json offers its context menu entry. No VSCode, no bridge.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -69,7 +70,7 @@ describe('the context menu entry', () => {
     const { contributes } = JSON.parse(readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf8'));
     const { when } = contributes.menus['editor/context'].find((m: { command: string }) => m.command === 'calu.showCallers');
     const pattern = new RegExp(/=~ \/(.*)\/$/.exec(when)![1]);
-    // `codalu --help`, "parse-check", names these extensions.
+    // The source files codalu has a language adapter for; `codalu --help` names only some of them.
     for (const name of ['.py', '.pyi', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.kt', '.kts', '.java', '.cs', '.c', '.h', '.cc', '.cpp', '.cxx', '.hh', '.hpp', '.hxx', '.inl', '.ipp', '.cu', '.cuh']) expect(name).toMatch(pattern);
     for (const name of ['.md', '.pyx', '.json', '.scala', '.rst', '.vb', '.css']) expect(name).not.toMatch(pattern);
   });

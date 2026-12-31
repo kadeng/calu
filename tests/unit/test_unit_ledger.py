@@ -305,8 +305,9 @@ def test_another_settled_content_drops_what_was_known() -> None:
 
 
 def test_the_units_that_changed_last_come_first_whatever_their_names() -> None:
-    """Two changed units are named `run`, and `foo` changed between them. The question lists
-    the three by the time of their change, and only the question's own file goes before that."""
+    """Two changed units of other files are named `run`, and `foo` changed between them. The
+    question lists the three by the time of their change, the last one first. Only the `run` of
+    the question's own file goes before them, although it changed first."""
     before = "def caller():\n    run()\n    foo()\n"
     now = before.replace("foo()", "foo(1)")
     ledger = UnitLedger()

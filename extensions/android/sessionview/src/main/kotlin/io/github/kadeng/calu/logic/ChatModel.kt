@@ -9,11 +9,7 @@
  *     links     ──► linkTarget()       whether a click on a Markdown link opens something
  *               ──► buildFileIndex() / lookupFile()   paths in Claude's text that tool calls named
  *
- * The session dropdown is in `SessionMenu.kt`, the setup cards are in `SetupCards.kt`, the image
- * checks in `Images.kt`.
- *
- * Port of `extensions/vscode/src/shared/chatModel.ts`. Where the original returns a webview
- * message, the port returns the message's `type` as an action name (see `CardAction`).
+ * Port of parts of `extensions/vscode/src/shared/chatModel.ts`.
  */
 package io.github.kadeng.calu.logic
 
@@ -96,8 +92,7 @@ fun splitPath(path: String): PathParts {
 private val WHITESPACE_RUN = Regex("\\s+")
 
 /**
- * Put a text on one line (the `oneLine` of `chatModel.ts`; `oneLine` of `SessionPick.kt` cuts
- * one character earlier).
+ * Put a text on one line (the `oneLine` of `chatModel.ts`).
  *
  * @param text Any text.
  * @param limit Maximum length before the "…".
@@ -516,7 +511,7 @@ private val ANY_SCHEME = Regex("^[a-z][a-z0-9+.-]*:", RegexOption.IGNORE_CASE)
  *   project file); `null` for an empty link, a fragment ("#…"), a link that starts with "//" and
  *   every other scheme. A text
  *   that starts with letters and a colon, such as `app.py:12`, counts as a scheme and gives
- *   `null`; the Markdown converter turns links to a source line into file addresses before.
+ *   `null`.
  */
 fun linkTarget(href: String?): String? {
     val target = href.orEmpty().trim()

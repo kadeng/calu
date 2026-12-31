@@ -279,7 +279,8 @@ struct CandidateIndex {
     class_methods: Map<String, Set<String>>,
     /// Attribute or method name to concrete project classes that define or inherit it.
     class_attrs: Map<String, Set<String>>,
-    /// `(type_id, method_name)` to declared signatures/arities (unit plus any overloads).
+    /// `(type_id, method_name)` to declared signatures/arities: those of the overloads if there
+    /// are any, without the implementation's own, else the unit's.
     method_shapes: Map<(String, String), Vec<MemberShape>>,
 }
 

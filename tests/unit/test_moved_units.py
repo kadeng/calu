@@ -210,7 +210,7 @@ async def test_an_agent_that_moves_a_function_does_not_wait_for_its_callers(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The agent writes the new file, takes the functions out of the old one, adapts the
-    imports and runs the tests. The new units are judged once at their new place. `row` and
+    imports and runs the tests. The new units are judged at their new place. `row` and
     `label`, which call the moved `shorten`, are never judged. `title` is, because `quote`
     changed. The command runs.
 

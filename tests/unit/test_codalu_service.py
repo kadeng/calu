@@ -1,8 +1,9 @@
 """`calu.codalu.service` and `calu.codalu.binary` against a scripted worker.
 
-The worker is `tests/unit/fake_codalu.py`, a child process of the test. Each test gives it
-a control file in its temporary directory and reads the log the worker writes next to it.
-No codalu program is needed.
+The worker is `tests/unit/fake_codalu.py`, a child process of the test. A test that uses it
+gives it a control file in its temporary directory and can read the log the worker writes
+next to it. Two tests of `calu.codalu.worker` start a small Python program that never answers
+instead, one of them also in calu's sandbox. No codalu program is needed.
 """
 
 import json
@@ -390,8 +391,8 @@ def test_a_worker_that_does_not_read_a_large_request_ends_in_time(tmp_path: Path
 
 
 def test_a_large_request_and_a_large_reply_arrive_whole(tmp_path: Path) -> None:
-    """Texts of several megabytes, with characters outside ASCII, come back as sent, for
-    two requests one after the other."""
+    """A text of several megabytes, with characters outside ASCII, comes back as sent. So
+    does a short one in the next request to the same worker."""
     control = tmp_path / "control.json"
     worker = Worker(scripted(control)(("codalu", "serve"), tmp_path), 20.0)
     try:

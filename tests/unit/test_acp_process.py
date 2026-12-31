@@ -54,7 +54,8 @@ class Editor:
         """Describe why the process stopped answering, for a failure message.
 
         Returns:
-            The exit code, the lines read so far and whatever reached stderr.
+            The exit code, the number of protocol messages read so far and whatever reached
+            stderr.
         """
         said = ""
         if self.errors is not None and self.errors.exists():
@@ -91,7 +92,8 @@ class Editor:
             The matching message.
 
         Raises:
-            AssertionError: If stdout holds a line that is not JSON, or the stream ends first.
+            pytest.fail.Exception: If stdout holds a line that is not JSON.
+            anyio.EndOfStream: If the stream ends first.
         """
         assert self.process.stdout is not None
         while True:

@@ -2,8 +2,9 @@
 
 Every test uses a credential store in `tmp_path` and no place file (`shared_login` and
 `db_place.read` are patched; a test that needs root's place file patches its own). Nothing
-connects anywhere: the choice of the login is checked, and where a test runs a request or an
-unlock, the connection (`open_stored`) or the password check (`is_user_password`) is a stand-in.
+connects anywhere: the choice of the login is checked, and an unlock of a stored entry only
+decrypts it. Where a test would reach the database, the connection (`open_stored` or the kept
+connection) or the password check (`is_user_password`) is a stand-in.
 """
 
 from pathlib import Path

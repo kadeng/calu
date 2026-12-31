@@ -152,7 +152,8 @@ class Impact:
     """True for a function inside a function that is only ever called there, so that no code
     outside can reach it (codalu's `confined`)."""
     oracle: str = ""
-    """What a type checker added, for a log line; "" if none was asked."""
+    """What a type checker added, for a log line; "" if none was asked, or if it settled
+    nothing and had no problem."""
 
     def units(self, *answers: Answer) -> set[tuple[str, str]]:
         """Name the units that own a site with one of some answers.

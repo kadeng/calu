@@ -13,8 +13,9 @@ repository, with its own `HEAD`, index and files. calu keeps what depends on a w
                     and, for a shell command, the one of each `cd`/`pushd` target and of
                     each path it names as what it runs (`run_paths`)
 
-A directory of another repository is no checkout: `of` returns None for it, and calu treats a
-step there as before, as a step outside the project.
+A directory of another repository is no checkout. `of` returns None for one that lies outside
+every checkout, and calu treats a step there as before, as a step outside the project. For a
+repository nested in a checkout (a submodule, a clone) `of` returns the checkout around it.
 
 The registry lists every worktree git names: the locks, the write sets, the checker notes and
 the lookup of a path's checkout need all of them. The session's honesty state covers fewer
@@ -63,7 +64,8 @@ class Checkout:
     """One working tree of the session's repository."""
 
     root: Path
-    """The top directory, resolved."""
+    """The top directory of a worktree, resolved. For the main checkout it is the session
+    directory, which may lie below the top directory of its repository."""
     label: str
     """The root as calu shows it: relative to the session directory ("." for the main
     checkout, `.claude/worktrees/wta` for a nested worktree), or absolute outside it."""

@@ -7,8 +7,10 @@
 //! know whether it is a list, a stream or an `Optional`.
 //!
 //! A name is only looked up here if it leads to nothing in the indexed files, and for a call
-//! with a receiver only if the receiver has a library type. A name is listed only if every
-//! method of that name in the common packages agrees, as far as the table can say it.
+//! with a receiver only if the receiver has a library type. A name should be listed only if every
+//! method of that name in the common packages agrees, as far as the table can say it. Not every
+//! entry keeps to that: `peek`, `max` and `min` are listed as the methods of a stream, although
+//! the `peek` of a queue returns an item and `Math.max` a number.
 
 use codalu_core::LibraryCall;
 
@@ -130,8 +132,8 @@ pub fn function_type(name: &str) -> Option<&'static str> {
 /// - `name`: Bare type name.
 ///
 /// Returns:
-/// `java.lang` for its classes, interfaces, exceptions and annotations. `None` for every other
-/// name, and for those that [`is_final`] knows without a package.
+/// `java.lang` for those of its classes, interfaces, exceptions and annotations that code uses
+/// often. `None` for every other name, and for those that [`is_final`] knows without a package.
 pub fn implicit_package(name: &str) -> Option<&'static str> {
     let known = matches!(
         name,
@@ -289,7 +291,8 @@ pub fn supertypes(name: &str) -> Option<&'static [&'static str]> {
 /// - `ty`: Type name, with or without its package and type arguments.
 ///
 /// Returns:
-/// True for the primitive types, their boxes, strings, `void`, `Class` and arrays.
+/// True for the primitive types, their boxes, strings and their builders, `void`, `Class`, `Math`,
+/// `System` and an array written `Array[Item]`. An array written `Item[]` is judged by its item.
 pub fn is_final(ty: &str) -> bool {
     let name = ty.split('[').next().unwrap_or(ty);
     let name = name.strip_prefix("java.lang.").unwrap_or(name);

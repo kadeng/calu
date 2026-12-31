@@ -604,8 +604,9 @@ STATUS_EVENTS = (
     UsageUpdate,
     Log,
 )
-"""The events `calu run` and `calu serve` print (D225): what a person at the terminal has to
-know or act on. A `SessionState` is printed only for the end of the session (`END_STATES`).
+"""The events `calu run` prints (D225): what a person at the terminal has to know or act on.
+`calu serve` prints only the `log` events of the level "error" (`Console`).
+A `SessionState` is printed only for the end of the session (`END_STATES`).
 Not printed: the conversation (the user's input, Claude's text and thinking, the tool calls,
 their results and the checkers' verdicts). The course of the work is not printed either (the
 other states, the end of each turn, the honesty state). The clients show those."""
@@ -677,7 +678,7 @@ def activity(session: Session) -> Activity:
 class IdleSignal:
     """Decides when the session of an unattended run has nothing left to do.
 
-    Used for runs without `--interactive` and for runs whose stdin ended. The answer is read
+    Used for runs with `--batch` and for runs whose stdin ended. The answer is read
     from the session each time it is needed (`view`), not collected from the order of earlier
     events, so a message sent at any moment cannot make the run miss its end:
 
@@ -731,8 +732,8 @@ class IdleSignal:
         self._idle_since: float | None = None
         self._reported = False
         self.unfinished = False
-        """True once a bounded wait ended the run while a message was still queued; the run
-        then exits with a non-zero code."""
+        """True once `pickup_timeout_s` ended the run while a message was still queued; the run
+        then exits with a non-zero code. `background_timeout_s` does not set it."""
         self.turn_error = ""
         """What the agent reported as the error of the turn that ended last, on one line, e.g.
         that the model does not exist or that no login is there; "" if that turn ended without
@@ -1937,10 +1938,10 @@ async def _listen(
 async def _until_done(idle: IdleSignal, server: SessionServer, bus: Bus) -> None:
     """Wait until an unattended run is finished, or a client ends it.
 
-    A run without `--interactive` ends when Claude has nothing left to do. A client that is
-    attached at that moment keeps the session alive, because it may want to send the next
-    message: the run then ends when that client sends `shutdown`, or when the last client has
-    detached and the session is finished with what the clients sent.
+    A run with `--batch`, or one whose stdin ended, ends when Claude has nothing left to do. A
+    client that is attached at that moment keeps the session alive, because it may want to send
+    the next message: the run then ends when that client sends `shutdown`, or when the last
+    client has detached and the session is finished with what the clients sent.
 
     Args:
         idle: The idle signal of the session.

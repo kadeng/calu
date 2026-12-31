@@ -119,7 +119,8 @@ struct Parameter<'t> {
 struct Walk<'t> {
     /// The file's text.
     source: &'t str,
-    /// Beginnings of the lines with `#if`, `#else` and the like, whose branches are all read.
+    /// Beginnings of the lines with a directive (`#if`, `#else`, `#pragma` and the like) that were
+    /// blanked out for the parser.
     blanked: Vec<usize>,
     /// Facts found so far.
     f: Facts,
@@ -173,13 +174,14 @@ impl<'t> Walk<'t> {
         self.f.sites.last_mut().unwrap().scope = self.scope;
     }
 
-    /// Check whether branches of `#if` begin or end in a node.
+    /// Check whether a blanked line of a directive begins in a node, so that branches of `#if` may
+    /// begin or end there. Other directives such as `#pragma` count too.
     ///
     /// Args:
     /// - `node`: A list of parameters or arguments.
     ///
     /// Returns:
-    /// True if the list can be longer than each compiled version of it.
+    /// True if there is one. The list may then be longer than each compiled version of it.
     fn has_branches(&self, node: Node) -> bool {
         let next = self.blanked.partition_point(|at| *at < node.start_byte());
         self.blanked
@@ -1092,8 +1094,9 @@ impl<'t> Walk<'t> {
 
     /// Record an operator or a conversion between types.
     ///
-    /// The places that convert a value name neither the operator nor a type, so a conversion is
-    /// a contract of the language and has no list of uses.
+    /// Implicit and explicit conversions are both named `op_Implicit`. The places that convert a
+    /// value do not name the operator, and a cast is not recorded as a use of it. So a conversion
+    /// is a contract of the language and has no list of uses.
     ///
     /// Args:
     /// - `node`: The declaration.
@@ -1166,7 +1169,8 @@ impl<'t> Walk<'t> {
     /// Record a property, an indexer or an event.
     ///
     /// It is a unit if it runs code when it is read or written, or if another class can supply
-    /// it. A setter with code is a unit inside it. Every other property is a field.
+    /// it. A setter with code is a unit inside it, but that of an indexer is a part of the
+    /// indexer. Every other property is a field.
     ///
     /// Args:
     /// - `node`: The declaration.

@@ -840,7 +840,7 @@ async def test_reading_the_changeset_runs_no_program_the_repository_names(tmp_pa
     for command in ("git commit -m x", "git commit -am x"):
         await changeset(root, command)
         assert not marker.exists(), command
-    # Nothing in the repository was written by reading it.
+    # Reading left no lock file of the index behind.
     assert not list((root / ".git").glob("index.lock"))
 
 

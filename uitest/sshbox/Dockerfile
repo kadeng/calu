@@ -4,7 +4,8 @@
 #
 #   dev   uid 1000, the only login; sudo without a password (inside this container only)
 #
-# The image holds no key. `run.sh` installs the public key of a pair made for the tests into
+# The image holds no login key; the package openssh-server creates sshd's host keys in it.
+# `run.sh` installs the public key of a pair made for the tests into
 # /home/dev/.ssh/authorized_keys when it creates the container.
 FROM ubuntu:24.04
 

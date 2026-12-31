@@ -1434,9 +1434,9 @@ impl<'a> Visit<'a> for Collector<'_> {
     }
     /// Define a single `"class"` unit for an enum, register file-relative
     /// `<Enum>.<Variant>` aliases pointing back to the enum so variant paths and
-    /// constructors resolve on `impact(<Enum>)`, and extract any `#[serde(...)]`
-    /// callback paths from the enum, its variants, and variant fields via
-    /// `attributes::serde`.
+    /// constructors in expressions resolve on `impact(<Enum>)`, and extract any
+    /// `#[serde(...)]` callback paths from the enum, its variants, and variant
+    /// fields via `attributes::serde`. A variant path in a pattern records no site.
     ///
     /// Args:
     /// - `x`: Enum declaration, including all variants and fields.

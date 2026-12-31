@@ -1,10 +1,11 @@
 """The login of `calu web` in a real browser, guarded as the command guards it.
 
-The other browser tests run the application open (no login, any loopback name). These run it
-the way `calu web` does -- password, `calu.localhost`, the security headers -- because what they
-check is the browser's own behaviour: which server it sends the cookie to, whether the pages
+Most browser tests run the application open (no login, any loopback name). The tests of the login
+run it the way `calu web` does -- password, `calu.localhost`, the security headers -- because what
+they check is the browser's own behaviour: which server it sends the cookie to, whether the pages
 still work under the Content-Security-Policy, whether the key reaches the forms, the `fetch`
-calls and the live WebSocket.
+calls and the live WebSocket. The tests of a lost connection (the live page, the triage) run it
+open.
 """
 
 from pathlib import Path
@@ -21,8 +22,8 @@ from tests.browser.conftest import serve
 from tests.db.test_web import populate
 from tests.db.test_web_live import gone_quiet, running
 
-# The web interface is an optional extra, so a checkout synced without it skips these
-# tests instead of failing to collect them (`uv sync`, docs/TESTING.md).
+# An environment that lacks the web interface's packages skips these tests instead of failing
+# to collect them (`uv sync` installs them).
 WEB_EXTRA = "the web interface's packages are missing: uv sync"
 pytest.importorskip("starlette", reason=WEB_EXTRA)
 pytest.importorskip("jinja2", reason=WEB_EXTRA)

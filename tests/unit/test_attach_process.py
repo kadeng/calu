@@ -1,10 +1,9 @@
 """`calu attach` as a real process against a real session.
 
-The console's commands are covered in process (`tests/unit/test_attach.py`). The client an
-operator actually runs in tmux has never been driven as a process. This file covers the
-connection, the snapshot it prints on attaching, the loop that reads typed lines, the events
-arriving while it waits, and detaching at end of input. All of that lives in `attach()` and in
-`read_lines`, which a FakeClient cannot reach.
+The console's commands are covered in process (`tests/unit/test_attach.py`). This file starts the
+client as a child process with pipes. It covers the connection, the snapshot it prints on
+attaching, the loop that reads typed lines (`read_lines`), the events arriving while it waits,
+and detaching at end of input.
 """
 
 import os
@@ -53,7 +52,9 @@ async def _wait_until_connectable(address: str) -> None:
 async def _read_until(
     process: object, wanted: str, collected: list[str], errors: Path | None = None
 ) -> str:
-    """Read the process's stdout until a line contains `wanted`.
+    """Read the process's stdout until everything collected so far contains `wanted`.
+
+    Returns without reading if an earlier call already collected it.
 
     Args:
         process: The running `calu attach` process.

@@ -215,7 +215,8 @@ class ClaudeEngine:
             tell: Receives the progress.
 
         Returns:
-            The answer: Claude Code's result text, the model, the duration and the cost.
+            The answer: Claude Code's result text, the model, the duration, and the cost of the
+            session so far (Claude Code's running total, earlier answers included).
 
         Raises:
             QuestionFailed: If Claude Code reports an error (its message, e.g. that it is

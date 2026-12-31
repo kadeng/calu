@@ -182,7 +182,7 @@ export class ChatViewProvider {
   }
 
   /**
-   * Replace the whole state (used by tests) and send it to the frame.
+   * Replace the whole state and send it to the frame.
    *
    * @param state The new state.
    * @returns Nothing.

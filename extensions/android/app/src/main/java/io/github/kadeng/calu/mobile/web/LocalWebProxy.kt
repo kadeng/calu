@@ -25,7 +25,7 @@ import javax.net.ssl.X509TrustManager
 /** The only host name `calu web` answers to (`calu.web.app.WEB_HOST_NAME`). A web view resolves it to the phone itself. */
 const val WEB_HOST = "calu.localhost"
 
-/** Milliseconds a connection may take for its handshake and the head of its request. */
+/** Milliseconds a connection may stay silent during its handshake and the head of its request. */
 private const val HEAD_TIMEOUT_MS = 30_000
 
 /**
@@ -118,7 +118,10 @@ class LocalWebProxy(private val identity: WebIdentity, private val dial: () -> T
         threads.shutdown()
     }
 
-    /** Serve one connection of the web view to its end. A failure ends the connection and is not reported. */
+    /**
+     * Serve one connection of the web view to its end. If [dial] fails or `calu web` does not answer with
+     * HTTP, the web view gets a [failurePage]. Any other failure ends the connection and is not reported.
+     */
     private fun serve(browser: SSLSocket) {
         try {
             val requests: InputStream

@@ -18,6 +18,9 @@
  * "Session ended" (`sessionEnded`), until another session is attached. Its open cards take one
  * line each and are not counted as waiting.
  *
+ * The view described in this file (tool window, status bar widget, Start server, Retry, the
+ * greyed transcript) was that of the removed JetBrains plugin. The Android app does not have it.
+ *
  * Ported from `extensions/vscode/src/shared/serverLoss.ts`.
  */
 package io.github.kadeng.calu.logic
@@ -139,8 +142,7 @@ fun transcriptEnded(state: ViewState): Boolean = sessionEnded(isAttached(state),
 
 /**
  * Count the decisions the user can still make: the open escalations, none while the
- * transcript is of a session that ended (its cards cannot be decided). The status bar widget,
- * the tab chips and the activity line count these.
+ * transcript is of a session that ended (its cards cannot be decided).
  *
  * @param state The view state.
  * @return The number.
@@ -171,7 +173,7 @@ fun decisionsStatus(state: ViewState): String {
  *
  * @param retriedAt Local time ("14:02:11") of the last Retry that found no server, or `null`
  *   before the first.
- * @return One or two sentences.
+ * @return Two sentences, and a third with the time of the last Retry if `retriedAt` is given.
  */
 fun serverStoppedMessage(retriedAt: String?): String {
     val base = "The calu server stopped; the session ended with it. Start server opens a terminal that runs it."

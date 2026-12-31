@@ -6,8 +6,8 @@
 The editor shows what `presets` returns and holds no model name of its own, so a model that
 changes here changes in every editor. Every preset's model is one of the models the web
 settings form offers (`MODEL_OPTIONS`); `_check` fails at import time if that stops being true.
-The list holds small and medium-priced models only; of Mistral's models only the small one
-(project rule: never Mistral Medium or Large).
+The list holds small and medium-priced models only; of Mistral's models only Mistral Small
+and Mistral 5 Flash (project rule: never Mistral Medium or Large).
 """
 
 from dataclasses import asdict, dataclass

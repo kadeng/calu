@@ -10,6 +10,7 @@ The modules, from the process outwards:
 - `worker`: one `codalu serve` process and one request to it at a time.
 - `binary`: where the program is, and whether it speaks the protocol calu was built for.
 - `scope`: which files of a checkout codalu reads and reports on, and its import roots.
+- `oracle`: which type checkers codalu may ask, and where they find a project's code.
 - `service`: the worker of one checkout, shared by the sessions of a process. It restarts
   a worker that failed and never passes a failure off as an answer.
 - `views`: the two states of a checkout a session compares, the one judged last and the

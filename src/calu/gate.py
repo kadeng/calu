@@ -84,10 +84,11 @@ other mode the checkers of a command, an edit or a changeset get the state as a 
                                                    or still runs): DENY with the reason,
                                                    so that Claude can act on it
 
-In the mode "enforce", a command that writes code and runs it in the same line is denied
-whatever the state is (`WRITE_THEN_RUN`): the state is read before the command, and the
-code would run before any check has seen it. The command checker says so with
-`runs_what_it_writes`; no answer counts as "no".
+In the mode "enforce", a command that the checkers approve is denied if it writes code and
+runs it in the same line, whatever the state is (`WRITE_THEN_RUN`): the state is read before
+the command, and the code would run before any check has seen it. The command checker says so
+with `runs_what_it_writes`; no answer counts as "no". An ESCALATE of the checkers stays one,
+and an allow-listed command that passes without a checker is not asked about.
 
 Whether a step on the command route executes project code is the answer
 `executes_project_code` of the route's checkers (`_executes`):
@@ -1221,7 +1222,9 @@ class StepGate:
         is in use, or the honesty mode guards commits (`COMMIT_ENFORCING`) and the honesty
         state is not clean. Otherwise it goes to the command checkers like any line. For a
         plain `git commit` the changeset checkers run next to the command checkers, with the
-        commit's diff.
+        commit's diff. A line with a commit whose commands and paths are all on the allow lists
+        passes before any of this, without a changeset review, unless the honesty mode guards
+        commits and the state is not clean.
 
         A commit whose changeset calu could not read is not shown to a model: it is escalated,
         or denied with the advice to stage first where that makes it readable.
@@ -1846,8 +1849,8 @@ class StepGate:
 
         Returns:
             A DENY. Its reason names every open mark with its reason (the first 20). It says
-            how a mark is closed, and how to appeal while an appeal judge is set. When the
-            marks lie in more than one checkout, it also counts them per checkout
+            how a mark is closed, and how to appeal while appeals are on (`_appeal_offered`).
+            When the marks lie in more than one checkout, it also counts them per checkout
             (`_per_checkout`). It names the files the user saved, so that Claude does not undo
             the user's change. The reason is for Claude: each mark's reason is given as
             `told_reason` gives it.

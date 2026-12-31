@@ -386,7 +386,7 @@ def ensure_network() -> bool:
 
 
 def compose_env(port: int, owner_password: str) -> dict[str, str]:
-    """Return the variables the compose file reads.
+    """Return the variables the compose file reads, except `CALU_DB_DATA`, which `up` adds.
 
     Args:
         port: Host port on 127.0.0.1.

@@ -1,4 +1,5 @@
-"""The live view with several subagents, several open decisions and a set of questions."""
+"""The live view with several subagents, a decision and a question open together, a set of
+questions, and a reader who scrolled back."""
 
 from pathlib import Path
 

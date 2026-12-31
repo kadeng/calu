@@ -273,8 +273,8 @@ async def test_without_effective_auto_mode_pass_becomes_allow(tmp_path: Path):
 
 
 def test_the_hook_timeouts_match_what_each_hook_waits_for(tmp_path: Path):
-    """PreToolUse never waits for a human. The result review hooks may: an escalated result
-    is decided inside them (`REVIEW_HOOK_TIMEOUT_S`)."""
+    """PreToolUse never waits for a human's decision about the step. The result review hooks
+    may: an escalated result is decided inside them (`REVIEW_HOOK_TIMEOUT_S`)."""
     from calu.gate import CHECKER_DEADLINE_S
     from calu.harness.adapters.claude.sdk_runner import HOOK_TIMEOUT_S, REVIEW_HOOK_TIMEOUT_S
 
@@ -806,13 +806,13 @@ class RecordingReviews(AllowAll):
         self.reviewed: list[Any] = []
 
     async def review_subagent_result(self, result):
-        """Keep `result`; no note.
+        """Keep `result` and pass it.
 
         Args:
             result: The subagent result to review.
 
         Returns:
-            "" (no note).
+            PASS, without a note.
         """
         self.reviewed.append(result)
         return GateResult(Verdict.PASS)

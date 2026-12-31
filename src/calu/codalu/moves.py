@@ -110,8 +110,8 @@ class _Side:
 class Comparison:
     """An earlier and a later view of a checkout, compared name by name and unit by unit.
 
-    Everything is asked for once, so a comparison is for one round only. The caller holds the
-    ledger's lock.
+    It keeps the outlines, texts and base classes it has read, so a comparison is for one round
+    only. The caller holds the ledger's lock.
     """
 
     def __init__(

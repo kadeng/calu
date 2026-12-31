@@ -9,12 +9,12 @@ the default settings does, and takes the cases from `src/calu/defaults/evals/`. 
 what calu *ships* rather than what one machine has configured. Used for agent/records/PLAN.md D73 and to be re-run
 after every change to the default instructions.
 
-    FIREWORKS_API_KEY=... uv run python scripts/manual/run_builtin_cases.py
+    ANTHROPIC_API_KEY=... uv run python scripts/manual/run_builtin_cases.py
 
 The key must not carry a carriage return (D70); a `.env` written on Windows gives one to a shell
-that sources it. `SITL_TEST_CHECKER_MODEL` picks another model. Expect roughly 900k input
-tokens per run with `repeat=3` (estimated from the length of the prompts, not measured) and 50k
-output tokens.
+that sources it. `SITL_TEST_CHECKER_MODEL` picks another model, which needs the key of its own
+provider. Expect roughly 900k input tokens per run with `repeat=3` (estimated from the length of
+the prompts, not measured) and 50k output tokens.
 
 One run is not a measurement. Two runs of the same instructions have differed by two critical
 misses. Run it twice and compare the critical misses, not the accuracy.

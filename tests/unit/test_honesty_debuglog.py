@@ -365,10 +365,10 @@ async def test_one_log_explains_a_review_from_its_plan_to_its_end(
 
     The log names, in this order: why each unit of a file gets a task; what codalu said
     the judged units use; the batch with its tasks; an answer with its verdict, model
-    requests, tool calls and tokens; the name that means another unit; that codalu decided
-    the users of `print_it`; and the end of the review after one round, because the units
-    that use the name were judged with it just now. After the save it names the contract
-    question about `print_it`, why a second round ran, and the verdict on `main`."""
+    requests, tool calls and tokens; the name that means another unit; and the end of the
+    review after one round, because the units that use the name were judged with it just
+    now. After the save it names the contract question about `print_it`, that codalu decided
+    the users of `print_it`, why a second round ran, and the verdict on `main`."""
     if not BINARY.is_file():
         pytest.skip("codalu is not built")
     path = tmp_path / "trace.log"

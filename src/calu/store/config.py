@@ -207,7 +207,9 @@ class ConfigStore:
             UnknownProject: If a project name was given and no `projects` row has it.
         """
         async with self._db.exclusive() as conn:
-            # One lock for all five queries, so the settings cannot be read half-changed.
+            # One lock for all five queries, so no other task uses the connection in between.
+            # This is no transaction: a change committed between two queries can be read in
+            # part, and the next reload corrects that.
             project_id, policy = await self._project(conn)
             layers = await self._settings_layers(conn)
             checkers = await self._checker_definitions(conn)

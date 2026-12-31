@@ -15,7 +15,7 @@
 export interface PanelLimit {
   type: string;
   status: string;
-  /** Used share, 0..1; `null` if unknown. */
+  /** Used share: 1 is the whole limit, more than 1 is use beyond it; `null` if unknown. */
   utilization: number | null;
   resetsAt: string | null;
   /** When Claude Code reported the figure; `null` if unknown. */

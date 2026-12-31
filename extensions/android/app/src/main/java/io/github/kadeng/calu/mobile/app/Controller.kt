@@ -566,8 +566,8 @@ class Controller(
      * Open the chat with [session], which exists, or which the server is asked to [start].
      *
      * @param underPane True if the open chat pane has attached this session already: the pane stays,
-     *   and the server does not continue the session if it has ended. False closes an open pane and
-     *   opens the one of this session.
+     *   and the chat attaches with `automatic` of `SessionLink.attach`, which limits when an ended
+     *   session is continued. False closes an open pane and opens the one of this session.
      */
     private fun chatWith(session: SessionInfo, start: NewSession?, underPane: Boolean = false) {
         val open = opened?.takeIf { current.value.link is Link.Online } ?: return say("Not connected.")
@@ -1094,7 +1094,8 @@ class Controller(
     /**
      * Run a request of the user on the open connection and report its failure as a message.
      * Without an online connection it says "Not connected." instead. A connection that ends
-     * during the request reports nothing here; the coroutine that serves it reports that.
+     * while the answer is awaited reports nothing here; the coroutine that serves it reports that.
+     * A request that cannot be written any more is reported like any other failure.
      */
     private fun act(block: suspend (Herd) -> Unit) {
         val herd = opened?.herd?.takeIf { current.value.link is Link.Online } ?: return say("Not connected.")

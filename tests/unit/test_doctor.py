@@ -418,7 +418,7 @@ def test_a_key_that_is_set_but_refused_is_found_before_it_escalates_every_step()
     assert found["fireworks key"].ok and "not checked" in found["fireworks key"].detail
     assert "openai key" not in found, "a provider without a key is not asked at all"
 
-    # Each key went to its own provider and nowhere else.
+    # Anthropic, Mistral and SubQ each got their own key and neither of the other two.
     for host, headers in seen:
         carried = headers.get("x-api-key", "") + headers.get("authorization", "")
         if host == "api.anthropic.com":

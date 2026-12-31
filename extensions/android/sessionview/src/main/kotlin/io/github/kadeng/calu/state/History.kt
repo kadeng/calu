@@ -8,7 +8,8 @@
  *
  *     session.history {turns, steps}
  *        turns[]: index, prompt_uuid, user_inputs[], steps[] (tool, decision, summary), answer
- *        steps[]: the tool calls of the newest session of the conversation, with input and result
+ *        steps[]: the tool calls of the whole conversation, inherited ones included, with input
+ *                 and result; only the newest ones, up to the request's limit
  *
  *     historyEntries(history, covered) -> entries of the turns the replay does not cover
  *
@@ -19,13 +20,14 @@
  * The first recorded turn that has an input or a step among the replayed ones is the boundary
  * (the same rule as `SessionModel.load_history` of calu's terminal client). An input is found
  * by Claude Code's id of the prompt if the turn has one and the replay has ids at all, else by
- * its text. This differs from `history.ts`, which also accepts an equal text of another turn.
+ * its text.
  * Of the boundary turn only what the replay lacks is added: its inputs if none of them was
  * replayed, and its steps that were not replayed if no input was replayed.
  *
- * Nothing is invented: a step of an inherited turn has only the tool's name, the decision and
- * the checker's summary (`TurnRecord.steps`); thinking, streamed text between the steps, diffs
- * and durations are not recorded.
+ * Nothing is invented: a turn without any step in `history.steps` falls back to its own list
+ * (`TurnRecord.steps`), whose steps give an entry only the tool's name, the decision, the
+ * summary and whether a subagent made the call. Claude's texts and thinking between the steps
+ * (`texts` of the result) are not read here. Diffs and durations are not recorded.
  *
  * Port of `extensions/vscode/src/shared/history.ts`.
  */
@@ -210,7 +212,7 @@ fun historyEntries(raw: JsonElement?, covered: Covered): History {
         val index = turn.int("index") ?: continue
         val inputs = turn.strings("user_inputs")
         val uuid = text(turn, "prompt_uuid")
-        // The steps with input and result if this session recorded them, else the turn's own list.
+        // The steps with input and result if the result has any for this turn, else the turn's own list.
         val steps: List<JsonObject> = stored[index] ?: turn.arr("steps").mapNotNull { it.asObj() }
         // A prompt is recognised by Claude Code's id of it where both sides have ids. The text
         // decides only without ids: the same words in two turns ("continue") would otherwise

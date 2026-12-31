@@ -1,6 +1,7 @@
 """A scripted calu session for the extension's integration tests: no database, no Claude Code.
 
-Usage (from the repository root, as `.vscode-test.mjs` starts it):
+Usage (from the repository root; `extension.test.ts` starts it with the command that
+`prepare-test-workspace.mjs` wrote to test-config.json):
 
     uv run --frozen python extensions/vscode/test/integration/scripted_session.py WORKSPACE ENDPOINT
 
@@ -53,7 +54,9 @@ TURNS = [
 def settings(workspace: Path) -> ProjectSettings:
     """Build the settings of the scripted session, which has no database.
 
-    They are those a fresh `calu setup` stores, except for two fields of the configuration.
+    They resemble those of a fresh `calu setup`. The differences are the recommended rules,
+    which a setup does not add, a test model, the general token limits for every checker, and
+    two fields of the configuration.
 
     Args:
         workspace: The project directory (the rules are relative to it).

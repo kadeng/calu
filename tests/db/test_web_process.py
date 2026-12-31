@@ -3,8 +3,8 @@
 The pages are tested in process (`tests/db/test_web.py`) and in a browser
 (`tests/browser/`). What only a process can show is the command around them: the credential it
 asks for, the server it starts and the port it binds. The process must also refuse a
-non-loopback address, so that the herd overview is never served on the network before a login
-exists.
+non-loopback address: one password protects everything the interface can do, so calu keeps it
+off the network.
 """
 
 import json
@@ -255,7 +255,7 @@ async def test_calu_serve_with_web_runs_the_web_interface_as_its_child(
             named = {"Host": f"calu.localhost:{port}"}
             async with httpx.AsyncClient() as client:
                 with anyio.fail_after(START_TIMEOUT_S):
-                    while True:  # the address is printed just before the port is bound
+                    while True:  # the port is bound, but the child may not listen on it yet
                         try:
                             login = await client.post(
                                 f"http://127.0.0.1:{port}/_login",

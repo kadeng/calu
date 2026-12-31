@@ -515,7 +515,7 @@ async def test_the_read_commands_format_what_they_get(capsys):
 
 
 async def test_a_message_to_a_subagent_needs_both_an_id_and_a_text(capsys):
-    """`/to` is the one command with two arguments, and it injects rather than queues."""
+    """`/to` needs two arguments, and it injects rather than queues."""
     con, client = console()
     await con.line("/to agent-1 look at the failing test")
     assert client.sent == [

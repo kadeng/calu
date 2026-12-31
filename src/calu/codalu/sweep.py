@@ -26,8 +26,8 @@ The rules that keep it sound:
   say so (`defaults/checkers/system/site-sweep.md`).
 - **Nothing is dropped to make it fit.** A listing over `LISTING_CHARS` is split into
   several requests, each with the full head. A site whose lines cannot be shown is not
-  asked about. Past `SITES_LIMIT` sites nothing is asked. In all three cases the sites
-  stay.
+  asked about. Past `SITES_LIMIT` sites nothing is asked. In the last two cases the
+  sites stay.
 
 Everything the model reads of the project is quoted as data (`calu.markdown.fence`). The
 model has no tools. This module reads no file: the caller passes a function that gives the

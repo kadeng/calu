@@ -1,9 +1,9 @@
 """Check what a type checker adds to the answers of ``impact`` (``type_oracles``).
 
 The scenario ``python/type_oracle`` uses common member names on values Codalu can't type
-itself. Each test states the answer of every use, by the text the use passes, without and with
-the type checker. The confounders are as important as the uses it settles: a library protocol,
-a project class below ``dict``, a union that is known only in part.
+itself. The tests name a use by the text it passes, or else by its line. They state answers with
+the type checker, and a few without it. The confounders are as important as the uses it settles:
+a library protocol, a project class below ``dict``, a union that is known only in part.
 
 The tests need the ``ty`` program: the one ``TY`` names, else calu's own in the environment of
 the repository. Without it they are skipped. ``ty`` is started in a temporary copy.
@@ -69,7 +69,8 @@ class TypeOracle(unittest.TestCase):
             root: The checkout of the view; the scenario's copy by default.
 
         Returns:
-            Per use its answer, by the first text in quotes on its line, else by the line.
+            Per use its answer, by the first text in quotes that stands alone in parentheses on
+            its line, else by the line. Imports are left out.
         """
         asked = {"type_oracles": {"python": setup}} if setup else {}
         reply = self.worker.call(

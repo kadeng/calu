@@ -93,9 +93,9 @@ def test_a_unit_s_own_text_leaves_out_the_units_inside_it_and_names_them() -> No
 
 
 def test_a_unit_added_at_the_top_level_leaves_the_top_level_as_it_was() -> None:
-    """A function appended to the file, a class removed from it and a class renamed: the
-    top level's own text is the same each time, because its own lines are. A method
-    added to the class changes the class, which names its methods."""
+    """A function is appended to the file, or a class is renamed: the top level's own text is
+    the same each time, because its own lines are. A method added to the class changes the
+    class, which names its methods."""
     before = own_texts(SAMPLE, OUTLINE)
     added = SAMPLE + "\n\ndef extra():\n    return 1\n"
     with_extra = own_texts(added, [*OUTLINE, OutlineUnit("extra", 18, 19)])

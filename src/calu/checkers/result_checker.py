@@ -78,8 +78,9 @@ class ResultVerdict(StrEnum):
     """Outcome of the review of a task or a result.
 
     ACCEPT: nothing to remark. ANNOTATE: Claude gets a note with it. DENY: the task is
-    refused and Claude gets the note as the reason, so it can write the task again; for a
-    result, the report is kept from Claude. ESCALATE: the user decides how to proceed.
+    refused and Claude gets the note as the reason, so it can write the task again; a
+    handed-back report is kept from Claude; the final result of a Claude Code subagent still
+    reaches Claude, with the note that refuses it. ESCALATE: the user decides how to proceed.
     """
 
     ACCEPT = "ACCEPT"

@@ -117,7 +117,7 @@ class StatusbarSettings:
     every_seconds: int | None = None
     """Seconds between two updates; None when the interval is a count."""
     instructions: str = ""
-    """The user's own instructions; "" for the basic instruction alone."""
+    """The user's own instructions; "" for `DEFAULT_INSTRUCTIONS`."""
 
 
 _INTERVAL = re.compile(r"(\d+)([ms]?)", re.IGNORECASE)

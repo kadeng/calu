@@ -11,7 +11,7 @@ REFERENCE = Path(__file__).resolve().parents[2] / "docs" / "CONFIGURATION.md"
 
 
 def test_the_committed_reference_matches_the_configuration_model() -> None:
-    """Regenerate `docs/CONFIGURATION.md`; a difference means someone forgot to run it.
+    """Compare `docs/CONFIGURATION.md` with a fresh rendering; a difference means it is outdated.
 
     The fix is one command:
 

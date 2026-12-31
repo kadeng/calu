@@ -55,7 +55,7 @@ class Picked(Message):
 
 
 class Line(Static):
-    """One line of text: the status bar, the composer's header, the footer."""
+    """One line of text, such as the status bar (`StatusLine`)."""
 
     text = ""
     """The plain text of the line as last shown."""

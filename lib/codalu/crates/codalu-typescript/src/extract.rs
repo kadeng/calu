@@ -611,8 +611,9 @@ impl<'s> Collector<'s> {
     ///
     /// Returns:
     /// The last name of the callee (`it`, `then`; `each` for `it.each(rows)(...)`), or `call`
-    /// if it has none. When the call has a string among its arguments, a hash of the first one
-    /// follows, so that `it("adds", ...)` and `it("removes", ...)` have labels of their own.
+    /// if the callee is neither an identifier nor a plain `a.b` access. When the call has a
+    /// string among its arguments, a hash of the first one follows, so that `it("adds", ...)`
+    /// and `it("removes", ...)` have labels of their own.
     fn callback_label_of(&self, callee: &Expression, arguments: &[Argument]) -> String {
         let mut called = Self::unwrap_parens(callee);
         while let Expression::CallExpression(call) = called {
@@ -1181,7 +1182,8 @@ impl<'s> Collector<'s> {
     ///
     /// Returns:
     /// `MemberWrite::scope` and `MemberWrite::receiver`, or `None` for `this` outside every
-    /// class and for receivers that are not such a member chain (calls, dynamic keys).
+    /// class and for receivers that are not such a member chain (calls, dynamic keys) or have
+    /// a private field in it (`this.#box`).
     fn member_owner(&self, object: &Expression) -> Option<(String, String)> {
         let mut chain = vec![];
         let mut cur = object;
@@ -3615,8 +3617,9 @@ impl<'a> Visit<'a> for Collector<'_> {
     ///
     /// When the called member has the name of a collection method (`forEach`, `map`,
     /// `filter`, `find`, `some`, `every`, `flatMap`, `findIndex`, `findLast`), whatever
-    /// the receiver's type, an inline function as first argument gets its first
-    /// unannotated parameter bound to the receiver's element (`{receiver}#iter`).
+    /// the receiver's type, an inline function as first argument gets its first parameter
+    /// bound to the receiver's element (`{receiver}#iter`) if that parameter has no
+    /// annotation.
     ///
     /// Args:
     /// - `x`: Function or method call expression, including optional calls (`f?.()`).

@@ -115,6 +115,9 @@ async def run(argv: list[str]) -> int:
     `cli.main` calls `asyncio.run`, which refuses to start inside a running loop, so the whole
     command runs in a thread with a loop of its own.
 
+    Side effect: `cli.main` loads the tester's own env file (`~/.config/calu/.env`, with the
+    checker API keys) into `os.environ`. The variables stay there after the test.
+
     Args:
         argv: The arguments after the program name.
 

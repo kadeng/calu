@@ -449,7 +449,10 @@ class StoreAdmin:
             None with a database login or a stored `user` credential; `unavailable` if that
             was given; `calu.logins.old_logins` for a store that holds only the logins of
             before D265; `NO_CREDENTIAL` without the credential; or the store's own message
-            if its file cannot be read.
+            if its file is damaged or has an unknown format.
+
+        Raises:
+            OSError: If the store's file exists but cannot be read.
         """
         if self.database is not None:
             return None
@@ -483,8 +486,11 @@ class StoreAdmin:
         """Tell whether the user login needs the user password.
 
         Returns:
-            True if it is; False without a password, without the credential or when the
-            store cannot be read.
+            True if it does; False without a password, without the credential or when the
+            store's file is damaged or has an unknown format.
+
+        Raises:
+            OSError: If the store's file exists but cannot be read.
         """
         self._complete()
         if self.database is not None:

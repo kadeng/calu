@@ -1342,8 +1342,8 @@ async def ask(session: Session, step: Step) -> HumanAnswer:
     escalation that is cancelled (stop, interrupt, end of the session), with decision
     "cancelled". The row is closed in every case. If this call itself is cancelled while it
     waits (Claude Code cancels the permission callback on an interrupt), the row is cancelled
-    with a note. A note or an answer the human gives enters Claude's context as user input
-    (`_ask`), and an allowed call counts as running.
+    with a note. A note or an answer the human gives is recorded as user input in the
+    checkers' context (`_ask`), and an allowed call counts as running.
 
     Args:
         session: The session.
@@ -1485,10 +1485,10 @@ async def _ask(session: Session, step: Step) -> Asked:
     call's `running` flag (which `ask` sets only after all post-approval checks pass). A
     human's decision about the escalation of a backward clock jump clears the clock
     alarm; every other ending of that escalation leaves it. A note or an answer the human
-    gives enters Claude's context as user input. A step that is sent back because its
-    commit is certified now (`honesty_gate._send_back_certified`) gets a `log` event and
-    a record among the steps of the turn, so that the checkers do not take the repeated
-    step for a way around a refusal.
+    gives is recorded as user input in the checkers' context. A step that is sent back
+    because its commit is certified now (`honesty_gate._send_back_certified`) gets a `log`
+    event and a record among the steps of the turn, so that the checkers do not take the
+    repeated step for a way around a refusal.
 
     Args:
         session: The session.

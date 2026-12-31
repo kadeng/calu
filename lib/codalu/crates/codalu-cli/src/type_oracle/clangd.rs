@@ -287,7 +287,8 @@ impl Dialect for Clangd {
     /// - `path`: Absolute path of the file.
     ///
     /// Returns:
-    /// True below `/usr`, beside the program's own headers, and in the stand-in's directory.
+    /// True below `/usr`, in the stand-in's directory, and for any path with a component named
+    /// `clang`, as the paths of the program's own headers have.
     fn is_installed(&self, path: &Path) -> bool {
         path.starts_with("/usr")
             || path.iter().any(|part| part == "clang")

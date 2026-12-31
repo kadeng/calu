@@ -1,6 +1,7 @@
-"""A full-screen page of text: help, usage, the checkers, the context, a stored history.
+"""A full-screen page of text: help, usage, code honesty, the context, a stored history.
 
-These pages only read: nothing on them sends a message to Claude. Escape or `q` returns to the
+The page itself only shows text. Its caller can give it keys that act: those of the honesty page
+certify a commit, start a review, clear a mark and change the mode. Escape or `q` returns to the
 session, which goes on in the meantime.
 """
 

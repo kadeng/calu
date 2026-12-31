@@ -813,7 +813,7 @@ async def test_a_server_starts_sessions_only_in_its_projects_directory(db_url: s
 
 
 async def test_requests_go_to_the_server_that_serves_their_directory(db_url: str, tmp_path: Path):
-    """D243, migration 0039: which of two servers of one user claims a request."""
+    """D243: which of two servers of one user claims a request."""
     from calu import servers
 
     session_url = await prepare(db_url, tmp_path)
@@ -869,7 +869,7 @@ async def _dead_pid() -> int:
 async def test_a_dead_servers_directory_goes_to_another_server_once_it_is_stale_or_gone(
     db_url: str, tmp_path: Path
 ):
-    """D244, migration 0040: server A died without ending its row; B takes its requests."""
+    """D244: server A died without ending its row; B takes its requests."""
     from calu import servers
 
     session_url = await prepare(db_url, tmp_path)
@@ -1007,7 +1007,10 @@ async def test_a_server_beats_and_records_itself_again_after_its_row_was_ended(
 async def test_one_server_hosts_sessions_of_all_supported_harnesses(
     db_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One `calu serve` process starts claude, antigravity, and pydantic_ai sessions per request.
+    """One server starts claude, antigravity, and pydantic_ai sessions per request.
+
+    The server runs in the test's process. The harness registry is patched: each name gives the
+    scripted fake agent under that name, so no real coding agent starts.
 
     Tests direct `session_requests.file`, `relay_start` (migration 0016), refusal of unknown
     harness names and of harnesses that are not enabled, and distinct `sessions.harness` rows

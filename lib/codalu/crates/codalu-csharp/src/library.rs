@@ -113,8 +113,9 @@ pub fn function_type(name: &str, count: usize) -> Option<String> {
 /// - `ty`: Type name, with or without its namespace and type arguments.
 ///
 /// Returns:
-/// True for the types with a keyword of their own except `object`, for the structs that code
-/// uses often, for arrays, tuples and `Type`.
+/// True for the types with a keyword of their own except `object`, for the structs, sealed classes
+/// and static classes that code uses often (`Guid`, `StringBuilder`, `Math`), for arrays, tuples
+/// and `Type`. The .NET names `SByte` and `UInt16` are not listed.
 pub fn is_final(ty: &str) -> bool {
     let name = ty.split('[').next().unwrap_or(ty);
     let name = name.strip_prefix("System.").unwrap_or(name);
@@ -175,7 +176,8 @@ pub fn is_final(ty: &str) -> bool {
 /// - `ty`: Type name as written.
 ///
 /// Returns:
-/// True for the numbers, `bool`, `char` and the structs that [`is_final`] lists.
+/// True for the numbers, `bool`, `char` and the structs that [`is_final`] lists, except
+/// `Nullable`.
 pub fn is_value_type(ty: &str) -> bool {
     let name = ty.strip_prefix("System.").unwrap_or(ty);
     let is_other = matches!(
@@ -223,7 +225,8 @@ pub fn is_platform_type(ty: &str) -> bool {
 /// - `name`: Bare type name.
 ///
 /// Returns:
-/// `System`, or `None` for a type that is not listed, and for those that [`is_final`] knows.
+/// `System`, or `None` for a type that is not listed. Of the types that [`is_final`] knows, only
+/// `Nullable` is listed.
 pub fn implicit_package(name: &str) -> Option<&'static str> {
     let known = matches!(
         name,

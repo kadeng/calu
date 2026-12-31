@@ -409,7 +409,9 @@ class AntigravityRunner:
 
         Side effects: sets `session_id`, and the models and thinking levels of
         `capabilities`; sets the model and the thinking level of the configuration, with a
-        warning to the clients if `agy` refuses one.
+        warning to the clients if `agy` refuses one. Notes in `calu-rules` below calu's directory
+        for `agy` which project rules the conversation got (`rules.remember`), also with a
+        scripted `command`.
 
         Args:
             resume_id: Conversation to resume or fork, or None for a new one.

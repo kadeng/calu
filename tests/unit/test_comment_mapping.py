@@ -83,7 +83,7 @@ def test_a_replaced_block_maps_to_its_whole_counterpart() -> None:
 
 
 def test_a_selection_past_the_end_lands_at_the_end_of_the_other_side() -> None:
-    """A front end may select the last, empty line; that must not raise."""
+    """Lines appended after the other side's last line get an empty excerpt behind that line."""
     before, after = map_selection("a\nb\n", "a\nb\nc\nd\n", "after", 3, 4)
     assert after.text == "c\nd"
     assert before.text == ""

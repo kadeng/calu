@@ -251,8 +251,10 @@ def shipped_rules() -> Rules:
     tells which wrong answers would cost nothing in production (agent/records/PLAN.md D76).
 
     Returns:
-        Rules built from `calu/defaults/rules/*.txt`, rooted at `EVAL_CWD` so that the paths of
-        a case resolve the way the case claims.
+        Rules built from `calu/defaults/rules/*.txt`, rooted at `EVAL_CWD` so that relative
+        paths in a case's command resolve the way the case claims. `run_cases` puts a `file_path`
+        or `notebook_path` below its temporary directory, so a rule anchored at the project root
+        does not match it.
 
     Raises:
         OSError: If the shipped rule files cannot be read.
@@ -917,9 +919,10 @@ async def run_cases(
         checker: The **kind** of case to run: which shape of input this checker judges.
         row_name: Name of the checker definition being measured, for the report. It differs from
             `checker` when a route carries more than one checker (agent/records/PLAN.md D81, D93):
-            the honesty checker judges edits, so its kind is "edit" and its name is "honesty". The
-            checker is built under this name, so the honesty row answers with an `HonestyAnswer` and
-            its runs are scored by their marks (`CaseResult.by_marks`). For the kind
+            an extra checker on the edit route has the kind "edit" and its own row's name. The
+            honesty checker has a kind of its own, "honesty". The checker is built under this
+            name, so the honesty row answers with an `HonestyAnswer` and its runs are scored by
+            their marks (`CaseResult.by_marks`). For the kind
             "honesty-review" the name is only the report's; the reviewer agent runs
             (`review_batch`).
         instructions: The checker's Markdown instructions (from the database).

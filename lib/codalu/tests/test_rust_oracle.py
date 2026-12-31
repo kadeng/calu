@@ -50,7 +50,7 @@ class RustRules(RustOracleTest):
 
     @classmethod
     def setUpClass(cls):
-        """Open the scenario and announce the program, which starts it."""
+        """Open the scenario. The first question that names the program starts it."""
         super().setUpClass()
         cls.begin(cls)
         cls.setup = {"kind": "rust_analyzer", "program": str(ANALYZER)}

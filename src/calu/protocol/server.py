@@ -33,8 +33,8 @@ Error codes (JSON-RPC 2.0): -32700 parse error, -32600 invalid request, -32601 u
 -32602 invalid params, -32000 request failed (`SessionError`, `ValueError`), -32603 internal,
 and -32001 not authenticated (no valid `initialize` yet, or the token was revoked since).
 
-The server closes a connection itself in two cases, each with its own WebSocket close code
-(`calu.protocol.messages`):
+The server closes an authenticated client's connection for two reasons that have a WebSocket
+close code of their own (`calu.protocol.messages`):
 
     CLOSE_TOKEN_REVOKED (4001)  the client's token was revoked, or it was minted for a
                                 session that has ended. The token is refused from now on,
@@ -42,6 +42,10 @@ The server closes a connection itself in two cases, each with its own WebSocket 
     CLOSE_FELL_BEHIND (4002)    the client's event queue overflowed (`calu.bus`). The client
                                 connects again and subscribes after the last sequence number
                                 it received.
+
+It also closes a connection that sends no valid `initialize` in time (`CLOSE_POLICY`) or too
+large a message while it is not authenticated (`CLOSE_TOO_BIG`), and the connection whose
+`shutdown` request it has answered.
 
 A token revocation (agent/records/PLAN.md D30) also reaches open connections. A token is checked
 against the database at `initialize`, again before every request that is not in
@@ -752,7 +756,7 @@ class SessionServer:
         self._revoked[sha] = why
 
     def recorded(self, sha: str | None) -> str | None:
-        """Return a token hash if the last `observe` confirmed it for the current session row.
+        """Return a token hash if the database has called it valid for the current session row.
 
         No database call is made here.
 
@@ -765,8 +769,9 @@ class SessionServer:
             sha: SHA-256 of a client's token, or None.
 
         Returns:
-            `sha` if the last `observe` confirmed it for the store's current session row, else
-            None; always None before the first `session.start`, when there is no row.
+            `sha` if a check has confirmed it for the store's current session row, also when a
+            later check did not; else None. Always None before the first `session.start`, when
+            there is no row.
         """
         row = self.session.store.session_id
         if sha is None or row is None or self._confirmed.get(sha) != row:

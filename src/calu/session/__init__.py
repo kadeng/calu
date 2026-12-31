@@ -97,8 +97,9 @@ honesty state (`Session.honesty`) and keeps it up to date:
 
 While an escalation of the session is open or being opened, the gate approves no tool call that
 needs a check (`EscalationDesk.hold`), so that no other agent of the session gets a step approved
-while a human decides. An escalation counts from the moment the gate's verdict for its step is
-ASK (`EscalationDesk.expect_ask`), not only once its row exists. The gate looks three times:
+while a human decides. A question of the agent holds nothing. Any other escalation counts from
+the moment the gate's verdict for its step is ASK (`EscalationDesk.expect_ask`), not only once
+its row exists. The gate looks three times:
 
     another call reaches the gate ── no check needed (read tools, tool policy) ──► answered
             │ needs a check

@@ -3,6 +3,9 @@
 `uitest/rootbox/fakecalu.py` is calu's command line with fake checker models; with
 `FAKECALU_AGENTS=real` the agent is calu's real adapter. The tests make a user of their own
 with a home directory and a login profile, and remove it afterwards.
+
+The last test runs no session: it reads the tool definitions of the user's Claude Code, which a
+stand-in plays.
 """
 
 import json
@@ -74,7 +77,8 @@ SECRETS = {
     "PGPASSWORD": "db-secret",
     "SOME_ROOT_VARIABLE": "root-only",
 }
-"""Variables of root's environment that the agent must not get."""
+"""Variables of root's environment that the agent must not get. Claude Code alone keeps
+`ANTHROPIC_API_KEY`."""
 
 
 @pytest.fixture
@@ -286,7 +290,7 @@ async def test_antigravity_runs_as_the_user_while_calu_is_root(
     db_url: str, user: pwd.struct_passwd, tmp_path: Path
 ) -> None:
     """Every start of `agy` is the user's, with the user's login and no secret of root's; its
-    hook command reaches calu, which refuses one of its two calls.
+    hook command reaches calu, which refuses one of its three calls.
 
     Side effects (root box only): those of the fixture and of `prepare`.
     """
@@ -353,7 +357,8 @@ def test_the_tools_of_the_users_claude_code_are_read_while_calu_is_root(
     user: pwd.struct_passwd,
 ) -> None:
     """The second Claude Code runs as the user, can read the settings file calu wrote for it, and
-    gets no secret of root's. Its private file is gone afterwards.
+    gets none of root's secrets except `ANTHROPIC_API_KEY`, which a session's Claude Code keeps
+    as well. Its private file is gone afterwards.
 
     Side effects (root box only): those of the fixture.
     """

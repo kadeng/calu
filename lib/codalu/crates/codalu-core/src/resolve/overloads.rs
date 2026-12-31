@@ -9,11 +9,12 @@
 //! | `1` | `long` | [`Fit::Cost`]: possible, and `int` is nearer |
 //! | a value of unknown type | anything | [`Fit::Open`] |
 //!
-//! An overload is out if one argument never fits, or if another overload is nearer in every
-//! argument. Before that, a Java compiler tries three rounds: first without putting numbers into
-//! objects, then with that, and only then the methods that take any number of arguments. The
-//! costs are far enough apart to tell the rounds. C# has one round. There a method of the class
-//! itself comes before every one of a base class, and an overriding one counts as the base's.
+//! An overload is out if one argument never fits, or if another overload is at least as near in
+//! every argument and nearer in one. Before that, a Java compiler tries three rounds: first
+//! without putting numbers into objects, then with that, and only then the methods that take any
+//! number of arguments. The costs are far enough apart to tell the rounds. C# has one round.
+//! There a method of the class itself comes before every one of a base class, and an overriding
+//! one counts as the base's.
 //!
 //! All this needs types that are known for certain. Everything else stays in.
 
@@ -50,7 +51,7 @@ enum Fit {
     Never,
 }
 
-/// Find the primitive type of a box, and the other way round.
+/// Find the primitive type that a type name stands for, as itself or as its box.
 ///
 /// Args:
 /// - `ty`: Bare type name.
@@ -619,7 +620,9 @@ impl View {
     ///
     /// Returns:
     /// True only for a Java or C# call with an argument that the overload does not take, or for
-    /// which another overload of the class is nearer in every argument.
+    /// which the compiler takes another overload first. In Java that is one of an earlier round,
+    /// or one of the same round that is at least as near in every argument and nearer in one. In
+    /// C# `Match::is_nearer` decides.
     pub(super) fn is_other_overload(&self, f: &File, s: &Site, declared: &str, on: &str) -> bool {
         let is_csharp = f.language == Language::CSharp;
         if !is_csharp && f.language != Language::Java || s.args.is_empty() {
@@ -756,8 +759,8 @@ impl View {
 mod tests {
     use super::*;
 
-    /// Numbers convert upwards only, boxes to nothing but their own number, and nothing becomes
-    /// a string.
+    /// Numbers convert upwards only, also out of a box. A number goes into no box but its own,
+    /// and nothing becomes a string.
     #[test]
     fn primitive_values_fit_as_in_java() {
         assert_eq!(fit_primitive("int", false, "int"), Fit::Cost(0));

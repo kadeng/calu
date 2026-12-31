@@ -31,7 +31,7 @@ begun do not wait for it.
 Give it a clone, not the checkout you work in: it builds sessions on the directory with
 the tests' helper, which is written for throwaway repositories. The model is named as a
 session names its checkers' model, with its key in the environment. The contract shown
-as "now" is the unit's first line and doc line with one made-up sentence added.
+as "now" is the unit's signature, without its doc comment, with one made-up sentence added.
 
 One run is not a measurement of a model. On 2026-12-18 the search's own number of units
 moved from 336 to 413 between two runs of the same 40 units. Run it twice and compare
@@ -149,7 +149,7 @@ def sample(root: Path, folder: str, count: int, named: list[str]) -> list[Contra
     Returns:
         A contract change per drawn unit: a function or method that is not inside another
         function and whose name does not start with two underscores. Its contract before is its
-        signature with the doc comment, and its contract now has `ADDED` appended.
+        signature without the doc comment, and its contract now has `ADDED` appended.
     """
     listed = subprocess.run(
         ["git", "ls-files", folder], cwd=root, capture_output=True, text=True, check=True

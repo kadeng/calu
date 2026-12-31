@@ -133,7 +133,10 @@ export interface SessionsUi {
   progress<T>(title: string, work: () => Promise<T>): Promise<T>;
 }
 
-/** Session commands (see the module comment). Create one per window or browser tab. */
+/**
+ * Session commands (see the module comment). Create one per chat: one for each root folder of a
+ * VSCode window, one for a browser tab.
+ */
 export class Sessions {
   /** Id of the attached session, or null. */
   attachedId: string | null = null;
@@ -254,7 +257,7 @@ export class Sessions {
    * Take a stored conversation up again in a new session in the workspace. A session of this
    * server that runs in the workspace stops then (`serve.one_session_per_directory`).
    *
-   * @param conversationId Claude Code's id of the conversation.
+   * @param conversationId The coding agent's id of the conversation.
    * @returns True if the session started and is attached; failures are shown to the user.
    */
   resumeConversation(conversationId: string): Promise<boolean> {
@@ -302,7 +305,7 @@ export class Sessions {
    * workspace, also the one it was cut from, stops when the new one starts, unless
    * `serve.one_session_per_directory` is off.
    *
-   * @param conversationId Claude Code's id of the conversation.
+   * @param conversationId The coding agent's id of the conversation.
    * @param turn Number of the first turn the new session does not keep (at least 2).
    * @param rewind True for "Rewind" (the session is named "rewind of <name>"), false for
    *   "Fork from here" ("fork of <name>"); `<name>` is the attached session's.
@@ -332,7 +335,7 @@ export class Sessions {
    * it is. A session of this server that runs in the workspace stops then
    * (`serve.one_session_per_directory`).
    *
-   * @param conversationId Claude Code's id of the conversation.
+   * @param conversationId The coding agent's id of the conversation.
    * @returns True if the session started and is attached; failures are shown to the user.
    */
   forkConversation(conversationId: string): Promise<boolean> {
@@ -517,7 +520,8 @@ export class Sessions {
   }
 
   /**
-   * Record that no session is attached any more (after a detach, a lost link or a bridge exit).
+   * Record that no session is attached any more and tell the chat view (`ui.detached`). `detach`
+   * uses it; after a lost link or a bridge exit, `ChatHost` sets `attachedId` itself.
    *
    * @returns Nothing.
    */
@@ -631,8 +635,8 @@ export class Sessions {
 
   /**
    * Ask where to cut a stored conversation of the workspace, then start a fork of it, named
-   * "fork of <folder>" after the workspace folder: `ide.sessions` gives no name for a stored
-   * conversation, and a session without a name is shown by its folder.
+   * "fork of <folder>" after the workspace folder. The name that `ide.sessions` may give for
+   * the conversation (`StoredConversation.name`) is not used.
    *
    * @param conversationId The conversation to fork.
    * @returns A promise that resolves when the fork started, failed or was cancelled.

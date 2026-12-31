@@ -169,7 +169,9 @@ class CallersView:
             tell whether the place uses the unit), `callees` and `unresolved` (expressions of
             the unit that codalu resolved to nothing in the project), each at most
             `MAX_PLACES` long, and `notes`: sentences that say where the answer is incomplete.
-            Every path is absolute. `_place`, `_callees` have the entries' shapes.
+            Every path is absolute. `_place`, `_callees` have the entries' shapes. An unclear
+            place in another programming language is left out, without a note, unless codalu
+            models a binding between the two languages.
 
         Raises:
             RpcError: `INVALID_PARAMS`; `CODALU_FAILED` with the reason.
@@ -335,7 +337,8 @@ async def _place(root: Path, site: Site, lines: _Lines) -> dict[str, Any]:
         `path`, `line`, `column` (0-based), `unit` (the unit the place stands in; "" for a
         file's top level), `kind` (codalu's word, such as "call" or "construct"), `text` (the
         line), and `reason`: codalu's reason why it is unclear whether the place reaches the
-        unit; "" for a place that does reach it.
+        unit, or through which other declaration it does; "" for a place that reaches the
+        unit directly.
     """
     return {
         "path": str(root / site.path),

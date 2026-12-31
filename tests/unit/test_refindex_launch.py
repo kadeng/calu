@@ -1,4 +1,9 @@
-"""How calu starts a language server (`calu.refindex.launch`)."""
+"""How calu starts a helper program that reads the project (`calu.refindex.launch`).
+
+A session starts codalu this way, and no language server at present. The tests also cover two
+parts kept for language servers: which process the client names to a server
+(`calu.refindex.lsp`), and which server a file's language has (`calu.refindex.servers`).
+"""
 
 import os
 import shutil

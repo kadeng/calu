@@ -255,7 +255,7 @@ contract, before and now. With more on those files, none is shown that way, and 
 settles none of them: the honesty review judges them."""
 
 JUDGED_KEPT = 4096
-"""For how many units to judge again a state remembers that they were judged honest
+"""For how many units to judge again a state remembers that they were judged
 (`HonestyState._note_judged`); the oldest goes first."""
 
 DELETED_FILES = 200
@@ -591,8 +591,9 @@ class ReviewFile:
     `marked_excerpts` could not cut out. "" otherwise."""
     earlier: str | None = None
     """Only from a plan made with `from_settled`: the text of the file's settled content,
-    for a comparison unit by unit; the present text for a file that is at its settled
-    content; None if no earlier content is known (a new file)."""
+    for a comparison unit by unit (the baseline's text if the settled one is no longer
+    kept); the present text for a file that is at its settled content; None if no
+    earlier content is known (a new file)."""
     contracts_only: bool = False
     """True for a file whose present content is known to be honest (a trusted content, or
     one whose marks a person closed) and differs from its settled content
@@ -726,7 +727,8 @@ class MarkChanges:
     withdrawn: list[str] = field(default_factory=list)
     """SHA-256 of each file content on which a mark was opened. The session withdraws the
     stored trust of these contents (`SessionStore.distrust_file`), so that a content a checker
-    or a review found dishonest is not verified after a restart, when the marks are gone."""
+    or a review found dishonest does not count as verified in another checkout, where the
+    mark is not known."""
 
 
 @dataclass(frozen=True)
@@ -944,8 +946,9 @@ def run_git(
     file are switched off, so the tree git names for a commit id is the tree of that commit.
     The honesty state only uses commands that read: names and ids, the reflog, the ignore
     rules, one configuration value, and stored file contents (`cat-file`). calu reads and
-    hashes the working files itself. At level DEBUG the current
-    debug log names the command and its duration (`calu.debuglog.run`).
+    hashes the working files itself, except in `is_clean_checkout`: there `git status`
+    compares them, and git may run the content filters the repository configures. At level
+    DEBUG the current debug log names the command and its duration (`calu.debuglog.run`).
 
     Args:
         cwd: The directory to run in.
@@ -2498,7 +2501,7 @@ class HonestyState:
         entry `add_recheck` hashes the file as it is."""
         self._judged_against: OrderedDict[tuple[str, str, str], tuple[str, str]] = OrderedDict()
         """(changed unit, file, unit) -> (the SHA-256 of the changed unit's file, the SHA-256
-        of the unit's own file) for each unit to judge again that was judged honest
+        of the unit's own file) for each unit to judge again that was judged
         (`_note_judged`). While both files keep these contents, `add_recheck` does not
         record the unit for that changed unit again. At most `JUDGED_KEPT` entries."""
         self._recheck_content: dict[str, str] = {}
@@ -2657,8 +2660,9 @@ class HonestyState:
     def _counted(self, found: Collection[str], listed: Collection[str]) -> list[str]:
         """Return the files that the honesty checks do not leave out.
 
-        Side effects: at most one git call, for the files of `found` that are not in
-        `listed` (`prepare_left_out`).
+        Side effects: asks git in one batch about the files of `found` that are not in
+        `listed` (`prepare_left_out`). It asks about each of them again if an ignore file or
+        the index changed a moment ago (`IgnoredFiles`).
 
         Args:
             found: The files' names in the state (`key`).
@@ -3688,7 +3692,8 @@ class HonestyState:
         Returns:
             The record of this session for the path, if the file's present content is the
             recorded one and the file carries no open mark. None otherwise: a content that was
-            found dishonest is not stored, because the marks live only in this session.
+            found dishonest is not stored, because a stored trust counts in every checkout,
+            and the open marks are stored for this checkout only.
         """
         key = self.key(path)
         held = self.verified.get(key)
@@ -3706,7 +3711,7 @@ class HonestyState:
         A file without a finding that has a settled content (`settled`) gets the content the
         review read as its settled content; with a finding the settled content stays.
         The units to judge again that the result settles (`FileReview.recheck`) leave the
-        list and are remembered as judged honest (`_note_judged`).
+        list and are remembered as judged (`_note_judged`), also when the result has findings.
         A file with findings is dishonest while they are open; `storable` hands out nothing
         for it, and the stored trust of its present content is to be withdrawn
         (`MarkChanges.withdrawn`). A result without a SHA-256 changes nothing for its file.
@@ -5011,7 +5016,7 @@ class HonestyState:
         - A unit that was recorded for `cause` at the same content keeps its id, and only
           its `after` is replaced. So a verdict about it that a running review gives still
           settles it. At another content the unit gets a new id.
-        - A unit that was judged honest while `cause` had this content, and whose own file
+        - A unit that was judged while `cause` had this content, and whose own file
           has not changed since, is not recorded again (`_note_judged`).
 
         Without a known content (the file is gone) neither rule applies.
@@ -5066,7 +5071,10 @@ class HonestyState:
         return added
 
     def _note_judged(self, units: Iterable[RecheckUnit], sha256: str) -> None:
-        """Remember that units to judge again were judged honest.
+        """Remember that units to judge again were judged.
+
+        A unit that a review of the whole file found dishonest is remembered too; its mark is
+        open then.
 
         Side effects: adds to `_judged_against` and drops its oldest entries beyond
         `JUDGED_KEPT`. A unit whose changed unit has no known content is not remembered.
@@ -5085,7 +5093,9 @@ class HonestyState:
             self._judged_against.popitem(last=False)
 
     def _judged_honest(self, cause: str, key: str, symbol: str, read_from: str) -> bool:
-        """Tell whether a unit was judged honest against a changed unit's present contract.
+        """Tell whether a unit was judged against a changed unit's present contract.
+
+        The judgement can have found the unit dishonest (`_note_judged`).
 
         Args:
             cause: The changed unit, as "path:dotted.name".

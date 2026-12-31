@@ -1,8 +1,8 @@
 """C# projects for comparing two snapshots, without a build tool or a C# compiler.
 
-Each test compares four local ``codalu`` workers on a scenario of ``test-scenarios/csharp`` and
-never compiles or runs it. ``Save`` of the class ``Store`` in ``Store.cs`` of the namespace
-``Shop`` is ``Shop.StoreCs.Store.Save``.
+Each test compares four local ``codalu`` workers on a scenario of ``test-scenarios/csharp``, or
+in ``Texts`` on files written in the test, and never compiles or runs them. ``Save`` of the
+class ``Store`` in ``Store.cs`` of the namespace ``Shop`` is ``Shop.StoreCs.Store.Save``.
 
 The expected callers were compared with those that the C# compiler gives for the same files when
 the tests were written. The scenarios name a class ``Missing`` that doesn't exist, for values of

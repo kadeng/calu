@@ -10,7 +10,9 @@ manages one ``codalu serve`` subprocess over newline-delimited JSON-RPC 2.0:
 - If the worker dies or times out, discard its handles, start a new ``Worker``,
   reopen the checkout, and reconstruct any earlier contents via overlays. Never
   treat a worker failure as "zero callers found" (see ``Worker.call_or_gap``).
-- The worker reads configured source and dependency trees and writes no files.
+- The worker reads configured source and dependency trees and writes nothing into
+  them. With ``type_oracles`` in a request it also starts the named type checkers.
+  It and they can then write files to the user's cache and temporary directories.
 
 This module also provides ``conflict_unit`` (attributing a broken protocol or
 inheritance obligation to a single changed unit) and an optional trace-checking
@@ -262,8 +264,10 @@ def observations(root, view, source_roots=()):
     to ``None`` on exit. External frames are skipped when finding the nearest
     project caller. Calls made while loading a module (decorators, defaults,
     class-body expressions) are attributed to the enclosing module or function,
-    and lambdas/comprehensions are attributed to their lexical owner while
-    preserving the call line inside the expression. When encountering frames
+    and lambdas/comprehensions inside a function or class are attributed to their
+    lexical owner while preserving the call line inside the expression. Frames of
+    module-level ones are skipped like external frames, so their calls are recorded
+    at the nearest project caller further up the stack. When encountering frames
     named ``__annotate__``, this helper reads and parses the source file with
     ``ast.parse`` to distinguish Python 3.14+ (PEP 649) compiler-generated
     frames from user-written ``def __annotate__`` definitions. No runtime
@@ -352,8 +356,9 @@ def observations(root, view, source_roots=()):
             code: Python code object entering a call or on the calling stack.
             filename: The source path stored on ``code``.
             qualname: The qualified name stored on ``code``.
-            caller: Include module code and give anonymous expressions their
-                lexical owner even when that function has already returned.
+            caller: Include module code and give anonymous expressions inside a
+                function or class their lexical owner, even when that function
+                has already returned.
 
         Returns:
             Qualified project ID, or None for external and unnamed frames.
@@ -524,8 +529,9 @@ def compare_observations(worker, view, rows, **params):
         view: ID of the snapshot under test.
         rows: Observations with ``view``, ``owner``, ``target``, ``line``, and
             optional column/end range fields.
-        **params: Further parameters of every ``impact`` request, such as
-            ``type_oracles``.
+        **params: Further parameters of the ``impact`` request for each target,
+            such as ``type_oracles``. Requests for numbered siblings are sent
+            without them.
 
     Yields:
         Pairs of ``(observation, match)`` grouped in sorted target order.

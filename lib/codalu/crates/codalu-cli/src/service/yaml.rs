@@ -3,10 +3,10 @@
 //!
 //! Non-tsconfig `.json` files are routed here alongside `.yaml`/`.yml` because
 //! JSON is a subset of YAML 1.2. Parsing builds a bounded per-document node tree
-//! from Saphyr streaming events so scalar and collection anchors/aliases (`*base`),
-//! YAML merge keys (`<<: *base` / `<<: [*a, *b]`), and nested `${...}`
-//! interpolations under Hydra `_target_` mappings are resolved cleanly with
-//! cycle, depth, and expansion-budget guards.
+//! from Saphyr streaming events so scalar and collection anchors/aliases (`*base`)
+//! and YAML merge keys (`<<: *base` / `<<: [*a, *b]`) are resolved with cycle,
+//! depth, and expansion-budget guards. Nested `${...}` interpolations under Hydra
+//! `_target_` mappings are not resolved but recorded as gaps.
 //!
 //! Note: Multi-document YAML streams (`---`) preserve unprefixed key paths per
 //! document so existing consumers and tests see consistent paths (`nested.job`).

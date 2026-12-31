@@ -5,7 +5,8 @@ own as `uv run python -m tests.fuzz.locking_harness --help`. Everything runs in 
 process. Nothing is started or contacted. Two kinds of file can be written, both only when
 asked for: a timeline CSV, and the lock state files of the file backend (`FileLockSpace`)
 below the directory the caller gives (`--files DIR`, or a `FileLockSpace` passed by a test).
-Reports go to stdout and hold counts and timings only.
+Reports go to stdout and hold counts and timings. For a problem they also show examples: the
+simulated calls, lock keys and the text of unexpected exceptions.
 
     agent (one thread per simulated agent), in a loop:
         think ─► issue a batch of 1-3 calls (one ticket each, in order) ─► wait for all of them
@@ -31,7 +32,8 @@ that only a timeout ends happen often enough to be seen in a few seconds. A run 
 - the calls that hold and that wait at each moment (averages, peaks, and the timeline);
 - deadlocks: a cycle in the wait-for graph of an atomic snapshot (exact), and stalls, i.e.
   nothing holds and nothing is checked while something waits, for at least `stall_min_s`; a
-  stall during which a timeout happened is a suspected deadlock (works with every backend);
+  stall during which a timeout or a cancellation happened is a suspected deadlock (works with
+  every backend);
 - violations: two calls that held their locks at the same time although the scheme forbids it
   (`conflict`); a call granted while an earlier call of its agent had not entered the queues,
   or while an earlier, conflicting call of its agent still waited (issue order);
@@ -40,7 +42,7 @@ that only a timeout ends happen often enough to be seen in a few seconds. A run 
   owners the scheme still counts as live, and tickets still ISSUED.
 
 A comparison (`compare`) runs one fixed scenario with `RWLockingScheme` and with
-`NoLockingScheme` and reports both times and the overlaps that locking prevented.
+`NoLockingScheme` and reports both times and the violations that locking prevented.
 """
 
 import argparse
@@ -553,7 +555,7 @@ class Stall:
     Attributes:
         start_s: When it began, in seconds from the start of the run.
         length_s: How long it lasted.
-        ended_by_timeout: A timeout happened during it: a suspected deadlock.
+        ended_by_timeout: A timeout or a cancellation happened during it: a suspected deadlock.
     """
 
     start_s: float
@@ -1018,7 +1020,7 @@ class Report:
 
     @property
     def suspected_deadlocks(self) -> list[Stall]:
-        """The stalls during which a timeout happened."""
+        """The stalls during which a timeout or a cancellation happened."""
         return [stall for stall in self.ledger.stalls if stall.ended_by_timeout]
 
     def problems(self) -> list[str]:
@@ -1307,8 +1309,8 @@ def run_load(
         seed: The seed, for the report.
         seconds: Stop starting batches after this many seconds; None runs the workloads to
             their end.
-        patience_s: Seconds after the end (or after `seconds`) before unfinished agents count
-            as hung; also the longest wait for the calls of one batch.
+        patience_s: Seconds after `seconds` (after the start when `seconds` is None) before
+            unfinished agents count as hung; also the longest wait for the calls of one batch.
         timeline_path: Write the sampled numbers of holding and waiting calls to this CSV file;
             None writes nothing.
 

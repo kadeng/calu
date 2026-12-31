@@ -7,9 +7,10 @@ development dependency of the project a session works in, like a linter (the own
 requirements 57 and 58).
 
 `KNOWN` lists the servers calu knows by name, so that a project needs no setting for them.
-`honesty.language_servers` names a server for any other file ending, or another command for
-a known one. A language can have more than one entry: TypeScript has two servers, and a
-project can run only the one that fits its TypeScript version (`unusable`).
+The setting `honesty.language_servers` is meant to name a server for any other file ending, or
+another command for a known one (`kinds_for`). Nothing reads that setting at present.
+A language can have more than one entry: TypeScript has two servers, and a project can run
+only the one that fits its TypeScript version (`unusable`).
 
 `find_server` looks for a server in these places, per checkout:
 

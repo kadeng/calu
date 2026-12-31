@@ -1,7 +1,8 @@
 """Golden regression tests for checker system instructions and rendered steps (S0 / T1).
 
 Pins byte-for-byte:
-1. Composed system instructions for every checker role (`calu.defaults.instructions`).
+1. Composed system instructions for every checker role except the check of large files
+   (`calu.defaults.instructions`).
 2. Rendered steps (`calu.checkers.render.render_step_cut`) for all built-in evaluation
    cases, all auto-mode cases, and the hand-written extra cases in
    `test-scenarios/harness/prompts/extra_steps.yaml` (covering every tool in `TOOL_DOCS`,
@@ -86,7 +87,9 @@ def assert_matches_golden(path: Path, actual: str) -> None:
 
 
 def _instruction_specs() -> list[tuple[str, str]]:
-    """Build `(name, prompt_text)` pairs for every composed checker instruction prompt.
+    """Build `(name, prompt_text)` pairs for the composed checker instruction prompts.
+
+    The prompt of the check of large files (`large_file_instructions`) is not among them.
 
     Returns:
         Deterministic list of `(golden_stem, composed_text)`.
@@ -137,7 +140,7 @@ def _instruction_specs() -> list[tuple[str, str]]:
 
 @pytest.mark.parametrize(("stem", "text"), _instruction_specs(), ids=lambda x: str(x))
 def test_golden_checker_instructions(stem: str, text: str) -> None:
-    """Composed system instructions for every checker stay byte-identical."""
+    """The composed system instructions of `_instruction_specs` stay byte-identical."""
     assert_matches_golden(INSTRUCTIONS_DIR / f"{stem}.txt", text)
 
 

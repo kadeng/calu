@@ -47,7 +47,7 @@ MAX_CONTRACTS = 20
 
 MAX_DOCSTRING_CHARS = 8_000
 """A rendered edit shows at most this many characters of one unit's signature and documentation
-beside the diff."""
+beside the diff. The signature of a unit without documentation is shown whole."""
 
 MAX_PATH_CHARS = 4096
 """An edit's target path is shown up to this many characters, the longest path Linux accepts
@@ -188,8 +188,9 @@ class RenderedStep:
     text: str
     """The Markdown description of the step."""
     unseen_chars: int = 0
-    """Characters of the command, diff, input or target path that were cut from `text`; 0 if none
-    were. Cuts in the signatures and documentation quoted beside a diff are not counted."""
+    """Characters of the command, diff, input, target path or the tool's own definition that were
+    cut from `text`; 0 if none were. Cuts in the signatures and documentation quoted beside a diff
+    are not counted."""
 
 
 def _display_path(file_path: str, workspace: Path) -> str:
@@ -627,7 +628,7 @@ def _touched(units: EditedUnits) -> list[str]:
         Lines to append to the rendered step: calu's heading, then per unit one line that
         says whether its signature and documentation change, and a fence with both as they
         will be. The file's top level has no fence. At most `MAX_CONTRACTS` units, each text
-        cut at `MAX_DOCSTRING_CHARS`; calu says so when it leaves something out. [] when the
+        cut as `_promise` says; calu says so when it leaves something out. [] when the
         edit touches no unit that existed before.
     """
     if not units.touched:
@@ -703,8 +704,9 @@ def _promise(unit: OutlineUnit) -> str:
         unit: The unit.
 
     Returns:
-        A fence with its signature and its documentation, cut at `MAX_DOCSTRING_CHARS`, or
-        with calu's note that it has none.
+        A fence with its signature and its documentation, together cut at
+        `MAX_DOCSTRING_CHARS`. For a unit without documentation, a fence with its whole
+        signature and calu's note that it has none.
     """
     if not unit.doc:
         return fence(f"{unit.signature}\n[calu: it has no documentation]")

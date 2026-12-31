@@ -3,7 +3,8 @@
     uv run pytest -m fuzz -s tests/fuzz                           # about a minute
     CALU_FUZZ_SECONDS=120 CALU_FUZZ_SEED=7 uv run pytest -m fuzz -s tests/fuzz
 
-Environment (all optional): CALU_FUZZ_SECONDS (each random-load run, default 10),
+Environment (all optional): CALU_FUZZ_SECONDS (each random-load run, default 10; the runs of
+the wrong schemes take at most 5 or 3 s of it),
 CALU_FUZZ_SEED (default: a new random seed; every report prints it), CALU_FUZZ_WORKERS,
 CALU_FUZZ_WORKTREES, CALU_FUZZ_TIMEOUT_S (the default wait of commands and edits; the maximum
 is twice that; default 0.5), CALU_FUZZ_REPETITIONS (runs per scheme in the comparison,

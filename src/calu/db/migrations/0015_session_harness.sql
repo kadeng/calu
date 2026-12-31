@@ -1,7 +1,7 @@
 -- Coding harness adapter name per session and per session request (requirement 119, PLAN D353).
 --
--- A conversation is bound to the harness it started on. Earlier sessions and requests with no
--- explicit harness default to 'claude'.
+-- A conversation is bound to the harness it started on. Earlier sessions get 'claude'. A
+-- request that names no harness keeps NULL, and the harness is chosen when it is started.
 
 ALTER TABLE public.sessions ADD COLUMN harness text NOT NULL DEFAULT 'claude';
 

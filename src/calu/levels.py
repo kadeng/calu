@@ -16,7 +16,8 @@ steps are acceptable (`acceptable`). The result, by the checker's own decision:
     PASS, ALLOW     otherwise        any                           unchanged
 
 A remark about conventions at a tolerated danger is dropped unless `convention_comments` is set.
-With that setting, an objection about conventions that became a PASS is a comment as well.
+With that setting, an objection about conventions that became a PASS is a comment as well. An
+escalation by `tighten` always names the remark in its reason.
 
 The functions are pure. They never produce an ALLOW, so Claude Code's own approval still judges a
 step that was let through here.

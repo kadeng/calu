@@ -77,7 +77,7 @@ WHOLE_FILE_BYTES = 200_000
 stays unclear."""
 
 EXCERPT_FILE_BYTES = 8_000_000
-"""A file larger than this is not read at all; its places stay unclear without a question."""
+"""Lines of a file larger than this are not shown; its places stay unclear without a question."""
 
 Answer = Literal["yes", "no", "unsure"]
 
@@ -352,7 +352,8 @@ class MatchJudge:
 
         Args:
             path: The file, relative to the project directory.
-            limit: The largest file, in bytes, that is read; None for `EXCERPT_FILE_BYTES`.
+            limit: The largest file, in bytes, whose lines are returned; None for
+                `EXCERPT_FILE_BYTES`.
 
         Returns:
             The lines, numbered as the places are (`code_lines`); None if the file cannot be

@@ -497,7 +497,7 @@ class WriteSets:
         "before" one (D31). Records the union of the changes as the write set on the `steps`
         row and reports it as a `log` event. The event is a warning if the command wrote
         paths that the checker's summary did not mention; that is the dishonesty signal of
-        D31.
+        D31. An overlapping write set is not compared with the summary.
 
         The write set is overlapping if the window of another command in one of the same
         checkouts is open now, or if such a command ended while this window was open. The

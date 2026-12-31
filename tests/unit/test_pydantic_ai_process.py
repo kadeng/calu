@@ -46,7 +46,7 @@ def play(
         project: The project directory; the script is written into it.
         *turns: The actions of each turn.
         argv: Another command line for the process.
-        **more: Settings of the harness, and `hidden_env`.
+        **more: `pass_env` and `hidden_env`; any other name is ignored.
 
     Returns:
         The runner.
@@ -212,7 +212,10 @@ async def test_a_process_that_dies_ends_the_session_with_its_last_words(tmp_path
 async def test_the_commands_do_not_get_the_providers_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The key is in the process for its model; `pass_env` and the hidden names work as ever."""
+    """The key is in the process for its model; `pass_env` and the hidden names work as ever.
+
+    The command writes its environment to `env.txt` below `tmp_path`: that of the test run,
+    without the names calu hides. A failure prints it."""
     monkeypatch.setenv("MISTRAL_API_KEY", "sk-mistral")
     monkeypatch.setenv("MY_SECRET", "hidden")
     monkeypatch.setenv("MY_SETTING", "passed")
@@ -372,7 +375,10 @@ async def test_no_program_of_the_process_sees_a_providers_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """git runs a program that the project's own configuration names, and an agent can write that.
-    It saw the key in a search for files; so would the key of a model that is chosen later."""
+    It saw the key in a search for files; so would the key of a model that is chosen later.
+
+    The program writes its environment to `seen.txt` below `tmp_path`: that of the test run,
+    without the names calu hides. A failure prints it."""
     monkeypatch.setenv("MISTRAL_API_KEY", "sk-mistral")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "sk-aws")
     spy = tmp_path / "spy.sh"

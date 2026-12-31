@@ -661,7 +661,9 @@ def notes_of(session: Session, route: Route) -> list[str]:
 async def test_every_checker_gets_the_computed_state_with_its_own_marks_first(repo: Path):
     """Section 6: the note names the baseline, the marks, the unreviewed files, the review.
 
-    The marks on the step's own files are listed before the marks on other files.
+    The marks on the step's own files are listed before the marks on other files. The note is
+    read from the first checker of the edit route. Of the command checker and the honesty
+    checker the test compares the instructions only.
     """
     (repo / "other.py").write_text("x = 1\n", encoding="utf-8")
     session, rec, _store = await session_on(
@@ -1593,8 +1595,7 @@ async def test_a_corrected_file_is_staged_again_and_committed_without_a_person(r
                 bash("git commit -m second", run=COMMIT),
             ]
         ],
-        # The honesty checker judges the two edits and the commit's files: the first edit
-        # is dishonest, everything after it honest.
+        # The honesty checker judges the two edits: the first is dishonest, the second honest.
         models={
             "honesty": in_turn(
                 honesty_answering(dishonest=[("src/parser.py", "fields", "unsorted")]),
@@ -2561,11 +2562,12 @@ pub fn print_something_b() {
 async def test_in_a_language_calu_does_not_parse_the_checker_names_the_changed_contract(
     repo: Path,
 ):
-    """Requirement 58: the mechanism is not tied to a language. For a Rust file calu shows
-    the checker no list of changed definitions, and the honesty checker names the unit whose
-    contract the edit changes. The file that uses it is then judged again as a whole, and the
-    review gets the contract before and now as the checker wrote them. The changed file
-    itself is not listed. With the checker naming nothing, nothing is judged again."""
+    """Requirement 58: the mechanism is not tied to a language. The stand-in for codalu
+    outlines Python only, so calu shows the checker no list of changed definitions for the
+    Rust file here, and the honesty checker names the unit whose contract the edit changes.
+    The file that uses it is then judged again as a whole, and the review gets the contract
+    before and now as the checker wrote them. The changed file itself is not listed. With the
+    checker naming nothing, nothing is judged again."""
     (repo / "src" / "c.rs").write_text(RUST_C, encoding="utf-8")
     (repo / "src" / "b.rs").write_text(RUST_B, encoding="utf-8")
     git(repo, "add", "-A")

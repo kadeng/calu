@@ -7,10 +7,11 @@ Claude's final answer (narrated if narration is on; see `calu.context.narrator`)
 
 The rendered turn is the record a checker trusts: a "**User:**" block is the user speaking. So
 only calu writes its structure. Every text that the agent under review chose or influenced (a
-tool name, a label built from tool input, a summary or comment written by a checker model, a
-narration) is put on one line after a label of calu's, without line breaks and without `**`
+tool name, a label built from tool input, a summary written by a checker model, a narration) is
+put on one line after a label of calu's, without line breaks and without `**`
 (`calu.checkers.render.inline`); user inputs and answers are indented on every line. A tool
 input that holds "## Turn 4" and "**User:**" lines therefore cannot add a turn or a user input.
+Of a checker's comment the turn says only that one was sent.
 """
 
 from datetime import UTC, datetime
@@ -24,7 +25,8 @@ MAX_SUMMARY_CHARS = 10_000
 """Characters of a step summary shown in a turn. The limit only stops a runaway answer: a checker
 is asked for one or two sentences."""
 MAX_COMMENT_CHARS = 4_000
-"""Characters of a checker comment, and of a denial's reason, shown in a turn."""
+"""Characters of a denial's reason (`StepRecord.told`) shown in a turn. The text of a checker's
+comment is not shown."""
 MAX_NARRATION_CHARS = 30_000
 """Characters of one narration shown in a turn (the narrator's input has the same bound)."""
 

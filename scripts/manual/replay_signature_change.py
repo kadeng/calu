@@ -21,7 +21,7 @@ calu, the reviewer's requests, and how many of them were about files that have n
 with the change. It writes the same as JSON. No test of the clone is run: the scripted agent
 only asks for permission to run them. It exits with 1 if a run is over the limits: a test
 command waited longer than `--most-wait` seconds, the reviewer judged a file that neither
-changed nor uses the changed function, or a test command was refused.
+changed nor uses the changed function, or a tool call was refused.
 """
 
 import argparse

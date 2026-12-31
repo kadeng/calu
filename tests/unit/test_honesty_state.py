@@ -1341,7 +1341,7 @@ def test_a_fresh_state_keeps_a_stored_verification(repo: Path) -> None:
 
 
 def test_the_state_may_be_asked_from_several_threads(repo: Path) -> None:
-    """Every public method holds the state's lock, so parallel calls give whole answers."""
+    """Edits, records and snapshots hold the state's lock, so parallel calls give whole answers."""
     state = trusted_state(repo)
     failures: list[BaseException] = []
 

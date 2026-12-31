@@ -418,8 +418,10 @@ class HonestyTrustParams(BaseModel):
     Without `path`, `rev` is resolved to the commit it names now in the main checkout, or with
     `checkout` in that worktree. A branch is resolved to its present head; the branch itself is
     not remembered. That commit is recorded as trusted with the source "user" and the client's
-    name. With `path`, the SHA-256 of that file's present content is recorded the same way, and
-    `rev` is ignored. The file is watched from then on, and its worktree enters the session's
+    name. If it is the HEAD of a checkout without uncommitted changes, the open marks and the
+    units to judge again on files of that commit are cleared too, also in the database. With
+    `path`, the SHA-256 of that file's present content is recorded the same way, and `rev` is
+    ignored.The file is watched from then on, and its worktree enters the session's
     honesty scope, so that worktree is reviewed and counted from then on. The session then looks
     up its baseline again and sends `honesty.update`. Result: `HonestyTrustResult`; a `rev` that
     names no commit and a file that cannot be read are errors.
@@ -593,8 +595,8 @@ class HumanDiffAddResult(BaseModel):
     """The file the diff was appended to, relative to the workspace; None if none."""
     reason: str = ""
     """Why nothing was recorded: "off", "not tracked by git", "unchanged", "binary",
-    "calu's own output", "human_diffs.enabled is off; the save is checked for honesty", or the
-    error of a failed write."""
+    "calu's own output", "human_diffs.enabled is off; the save is checked for honesty" ("not
+    checked" while `auto_escalate.unchecked` is on), or the error of a failed write."""
 
 
 class HonestyTrustResult(BaseModel):
@@ -1007,7 +1009,8 @@ class EscalationContextResult(BaseModel):
 
     `recent` and `chat_summary` are the context of the moment the step was checked, not of now:
     they are stored with the escalation, so they still answer "what did the checker know?" after
-    the session has moved on. `state` is "open", "allowed", "denied" or "cancelled".
+    the session has moved on. `state` is "open", "allowed", "denied", "answered" (a question of
+    the agent that a person answered) or "cancelled".
     """
 
     escalation_id: str
@@ -1088,8 +1091,8 @@ class RecordedEvent(BaseModel):
 class HonestyMarkInfo(BaseModel):
     """One open mark of the session's honesty state, for a client.
 
-    A mark names code a checker or an honesty review found dishonest. `symbol` is empty when
-    the whole file is meant.
+    A mark names code that a checker, an honesty review or a person (`honesty.mark`) found
+    dishonest. `symbol` is empty when the whole file is meant.
     """
 
     id: int
@@ -1097,7 +1100,8 @@ class HonestyMarkInfo(BaseModel):
     symbol: str = ""
     reason: str
     opened_by: str | None = None
-    """Name of the checker that opened it, or "the honesty review"."""
+    """Who opened it: the name of the checker, "the honesty review", or for a person the
+    client's name followed by " (by hand)"."""
 
     def label(self) -> str:
         """Render the marked spot.
@@ -1348,7 +1352,10 @@ class RelaySession(BaseModel):
 
 
 class RelaySessionsResult(BaseModel):
-    """Result of `relay.sessions`: the server's running sessions, newest first."""
+    """Result of `relay.sessions`: the server's sessions a client can attach to, newest first.
+
+    Stopped and failed sessions that the server still holds are among them.
+    """
 
     sessions: list[RelaySession]
 

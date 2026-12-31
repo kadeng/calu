@@ -23,14 +23,16 @@ pub enum Origin {
     /// A function, method or class of the checkout, by its unit ID.
     Unit(String),
     /// A field that a class of the checkout declares or assigns, or a variant of an enum, by the
-    /// unit ID of the class or enum.
+    /// unit ID of the class or enum. In C, C++ and CUDA any variable or field, by the ID of the
+    /// unit around it.
     Field(String),
     /// A function or class at the top level of a library file.
     LibraryName,
     /// A method or field of a library class. `open` is true if the class is a protocol or a
-    /// trait, so that the call may run a method of the checkout.
+    /// trait, so that the call may run a method of the checkout. In C, C++ and CUDA anything
+    /// defined outside the project, always with `open` true.
     LibraryMember {
-        /// True for a member of a protocol or trait.
+        /// True for a member of a protocol or trait, and always in C, C++ and CUDA.
         open: bool,
     },
     /// A value of a class of the checkout, by the class's unit ID.
@@ -61,8 +63,8 @@ pub struct Meaning {
 impl View {
     /// Decide sites that [`View::impact`] answered `unknown`, with a type checker's answers.
     ///
-    /// The table is for Python. `settle_typescript` and `settle_rust` have the
-    /// rules of the other languages.
+    /// The table is for Python. `settle_typescript`, `settle_rust` and `settle_c_family` have
+    /// the rules of the other languages.
     ///
     /// | Target | What decides |
     /// |---|---|
@@ -653,13 +655,13 @@ impl View {
     }
 }
 
-/// Check whether every JavaScript function has a member.
+/// Check whether TypeScript gives every function type a member.
 ///
 /// Args:
 /// - `name`: The member's name.
 ///
 /// Returns:
-/// True for the members of `Function.prototype` and `Object.prototype`.
+/// True for the members that TypeScript's library declares on `Function` and `Object`.
 fn function_has(name: &str) -> bool {
     matches!(
         name,

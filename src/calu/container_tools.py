@@ -133,7 +133,8 @@ class Listed:
     """Docker's state, such as running, exited, created or paused."""
     image: str
     joined: bool
-    """Whether it is on calu's network, as `calu container join` leaves it."""
+    """Whether it is on calu's network. `calu container join` connects it, except a container on
+    the host's network, for which this stays False."""
 
     def line(self) -> str:
         """Render it as one line.

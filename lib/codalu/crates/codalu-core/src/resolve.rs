@@ -2785,12 +2785,16 @@ impl View {
     /// Write, delete, and plain reference sites are omitted, and dynamic/indirect dispatch
     /// that cannot be statically resolved leaves `definitions` empty.
     ///
+    /// C, C++ and CUDA files differ: every call is listed, and a site of any other kind if its
+    /// name stands for one known unit.
+    ///
     /// Args:
     /// - `target`: Exact qualified ID of the enclosing review unit.
     ///
     /// Returns:
-    /// One JSON row (`site`, `expression`, `definitions`) per `Call`, `Read`, `Decorate`,
-    /// or `Implicit` site owned by `target`, or an empty list if `target` is not in `defs`.
+    /// One JSON row (`site`, `expression`, `definitions`) per listed site owned by `target`:
+    /// `Call`, `Read`, `Decorate` and `Implicit` sites, except in the C family as said above.
+    /// An empty list if `target` is not in `defs`.
     pub fn callees(&self, target: &str) -> Vec<Value> {
         let Some((p, i)) = self.defs.get(target) else {
             return vec![];
@@ -2871,8 +2875,9 @@ impl View {
     /// upstream `origins` such as an unannotated factory in another file).
     ///
     /// Returns:
-    /// JSON diagnostic objects in file and site order. Origin locations may point into
-    /// declaration-only files outside review scope.
+    /// JSON diagnostic objects in file order. Within a file the adapter's diagnostics come first,
+    /// then the type claims it recorded, by name, then the diagnostics about sites in site order.
+    /// Origin locations may point into declaration-only files outside review scope.
     pub fn lint(&self) -> Vec<Value> {
         let mut result = vec![];
         let names: Set<_> = self

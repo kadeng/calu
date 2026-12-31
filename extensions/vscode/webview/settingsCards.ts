@@ -40,7 +40,7 @@ import {
 import { add, button, el, icon, modelPicker, rich, wireRadios, type IconName } from './settingsDom';
 import { presetChoices } from './settingsRows';
 
-/** Ids of the cards (also their navigation ids: the section element has the id `sec-<id>`). */
+/** Ids of the cards. The section element has the id `sec-<id>`, the navigation entry `c-<id>`. */
 export const CARD_IDS = ['setup', 'agents', 'models', 'checkers', 'honesty', 'rules', 'spectator'] as const;
 /** Id of a card. */
 export type CardId = (typeof CARD_IDS)[number];
@@ -834,6 +834,7 @@ function dropAddedRule(state: CardState, rules: readonly IdeTemporaryRule[]): vo
  * the attached one), and a form that adds one (`ruleAdd`, `ruleRemove`). The form keeps what
  * the user typed over a rebuild until calu lists the added rule. "Add rule" sends nothing and
  * shows an error at once if the text is empty or the duration is not written like 30m, 2h or 1d.
+ * An empty duration counts as 1d.
  *
  * @param data The dialog's data (`rules` is `ide.rules.list`, `null` if it failed).
  * @param state The card state (`errors.rules`, `draftRule`; an added draft is removed from it).

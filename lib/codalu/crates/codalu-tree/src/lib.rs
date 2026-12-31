@@ -1,8 +1,9 @@
 //! Syntax trees of tree-sitter grammars, for the adapters that use one.
 //!
 //! [`with_tree`] parses a text and hands its tree to an adapter on a thread whose stack fits
-//! the depth of the tree, because the adapters walk along it recursively. The other functions
-//! are short names for what such a walk does at every step.
+//! the depth of the tree, because the adapters walk along it recursively. [`places`] and
+//! [`check`] parse a text themselves and go through its tree without recursion. The other
+//! functions are short names for what an adapter's walk does at every step.
 
 use std::ops::Range;
 use std::panic::resume_unwind;
@@ -196,7 +197,8 @@ pub fn field<'t>(node: Node<'t>, name: &str) -> Option<Node<'t>> {
 /// - `node`: The node.
 ///
 /// Returns:
-/// The named children in order, without comments.
+/// The named children in order, without those whose kind ends in `_comment`. Nodes of the kind
+/// `comment`, the ordinary comments of C#, are included.
 pub fn named<'t>(node: Node<'t>) -> impl Iterator<Item = Node<'t>> {
     let mut cursor = node.walk();
     let children: Vec<Node<'t>> = node.named_children(&mut cursor).collect();

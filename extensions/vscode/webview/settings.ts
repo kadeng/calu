@@ -141,7 +141,7 @@ let loadError = '';
 const savedKeys = new Set<string>();
 /** Keys whose last save calu refused and that were not saved since; their rows show why. */
 const failedKeys = new Set<string>();
-/** Milliseconds the status text names the settings that were just saved. */
+/** Milliseconds a saved setting counts as "saved" in the status text. */
 const SAVED_SHOWN_MS = 2500;
 let savedTimer = 0;
 let persistTimer = 0;

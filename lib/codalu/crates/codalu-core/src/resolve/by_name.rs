@@ -6,7 +6,7 @@
 //! | Use of `save` | Answer |
 //! |---|---|
 //! | the name in another declaration of the same function, such as its prototype | `reaches` |
-//! | a call, or a name in a macro, if only one function, macro or class of the project is called `save` | `reaches` |
+//! | a call, a name in a macro, or any use of a class name that is not a member access, if the file can see only one function, macro or class called `save` | `reaches` |
 //! | anything, for a `static` function or a class of another source file that nobody includes | `ruled_out`, but not for a method that may be an override |
 //! | everything else: a member, a qualified name, one of several functions | `unknown` |
 //!
@@ -214,7 +214,9 @@ impl View {
     ///
     /// Returns:
     /// All declarations of the one function, macro or class of that name; for the name of a
-    /// declaration its other declarations. Empty if there are several.
+    /// declaration its other declarations. The unit that contains the site is left out and not
+    /// counted, also for a recursive call. Empty if nothing remains, or units that
+    /// [`same_entity`] tells apart.
     pub(super) fn callees_by_name(&self, f: &File, s: &Site) -> Vec<String> {
         let owner = &f.facts.units[s.owner];
         let itself = join(&f.module, &owner.name);

@@ -6,8 +6,10 @@
 //! literal returns.
 //!
 //! A name is only looked up here if it leads to nothing in the indexed files, and for a call
-//! with a receiver only if the receiver has a library type. A name is listed only if every
-//! function of that name in the standard library and in kotlinx.coroutines agrees.
+//! with a receiver only if the receiver has a library type. A name is listed if the common uses
+//! of that name in the standard library and in kotlinx.coroutines agree. The entry does not fit
+//! every other use: `times` returns the type of its left operand, which is wrong for
+//! `Int * Double`, and `find` is described for collections, not for `Regex`.
 
 use codalu_core::LibraryCall;
 

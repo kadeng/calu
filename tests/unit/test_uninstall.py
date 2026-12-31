@@ -3,9 +3,10 @@
 Every test works in a temporary directory with a fake docker (`FakeDocker`) and, where
 processes matter, a fake /proc; nothing of the machine running the tests is removed. The first
 two tests call `uninstall.plan` without a root installation directory, so they also look at the
-real one (`uninstall.ROOT_HOME`). The test of `calu uninstall --dry-run` reads that directory
-and the running checkout, and removes nothing. Nothing is printed except by `cli.main`, whose
-output is captured.
+real one (`uninstall.ROOT_HOME`). The tests of root's run (`uninstall.plan(0, ...)`) also look
+whether the real `/etc/calu` and `/var/lib/calu` exist. The test of `calu uninstall --dry-run`
+reads the real root installation directory and the running checkout, and removes nothing. Nothing
+is printed except by `cli.main`, whose output is captured.
 """
 
 import os
@@ -152,7 +153,7 @@ def test_a_checkout_is_not_removed_and_roots_installation_is_named(tmp_path: Pat
 
 
 def root_install(root_home: Path) -> Path:
-    """Create a root installation of calu whose receipt names only `calu`.
+    """Create a root installation of calu whose receipt names no command.
 
     Args:
         root_home: The installation's directory (`/usr/local/lib/calu` on a machine).

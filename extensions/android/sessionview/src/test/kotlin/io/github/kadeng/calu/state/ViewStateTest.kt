@@ -1,5 +1,5 @@
 // The chat view's reducer: session events, the plugin's own events, malformed input.
-// Port of extensions/vscode/test/unit/viewState.test.ts (same cases, same order).
+// Port of extensions/vscode/test/unit/viewState.test.ts. Each file has some cases of its own.
 package io.github.kadeng.calu.state
 
 import io.github.kadeng.calu.json.CaluJson

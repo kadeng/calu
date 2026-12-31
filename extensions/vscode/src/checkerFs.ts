@@ -63,7 +63,10 @@ interface Entry {
 /** File system of the checker instructions. Register it for `CHECKER_SCHEME`. */
 export class CheckerFileSystem implements vscode.FileSystemProvider, vscode.TextDocumentContentProvider {
   private readonly changed = new vscode.EventEmitter<vscode.FileChangeEvent[]>();
-  /** Fires after a save changed a file (FileSystemProvider contract). */
+  /**
+   * Fires after a save changed a file, and when `open` wants VSCode to read a file again
+   * (FileSystemProvider contract).
+   */
   readonly onDidChangeFile = this.changed.event;
   private readonly entries = new Map<string, Entry>();
   /** Stored texts of conflicts, by checker name, served under `CHECKER_STORED_SCHEME`. */
@@ -84,7 +87,8 @@ export class CheckerFileSystem implements vscode.FileSystemProvider, vscode.Text
   }
 
   /**
-   * Watching is not supported: the provider reports its own saves only.
+   * Watching is not supported: changes made elsewhere are not noticed. `onDidChangeFile` says
+   * what the provider reports.
    *
    * @returns A disposable that does nothing.
    */

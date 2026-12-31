@@ -745,7 +745,7 @@ async def test_the_history_of_a_fork_holds_the_turns_it_inherited(db_url: str) -
 
     Each turn keeps its steps as the turn records hold them (tool, decision, summary) and the
     prompt uuids that a client forks by. This fork records no origin (as one made before
-    migration 0034), so the `steps` rows are those it ran itself. With an origin, the history
+    calu stored origins), so the `steps` rows are those it ran itself. With an origin, the history
     also reads the origin's (`test_the_history_of_a_fork_reads_its_origin_up_to_the_fork_point`).
     """
     store, conn = await session_store(db_url)

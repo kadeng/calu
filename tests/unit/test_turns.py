@@ -116,6 +116,7 @@ def test_an_unchecked_call_cannot_forge_a_turn_or_a_user_input():
 def test_no_field_of_a_step_record_can_forge_the_record():
     # A record that was stored before labels were cleaned, or written by a checker or narrator
     # model that repeated the agent's text: the rendering is what has to hold.
+    # The random test below covers `told`. No test here covers `answered`.
     turn = TurnRecord(
         index=3,
         user_inputs=["Fix the typo."],

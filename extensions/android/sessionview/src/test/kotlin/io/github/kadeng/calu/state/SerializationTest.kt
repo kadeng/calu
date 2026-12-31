@@ -16,7 +16,8 @@ import org.junit.jupiter.api.Test
 /** `ViewState` with `CaluJson`. */
 class SerializationTest {
     /**
-     * Build a state that contains every item kind and a value in every part of the state.
+     * Build a state that contains every item kind and a value in most parts of the state
+     * (`permissionMode`, `usagePanel`, `sync` and `interpreter` stay `null`).
      *
      * @return The state: attached to "s1", with recorded turns above the session's events.
      */
@@ -128,6 +129,10 @@ class SerializationTest {
 
 /** `applyEvent` with params of the wrong shape (not in the TypeScript tests). */
 class MalformedParamsTest {
+    /**
+     * Covers the methods listed in `methods`. `ui.usagePanel`, `ui.sync`, `ui.interpreter` and
+     * `conversation_settings.changed` are not among them.
+     */
     @Test
     fun `returns a state for every method with members of the wrong type`() {
         val methods = listOf(

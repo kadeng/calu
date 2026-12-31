@@ -22,9 +22,10 @@ rules of sessions in D237):
     no `last_seen` stamp for `herd.STALE_AFTER_S`   ──► stale: not running
     same process table as the reader, no such pid   ──► gone: not running
                                                         (`herd.process_gone`)
+    same machine as the reader, another boot        ──► gone: not running
 
-The database applies the first two in its functions (`calu_server_live`); the third needs a
-look at the process table, which only a process on the server's machine can take.
+The database applies the first two in its functions (`calu_server_live`); the others can only
+be judged by a process on the server's machine.
 
 The migrations 0039, 0040 and 0043 named in this module are of the numbering before PLAN.md
 D266; `0001_baseline.sql` contains them.
@@ -324,6 +325,8 @@ async def session_details(
 async def token_label(db: Db, server_id: str, sha: str) -> str | None:
     """Ask whether a hash belongs to a valid token of a server that has not ended.
 
+    The database also refuses the token while the server is silent (`beat`).
+
     Side effect: stamps the token's `last_used_at`.
 
     Args:
@@ -404,7 +407,8 @@ def _judged(rows: list[tuple], this: machine.Machine) -> list[ServerRow]:
         this: The reader's process table (`calu.machine.here`).
 
     Returns:
-        The rows; `gone` is set for an open row of this process table without its process.
+        The rows; `gone` is set for an open row of this process table without its process,
+        and for an open row of this machine from before its last boot.
     """
     built = [ServerRow(*row) for row in rows]
     return [
@@ -422,8 +426,8 @@ async def running(
 
     A server runs while its row has not ended, it stamped `last_seen` within
     `herd.STALE_AFTER_S`, and its process is not known to be gone (`herd.process_gone`:
-    the same process table as this process and no such pid). A server that died without
-    ending its row is left out.
+    the same process table as this process and no such pid, or this machine before its last
+    boot). A server that died without ending its row is left out.
 
     Args:
         db: A connection of the user login or the owner.

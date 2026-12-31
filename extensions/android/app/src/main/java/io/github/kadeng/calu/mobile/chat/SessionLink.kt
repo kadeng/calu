@@ -56,8 +56,10 @@ interface SessionLink {
     /**
      * Take back a request of this connection that still waits for the calu server to start a
      * session: a [start], or an [attach] of an ended session. The request then fails. If no
-     * server has taken it up yet, no session starts. A server that has taken it up still starts
-     * the session, which then runs with nobody attached. Without such a request it does nothing.
+     * server has taken it up yet, no session starts. A server that has taken it up stops the
+     * session it was starting. If the server has already recorded the start, or the request could
+     * not be marked as failed, the session runs on with nobody attached. Without such a request
+     * it does nothing.
      */
     suspend fun cancelStart()
 

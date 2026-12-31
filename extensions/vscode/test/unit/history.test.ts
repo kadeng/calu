@@ -183,9 +183,9 @@ describe('historyEntries', () => {
 
 describe('ui.history', () => {
   /**
-   * Build the state of a forked session: attached, with the events of its own turn 3.
+   * Build the state of the attached session `s2`, whose attach replays the given events.
    *
-   * @param events The events the session sent after the attach.
+   * @param events The events the attach replays; may be empty.
    * @returns The state.
    */
   function forked(events: ViewEvent[]): ViewState {

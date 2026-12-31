@@ -2,8 +2,8 @@
  * Defensive readers for JSON values that come from `calu ide` (untrusted shape).
  *
  * Every reader returns `null` (or the stated default) for a missing member or a member of another
- * type; none throws. The code of this plugin reads the bridge's JSON only through these functions,
- * so a malformed message can change what is shown but cannot raise an exception.
+ * type; none throws. The code of this module reads the bridge's JSON through these functions or
+ * safe casts (`as?`), so a malformed message can change what is shown but cannot raise an exception.
  *
  *     val p: JsonObject = ...
  *     p.str("tool_use_id")      // String? : the member if it is a JSON string
@@ -24,7 +24,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 
-/** The JSON codec of the plugin: unknown keys are ignored, defaults are written. */
+/** The JSON codec of this module: unknown keys are ignored, defaults are written. */
 val CaluJson: Json = Json {
     ignoreUnknownKeys = true
     encodeDefaults = true

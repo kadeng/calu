@@ -5,7 +5,9 @@ The design is section 14 of
 audit entries are tested in `tests/db/test_keys_db.py`. Every key here is made up. The tests
 write temporary env files under pytest's `tmp_path`, and print nothing they read. `keys.load`
 writes `os.environ`; its test registers each name with `monkeypatch` first, so that every
-variable is restored or removed afterwards.
+variable is restored or removed afterwards. The two tests of `calu keys set` run `cli.main`,
+which loads the env file of whoever runs the tests (`~/.config/calu/.env`) into `os.environ`;
+those variables stay set for the rest of the run.
 """
 
 import contextlib

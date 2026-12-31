@@ -1,9 +1,9 @@
 """What an agent's tools say about themselves, kept between sessions (migration 0021).
 
-calu reads the definitions of an agent's tools once in a checkout, because that takes seconds
-(`calu.session.tool_docs`). They belong to the checkout and the agent: a project configures its own
-MCP servers, and two projects may give the same name to different ones. The connectors of the user's
-account are in every checkout's list.
+Asking an agent for the definitions of its tools takes seconds (`calu.session.tool_docs`), so calu
+keeps them for a day (`MAX_AGE`). They belong to the checkout and the agent: a project configures
+its own MCP servers, and two projects may give the same name to different ones. The connectors of
+the user's account are in every checkout's list.
 """
 
 import json

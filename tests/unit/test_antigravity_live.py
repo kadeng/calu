@@ -35,7 +35,10 @@ async def test_the_checker_gets_what_an_mcp_server_says_about_its_tool(
 ) -> None:
     """`agy` calls the tool through `call_mcp_tool`, or by a name of its own if the settings
     say that it is always loaded. Both reach the gate, the client and the store as the same
-    tool, with the server's own words, and calu reports no failed search for them."""
+    tool, with the server's own words, and calu reports no failed search for them.
+
+    The test prints the tool calls that reached the gate, with their inputs, and the session's
+    log messages."""
     if user_login() is None:
         pytest.skip("no login of Antigravity CLI")
     workspace = tmp_path / "project"

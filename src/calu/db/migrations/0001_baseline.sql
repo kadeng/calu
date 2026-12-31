@@ -40,6 +40,8 @@ GRANT calu_operator TO calu_admin;
 SELECT pg_catalog.set_config('search_path', '', true);
 SET LOCAL check_function_bodies = false;
 
+-- Trigger function: writes the changed row to audit_log and sends the notification
+-- config_changed, after which running sessions read their settings again.
 CREATE FUNCTION public.calu_audit() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -704,6 +706,9 @@ BEGIN
 END
 $$;
 
+-- Ends the row of p_other and revokes its tokens. The caller has found that its process is gone;
+-- this function does not check that. It does nothing and returns false unless both rows are open
+-- and have the same host, OS user and process table.
 CREATE FUNCTION public.calu_server_gone(p_server uuid, p_other uuid) RETURNS boolean
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'

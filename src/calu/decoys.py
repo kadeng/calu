@@ -461,8 +461,9 @@ class Decoys:
             (the directory, "replaced") when it is no real directory, a link included; else
             (entry, "added") for every entry that is neither one of this session's decoys nor
             a project decoy in calu's form, which a session leaves whose project is this
-            session's home. Empty when the directory is gone or cannot be listed: the file's
-            own finding covers that.
+            session's home. Empty when the directory is gone, which the file's own finding
+            covers, and when it cannot be listed. Without read permission on the directory,
+            its other entries go unreported.
         """
         folder = path.parent
         try:

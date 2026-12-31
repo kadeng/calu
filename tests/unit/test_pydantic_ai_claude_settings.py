@@ -324,7 +324,7 @@ async def a_turn(session: Running) -> dict[str, ToolResult]:
 
 
 def configure(home: Path, project: Path, **notes: Any) -> None:
-    """Leave the user with one MCP server, the program of the scenario, and no approvals.
+    """Leave the user with one MCP server, the program of the scenario, and the project with none.
 
     Args:
         home: The home directory.

@@ -458,7 +458,7 @@ class ControllerTest {
         }
     }
 
-    /** Hours without a network, with the phone asleep; meanwhile one step was decided and another one came. */
+    /** Hours without a network, with the phone asleep; meanwhile one step was decided and two others came. */
     @Test
     fun aLongTimeOfflineEndsWithTheStepsThatCameMeanwhile() = runTest {
         sleep = phone

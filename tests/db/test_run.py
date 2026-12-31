@@ -1,4 +1,8 @@
-"""`calu run` against the test database: one session, with an operator resolving an escalation."""
+"""`calu run` against the test database, with a scripted agent and fake checkers.
+
+The tests cover escalations, clients, resumes and forks, lost connections, the project of a
+run, and how a run ends.
+"""
 
 import functools
 import getpass
@@ -90,8 +94,8 @@ async def prepare(db_url: str, workspace: Path) -> str:
         await admin.replace_rule_list(
             Db(owner), "command-allow", fixture.read_text(encoding="utf-8")
         )
-        # The sandbox is not available in the test environment, and the narrator would need a
-        # second fake model per step; both are switched off through the stored configuration.
+        # The sandbox is not available in the test environment, so the stored configuration
+        # switches it off. The narrator stays on; `fake_models` has a stand-in for it.
         await owner.execute(
             "INSERT INTO config (scope, scope_id, key, value) VALUES ('global', '', %s, %s)",
             (SETTINGS_KEY, json.dumps({"claude": {"sandbox": {"enabled": False}}})),

@@ -2,8 +2,9 @@
 
 The project is the scenario `test-scenarios/codalu/unknown_sites`; its README lists the
 places. The sites are built by hand from that table, and one test with the real program
-(skipped when it was not built) checks that codalu reports exactly these sites. The model
-is a scripted one.
+(skipped when it was not built) checks that codalu reports exactly these sites. A second
+test with the real program reads the classes of the scenarios `declared_base_type` and
+`search_and_codalu_differ`. The model is a scripted one.
 """
 
 from collections.abc import Callable, Sequence

@@ -25,7 +25,8 @@ confines nothing by its own account, and is no longer used):
 
 - **confinement** (`CodeTools.confine`): a tool reads a file only if the path is relative, has
   no `..` part, and its target **after resolving every symbolic link** is inside the resolved
-  project directory. The file is opened without following a final link and the opened file's
+  project directory. In a worktree, `CodeTools.own_name` first turns an absolute path inside it
+  into a relative one. The file is opened without following a final link and the opened file's
   real location is checked again, so swapping a path for a link between check and open gains
   nothing. The search tools never walk into a directory link;
 - the read deny lists (`Rules.read_denied`), applied to the path as written **and** to the

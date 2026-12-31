@@ -65,13 +65,16 @@ MAX_FILES = 10
 """How many files one honesty review has judged this way at most; the others wait for a person."""
 
 REQUEST_LIMIT = 16
-"""The most model calls for one file. The instructions name about ten tool calls."""
+"""The most model calls in one run for a file. The instructions name about ten tool calls. A run
+that goes over a limit or is cut off is repeated once with the full limits
+(`calu.models.run_bounded`)."""
 
 OUTPUT_TOKENS = 16_000
-"""The most tokens the model may write for one file, over all its calls."""
+"""The most tokens the model may write in one run for a file, over all its calls."""
 
 ANSWER_TOKENS = 6_000
-"""The most tokens in one answer of the model."""
+"""The most tokens in one answer of the model; twice as many in the repeat after an answer that
+was cut off."""
 
 FILE_TIMEOUT_S = 120.0
 """Seconds the check of one file may take."""
@@ -221,8 +224,9 @@ def request(file: LargeFile) -> str:
 
     Returns:
         Markdown: the path, the size and what exceeds the limit; the open marks on the file;
-        the excerpts from its start, middle and end, each in a fence under the number of the
-        line it begins in; and the start of its change, if an earlier content is known.
+        the excerpts from its start, middle and end, each in a fence, those from the middle
+        under the number of the line they begin in; and the start of its change, if an earlier
+        content is known.
     """
     text = file.text
     parts = [
@@ -383,10 +387,11 @@ class LargeFileJudge:
 
         Returns:
             "" for an answer calu can use. Otherwise one sentence for the model: there is no
-            reason; findings do not fit the verdict, or one has no reason; or an honest verdict
+            reason; findings do not fit the verdict, or one has no reason; the generated parts of
+            a "partly" generated file are not named, whatever the verdict; or an honest verdict
             lacks what it has to rest on. That is an existing file of the project as evidence for
             generated content, and the parts that were read for handwritten content. A "partly"
-            generated file needs both, and the names of its generated parts.
+            generated file needs both.
         """
         if not verdict.reason.strip():
             return "Give a `reason`."

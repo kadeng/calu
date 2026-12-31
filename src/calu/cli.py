@@ -1583,7 +1583,9 @@ describes a new database. `--sslmode` is not for rds-iam: IAM authentication alw
 
 
 def _check_setup_options(args: argparse.Namespace, variant: str | None) -> None:
-    """Refuse `calu setup` options that would be ignored, before anything is asked or stored.
+    """Refuse `calu setup` options that would be ignored, before anything is stored.
+
+    Only the question which database to use may come before this check (`_new_database`).
 
     Args:
         args: Parsed arguments of `calu setup`.
@@ -3756,9 +3758,10 @@ def cmd_start(args: argparse.Namespace, store: CredentialStore) -> None:
         store: The credential store (the user login).
 
     Raises:
-        CliError: If the options contradict each other (also `--no-attach` with `--plain` or
-            `--thinking`, and a token without `--relay`), no server answered, the server
-            refused or failed to start the session, or the client ended with an error.
+        CliError: If the options contradict each other (also a token without `--relay` and,
+            only without `--relay`, `--no-attach` with `--plain` or `--thinking`), no server
+            answered, the server refused or failed to start the session, or the client ended
+            with an error.
         CredentialError: If the credential store is corrupt (a wrong password is a CliError).
         psycopg.Error: On database errors.
         KeyboardInterrupt: On Ctrl-C while waiting for the server; the request was withdrawn
@@ -5959,7 +5962,8 @@ def _web_server_config(app: Any, host: str, port: int, tls: tuple[str, str] | No
 
     Args:
         app: The ASGI application (`calu.web.app.create_app`).
-        host: The loopback address it serves.
+        host: The loopback address given with `--host`. `cmd_web` hands the server its bound
+            sockets (`_web_sockets`), and those decide which addresses it serves.
         port: Its port.
         tls: The certificate file and the key file for HTTPS; None serves HTTP.
 
@@ -6310,7 +6314,8 @@ def cmd_doctor(args: argparse.Namespace, store: CredentialStore) -> None:
     where it comes from: the environment, the env file or the database
     (`doctor.key_source_findings`). Each key that is set, the database's included, is shown
     to its own provider's free model list, so an expired or revoked key is found before it
-    escalates every step (D131). A login that cannot be read is reported, not raised.
+    escalates every step (D131). If boto3 finds AWS credentials, AWS STS is asked whether it
+    accepts them (`doctor.aws_findings`). A login that cannot be read is reported, not raised.
 
     With `--db` the user login is used to check the database. It asks whether the database
     answers and whether its schema is current. It asks whether a stored checker text is an
@@ -7146,10 +7151,12 @@ def cmd_config(args: argparse.Namespace, store: CredentialStore) -> None:
     (`calu.admin.add_to_setting`).
 
     `models` takes the model in the place of the key: a model string, `auto` (chosen from
-    the credentials found, `detect_model`) or `default` (no stored model). It points every
-    checker, the narrator and the summarizer of the scope at that model
-    (`calu.admin.set_all_models`). It sets the checkers' effort to `--effort`, or to the
-    effort `auto` detected, and removes a stored effort when there is neither.
+    the credentials found, `detect_model`) or `default` (no stored model). It points the
+    checkers, the narrator, the summarizer and the redaction agent of the scope at that model
+    (`calu.admin.set_all_models`). The models of the honesty reviewer and the appeal judge
+    stay, and with `--project` so do those in the checker definitions. It sets the checkers'
+    effort to `--effort`, or to the effort `auto` detected, and removes a stored effort when
+    there is neither.
 
     Args:
         args: Parsed arguments (`action`, `key`, `value`, `project`, `changed`, `effort`).
@@ -9745,10 +9752,11 @@ def main(
     are read only by the commands that fetch them (`calu run`, `calu serve`, `calu doctor
     --keys`).
 
-    The keys stay hidden from Claude Code. A session (`calu run`, `calu serve`) removes them
-    (`SdkRunner.hidden_env`), and `calu login` starts `claude auth` without them
-    (`claude_login_command`). Other programs calu starts may inherit them (the browser of
-    `calu lightcycles`, for one).
+    The keys stay hidden from Claude Code in a session and at its login. A session (`calu run`,
+    `calu serve`) removes them (`SdkRunner.hidden_env`), and `calu login` starts `claude auth`
+    without them (`claude_login_command`). `calu wizard` does not hide them: the Claude Code it
+    starts inherits this environment unfiltered (`cmd_wizard`). Other programs
+    calu starts may inherit them (the browser of `calu lightcycles`, for one).
 
     `calu run`, `calu serve` and `calu ide` run through `_logged`: tracebacks go to their log
     file and stderr gets one line per error (D225).

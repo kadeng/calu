@@ -1,10 +1,11 @@
 /**
  * Installs and updates calu on the machine the extension runs on (the remote host, WSL or dev
- * container). The commands are built in `shared/bootstrap.ts`; they need sudo, so they run in a
+ * container). The commands are built in `shared/bootstrap.ts`; they may need sudo, so they run in a
  * terminal where the person types the password. Nothing starts without the answer to a modal.
  *
  *     Installer.install()  -> modal with the command -> terminal: curl install.sh | sudo bash
  *     Installer.update()   -> modal with the command -> terminal: sudo calu upgrade
+ *                             (without sudo for an installation of the user's own)
  *                          -> both: the terminal waits for Enter at the end and closes;
  *                             then the extension connects
  *     Installer.checkClaude()

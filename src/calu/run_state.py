@@ -333,7 +333,8 @@ class RunState:
     def release(self, tool_use_id: str) -> None:
         """Remove the record of a tool call if nothing is left in it.
 
-        It is called wherever a field was emptied; the record goes with the last field.
+        Callers use it after they emptied a field, so that the record goes with the last field.
+        A record emptied without it (`edits_over`) stays in `calls` and says the same as none.
         (`forget` removes the record of a step that is no tool call.)
 
         Args:

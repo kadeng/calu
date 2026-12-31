@@ -1,4 +1,4 @@
-"""Every link between calu's own Markdown files points at something that exists.
+"""Every relative link in the Markdown files of `DOCUMENTS` points at something that exists.
 
 A link to a file that was renamed, or to a heading that was rewritten, makes the documentation
 lie about itself, and nothing says so. Markdown renders a dead anchor as an ordinary link that
@@ -6,8 +6,8 @@ quietly scrolls nowhere. A hand check on 2026-11-10 found one: the guide's own t
 contents still pointed at a section that had been renamed. One such link is too many to leave
 to hand checks.
 
-Only relative links are checked. An `http(s)` link needs the network and would make the suite
-depend on other people's servers.
+An anchor is checked only when its target is one of these files too. An `http(s)` link is not
+checked: it needs the network and would make the suite depend on other people's servers.
 """
 
 import re

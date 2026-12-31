@@ -429,7 +429,7 @@ describe('a model row', () => {
 });
 
 describe('the Honesty card', () => {
-  /** The class and the text of each paragraph and mode of the card, in document order. */
+  /** The tag and the text of each paragraph and mode of the card, in document order. */
   const shown = (description: string) => {
     const { host } = recordingHost();
     const row = { key: 'honesty.mode', type: '', default: '"off"', default_value: 'off', description, value: 'track', is_set: true, kind: 'choice', choices: ['off', 'track', 'enforce-commit', 'enforce'] };

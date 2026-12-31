@@ -10,7 +10,11 @@ Each test starts from the judged project, saves one changed file as a person doe
 reads which units the review asked the model about. The fixture `outlined` runs each test
 three times: with a stand-in outline and the word search, with codalu in outline mode (the
 word search still decides) and with codalu in enforce mode (codalu decides). The scripted
-model calls everything honest and a contract changed when the doc comment's line did.
+model calls everything honest. Unless a test gives it other answers, it calls a contract
+changed when the doc comment's line did.
+
+The Rust tests at the end use the scenario `test-scenarios/codalu/impl_block_methods`. They
+are skipped in the run with the stand-in, which outlines Python only.
 """
 
 import re

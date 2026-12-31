@@ -1043,9 +1043,10 @@ class FileSync:
     async def _flush(self) -> None:
         """Send the queued changes as `ide.fs.changed` until the subscription ends.
 
-        Changes are sent after `quiet_s` seconds without a further one, at the latest
-        `BATCH_LATEST_S` seconds after the first, and never before the answer to
-        `ide.fs.subscribe` is written. A notification that cannot be written is logged.
+        Changes are sent after `quiet_s` seconds without a further one. If more keep arriving,
+        the wait ends at most `BATCH_LATEST_S + quiet_s` seconds after the first. Nothing is
+        sent before the answer to `ide.fs.subscribe` is written. A notification that
+        cannot be written is logged.
         """
         while True:
             await self._dirty.wait()

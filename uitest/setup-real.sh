@@ -35,7 +35,8 @@
 #   4. Sets every model role to Claude Haiku (`calu config models`), Claude Code's model to
 #      `haiku`, and sets Claude Code's sandbox on if this container can create user namespaces
 #      and off if it cannot (a container created by run.sh can; one with Docker's default
-#      seccomp profile cannot).
+#      seccomp profile cannot). If the container refuses the sandbox a /proc of its own, the
+#      script also switches on `claude.sandbox.weaker_nested_sandbox`.
 #   5. Runs `calu doctor --keys`.
 #   6. Starts `calu serve --insecure` in the tmux session `calu-real` (log:
 #      /tmp/calu-real-server.log).

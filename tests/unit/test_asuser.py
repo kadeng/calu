@@ -1,9 +1,9 @@
 """calu's own work as the unprivileged user (`calu.asuser`, D206): what needs no root.
 
 The switch itself needs root and is measured in a container (`scripts/manual/smoke_privileged.sh`,
-`spike_fs_identity.py` in the branch `archive/spikes`). These tests write only below
+`spikes/spike_fs_identity.py` in the commit `0f3ccaeb`). These tests write only below
 `tmp_path` and print nothing.
-Three of them read outside it: one looks up the real user and home in the system's user database,
+Some of them read outside it: three look up the real user in the system's user database,
 one stats `/usr/bin/env`, and one stats the installation's calu command, Python and `asuser`
 module, which the sudo check reads.
 """

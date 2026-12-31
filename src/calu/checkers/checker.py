@@ -16,8 +16,9 @@ write, also in what the tools read, a tag of that name is encoded (`calu.rules_b
 Caching per checked tool call: the previous check ended its cached prefix after its last step.
 That step is this check's step n-1. This check repeats all blocks before it byte for byte
 (`TurnRecord.render_parts`). The CachePoint after step n-1 therefore reads that entry, and the
-one after step n writes the next. Without steps yet, the two CachePoints sit after the prefix
-and after the completed turns. Pydantic AI's `Caching(messages=False)` capability adds the
+one after step n writes the next. In a turn without steps yet, the later CachePoint sits after
+the turn's head, and the earlier one after the completed turns, or after the prefix if there are
+none. Pydantic AI's `Caching(messages=False)` capability adds the
 breakpoints after the tool definitions and instructions on Anthropic and Bedrock. That makes
 four in total, the maximum. Providers with automatic prefix caching (Mistral, OpenAI) use the
 stable order, helped by a per-checker routing key (`calu.models.cache_settings`). Hybrid-SSM
@@ -183,10 +184,10 @@ def context_parts(context: CheckContext, prefix_heading: str) -> list[str | Cach
 
     Layout and the reason for the cache point positions: module docstring. Empty parts are
     left out. Of the candidate positions (after the prefix, after the completed turns, after
-    each of the last two steps) only the last two are kept, because the `Caching` capability
-    uses two more and providers accept four. A tag `rules` in the texts is encoded
-    (`encode_rules_tags`), block by block, so that an earlier block stays the same in the next
-    check.
+    each of the last two pieces of the running turn) only the last two are kept, because the
+    `Caching` capability uses two more and providers accept four. A tag `rules` in the
+    texts is encoded (`encode_rules_tags`), block by block, so that an earlier block stays the
+    same in the next check.
 
     Args:
         context: The check context.

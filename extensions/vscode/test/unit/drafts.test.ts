@@ -1,5 +1,8 @@
 // The composer's text when another session comes into view: a resumed conversation runs in a
 // new session and takes the unsent text along; every other session has a text of its own.
+// Two more tests check that a subagent's question does not change the tab while the user writes,
+// and that a high menu leaves its button free. The tests of the page run in a headless browser
+// (`inPage`) and are skipped without one.
 import { describe, expect, it } from 'vitest';
 import { draftFollows, draftOwner } from '../../src/shared/drafts';
 import { applyEvents, initialViewState, type ViewEvent, type ViewState } from '../../src/shared/viewState';

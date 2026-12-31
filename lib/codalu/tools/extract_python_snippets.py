@@ -7,7 +7,7 @@ each of them into a file of its own, so that ``codalu parse-check`` and
 
     python -I lib/codalu/tools/extract_python_snippets.py OUT_DIR ROOT...
 
-Most snippets are no Python at all. That does not matter: the comparison counts only the
+Most snippets are no Python at all. That does not matter: the comparison lists only the
 snippets on which the two parsers disagree. The script runs no code of the files it reads.
 """
 

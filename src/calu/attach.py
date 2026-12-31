@@ -1,7 +1,10 @@
-"""`calu attach`: a terminal client for a running session (agent/records/PLAN.md phase 4).
+"""`calu attach --plain`: the line client for a running session (agent/records/PLAN.md phase 4).
 
-    calu attach                                      # the session running in this directory
-    CALU_TOKEN=<token> calu attach ws://127.0.0.1:8765  # a session elsewhere, through a tunnel
+    calu attach --plain                              # the session running in this directory
+    CALU_TOKEN=<token> calu attach --plain ws://127.0.0.1:8765  # elsewhere, through a tunnel
+
+Without `--plain`, `calu attach` on a terminal normally starts the full-screen client
+(`calu.tui`); through a pipe it starts this one.
 
 It connects to the session's WebSocket, prints the current state and then every event, and
 sends what you type as a chat message. Several clients may be attached at the same time, and
@@ -57,7 +60,8 @@ The four relay commands work only through a relay of `calu serve` (agent/records
 D242): the full-screen client offers them with the database too.
 
 The events are rendered by `calu.run.format_event`, so an attached terminal shows the same
-lines as the terminal that started the session.
+lines as the terminal that started the session. The exception is an escalation, which is shown
+with this client's own commands (`render`).
 """
 
 import logging
@@ -1111,8 +1115,10 @@ FELL_BEHIND = "[reconnecting] the session closed the connection because this cli
 """What the line client prints before it connects again after falling behind."""
 
 MAX_RECONNECTS = 3
-"""How often `attach` connects again after falling behind without having received an event in
-between; after that it detaches instead of looping against a session it cannot keep up with."""
+"""How often in a row `attach` connects again after falling behind, instead of looping against a
+session it cannot keep up with. An event received on a connection that answered `state.get`
+starts the count again. After the last try `attach` detaches. If it fell behind before the answer
+to `state.get`, it treats the connection as failed instead."""
 
 
 REDIAL_FOR_S = 300.0

@@ -1,1 +1,1 @@
-"""The widgets of the full-screen client; each renders a part of `calu.tui.model.SessionModel`."""
+"""The widgets of the full-screen client: the message input, the transcript, lines and boxes."""

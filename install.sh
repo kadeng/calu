@@ -226,7 +226,8 @@ has_own_calu() {
     [ -x "$uv" ] && [ -d "$("$uv" tool dir 2>/dev/null)/calu" ]
 }
 
-# Step 1b. Arguments: the script's path ("" when it was read from a pipe), then its arguments.
+# Step 1b. Arguments: the script's path, then its arguments. For a script read from a pipe, bash
+# gives "main" or "" as the path; it counts as a pipe unless a file of that name exists here.
 # Root needs nothing here. A user must have asked for an installation without root, or have one
 # already, which `calu upgrade` updates; the script then says what it means. Otherwise it fails
 # before anything was downloaded or written, and prints the whole command for both ways, with
@@ -296,10 +297,11 @@ https_url() {
     esac
 }
 
-# Step 1a. Only when neither --source nor --ref was given. Argument: the script's path ("" when
-# it was read from a pipe, which cannot tell where it came from: then the default stays and a
-# warning says so). For a script inside a git checkout it asks on the terminal where to install
-# from, and sets SOURCE and REF:
+# Step 1a. Only when neither --source nor --ref was given. Argument: the script's path, "main" or
+# "" for a script read from a pipe (see `require_root`). A path that names no file counts as a
+# pipe, which cannot tell where it came from: then the default stays and a message says so. For a
+# script inside a git checkout it asks on the terminal where to install from, and sets SOURCE and
+# REF:
 #   1  origin's URL (SSH forms as https) at the current branch (detached: the commit); the
 #      default, and the answer without a terminal or with CALU_INSTALL_NONINTERACTIVE
 #   2  the checkout itself (file://) at its HEAD commit, unpushed commits included; it also
@@ -409,9 +411,10 @@ get_uv() {
 
 # Step 4, before the installation as root. uv refuses to replace a command in ROOT_BIN that
 # its receipt in ROOT_HOME/calu does not name ("Executable already exists"). A link into
-# ROOT_HOME is calu's own, left by a removal or an installation that broke off, so it is
-# deleted; uv writes it again. Any other file named `calu` or `calu-claude` there is not
-# calu's: the script fails and names it, and leaves it as it is.
+# ROOT_HOME is calu's own, so it is deleted, also when it belongs to a working installation
+# that is being updated. uv writes it again; if uv fails, the command stays missing. Any other
+# file named `calu` or `calu-claude` there is not calu's: the script fails and names it, and
+# leaves it as it is.
 clear_stale_commands() {
     local name path
     for name in calu calu-claude; do

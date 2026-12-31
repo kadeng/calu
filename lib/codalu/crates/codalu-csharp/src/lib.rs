@@ -3,10 +3,11 @@
 //! [`extract()`] walks the syntax tree of one file and returns its [`codalu_core::Facts`]:
 //!
 //! - Classes, structs, records, interfaces, enums, methods, constructors, operators, indexers,
-//!   local functions, delegates, and properties and events with code of their own are units.
-//!   Everything that has members is of kind `class`. A constructor is named `constructor`, an
-//!   indexer `Item`, and an operator `op_Addition`, as the compiler names it. Fields, enum
-//!   members and `{ get; set; }` properties belong to their class.
+//!   local functions, delegates, and properties and events that have code of their own or that
+//!   another class can supply are units. Everything that has members is of kind `class`. A
+//!   constructor is named `constructor`, an indexer `Item`, and an operator `op_Addition`, as the
+//!   compiler names it. An explicit conversion is named `op_Implicit` like an implicit one.
+//!   Fields, enum members and all other properties belong to their class.
 //! - Uses are recorded as written. Which declaration they lead to is decided in `codalu-core`,
 //!   by the rules it has for packages, inheritance and extension functions
 //!   ([`codalu_core::Scoping`]). It also joins the parts of a `partial` class.
@@ -46,8 +47,9 @@ pub fn module(path: &str, package: &str) -> String {
 /// - `text`: C# source, without a byte order mark.
 ///
 /// Returns:
-/// The number of types and members at any depth, or the first problem. A branch of an `#if` that
-/// cannot be read is one.
+/// The number of declarations at any depth, or the first problem. Types, members, accessors such
+/// as `get;` and the `(Type name)` of a `catch` count. A branch of an `#if` that cannot be read is
+/// a problem.
 pub fn check(text: &str) -> Result<usize, Problem> {
     let read = branches::read(text);
     if let Some(first) = read.unread.first() {

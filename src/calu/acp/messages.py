@@ -113,7 +113,7 @@ class SessionCapabilities(AcpModel):
 
 
 class ClientCapabilities(AcpModel):
-    """What the client offers the agent. calu reads only the session's config options from it."""
+    """What the client offers the agent. calu uses only the session's config options of it."""
 
     fs: FsCapabilities = Field(default_factory=FsCapabilities)
     terminal: bool = False

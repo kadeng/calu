@@ -45,7 +45,7 @@ async def _read_until(process, wanted: str, collected: list[str], errors: Path) 
         Everything read so far.
 
     Raises:
-        AssertionError: If stdout ends first.
+        pytest.fail.Exception: If stdout ends first.
     """
     stdout = process.stdout
     text = "".join(collected)

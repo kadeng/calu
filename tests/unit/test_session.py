@@ -1687,7 +1687,7 @@ async def test_a_fork_point_reaches_the_runner_and_the_uuids_are_recorded(tmp_pa
     assert turn is not None
     assert turn.prompt_uuid == "prompt-uuid"
     assert turn.last_entry_uuid == "assistant-uuid"
-    # A second prompt in the same turn does not move the fork point.
+    # A prompt after the end of the turn starts a new turn, which records its own uuid.
     session.context.user_input("and this", uuid="later-uuid")
     assert session.context.current is not None
     assert session.context.current.prompt_uuid == "later-uuid"  # a new turn, its own prompt
@@ -1926,10 +1926,10 @@ async def test_a_corrected_chat_summary_reaches_the_checkers(tmp_path: Path):
         await session.reload_summary()
         assert len([e for e in rec.of(Log) if "chat summary was changed" in e.message]) == len(said)
 
-        # D114: deleting a wrong summary is the obvious thing to do with one, and
-        # `calu summary --edit` stores the empty text and promises that the session applies it.
-        # An emptied summary therefore has to reach the checkers as the placeholder; treating
-        # "" as "nothing to apply" left them reading the summary the person had just deleted.
+        # D114: calu refuses to store an empty summary (`calu.admin.set_chat_summary`), but
+        # the row can be emptied or deleted directly in the database. The checkers must then
+        # get the placeholder; treating "" as "nothing to apply" left them reading the summary
+        # that was gone.
         store.summaries.append(("", 20))
         await session.reload_summary()
         assert session.context.summary == EMPTY_CHAT_SUMMARY
@@ -2463,9 +2463,9 @@ async def test_a_second_checker_on_a_route_runs_and_is_recorded(tmp_path: Path):
 async def test_a_deny_rule_escalates_before_any_checker_is_asked(tmp_path: Path):
     """The bound DOCUMENTATION.md claims for a wrong checker verdict (D124).
 
-    "A wrong ALLOW cannot reach the dangerous cases at all: the deny lists are evaluated before
-    any model is called, and a match escalates to a human at once -- the checkers are never
-    asked about it, so no verdict of theirs can overrule it." That sentence is a security claim.
+    It says that a deny rule can still stop a step after a wrong ALLOW: "Calu evaluates deny
+    rules before any model call, so no checker is asked about such a step". That sentence is a
+    security claim.
     It was held only by reading the code. The fake checker here would ALLOW everything, so if
     it were asked, the step would run.
     """

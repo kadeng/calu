@@ -438,7 +438,7 @@ def test_the_web_text_of_a_rule_list_reads_back_to_the_same_rules() -> None:
 
 
 class _AdminConn:
-    """A connection that records statements and says `calu_admin` is a member of rds_iam."""
+    """A connection that records statements and says whether `calu_admin` is in rds_iam."""
 
     def __init__(self, member: bool) -> None:
         """Start with no statements.

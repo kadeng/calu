@@ -1,7 +1,7 @@
 /**
  * The transcript as rows: what each item of the view state shows and what a click on it opens
- * (spec section 11, "direct manipulation"). Pure; a chat surface (native Swing now, an embedded
- * browser later) only draws `RowModel`s and sends their actions.
+ * (spec section 11, "direct manipulation"). Pure; a chat surface (the Android app's chat) draws
+ * the `RowModel`s and decides which of their actions it carries out.
  *
  *     ViewState.items[tab] ──rowsOf──► [RowModel]      one per item, same order, same id
  *
@@ -54,9 +54,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
 /**
- * Something a click does: an action of `CaluRemoteApi.act`, or "openTab" (handled by the surface).
+ * Something a click asks the chat surface to do. This module only names the action.
  *
- * @property name The action's name.
+ * @property name The action's name: "openFile", "openDiff", "editCheckerRoute" or "openTab".
  * @property args Its arguments.
  */
 data class RowAction(val name: String, val args: JsonObject)
@@ -70,7 +70,8 @@ data class RowAction(val name: String, val args: JsonObject)
  * @property text The row's main text.
  * @property markdown True if `text` is Markdown, false for plain text.
  * @property chip A decision to show as a chip ("ALLOW", "DENY", "ESCALATE", "PASS", or
- *   "UNJUDGED" for a PASS no checker judged, see `decisionChip`); "" for none.
+ *   "UNJUDGED" for a PASS no checker judged, see `decisionChip`), or "resolved" for a notice
+ *   that is settled; "" for none.
  * @property chipKind "ok", "error", "warning" or "" (how to colour the chip; "" is the muted
  *   colour, used for "UNJUDGED").
  * @property chipTooltip The chip's tooltip; "" for none.

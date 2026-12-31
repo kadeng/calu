@@ -1,7 +1,9 @@
 """The helper scripts of the test desktop, the root box and the manual runs, run without them.
 
-The scripts under test have fixed paths below `/tmp` and `/var/tmp`. A test runs a copy in which
-those paths point into its own directory, so nothing outside it is written.
+The scripts under test have fixed paths below `/tmp` and `/var/tmp`. A test runs a copy of a shell
+script in which those paths point into its own directory. `uitest/desktop.py` is loaded as it is,
+and its commands run in the shell of this machine. The test that starts a program with it passes
+a log name that leads into the test's directory. So nothing outside that directory is written.
 """
 
 import asyncio

@@ -32,7 +32,10 @@ FAKECALU = Path(__file__).parents[2] / "uitest" / "rootbox" / "fakecalu.py"
 
 @pytest.fixture
 def runtime() -> Iterator[Path]:
-    """Use a short `XDG_RUNTIME_DIR`, because a socket's path may be 107 bytes long at most."""
+    """A temporary directory with a short path, for a test to pass on as `XDG_RUNTIME_DIR`.
+
+    A socket's path may be 107 bytes long at most. The fixture sets no variable itself.
+    """
     with tempfile.TemporaryDirectory(prefix="crt-") as name:
         yield Path(name)
 

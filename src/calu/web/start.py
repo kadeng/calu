@@ -162,13 +162,14 @@ def clone_refusal(url: str) -> str | None:
 
 
 def repository_name(url: str) -> str:
-    """Derive a folder name from a git address, as `git clone` does.
+    """Derive a folder name from the last part of a git address.
 
     Args:
         url: The address, e.g. `https://github.com/kadeng/calu.git`.
 
     Returns:
-        The last part without `.git`, e.g. "calu"; "" if none can be derived.
+        The last part without `.git`, e.g. "calu"; "" if nothing is left, also for an address
+        that ends in `/.git`, where `git clone` takes the part before it.
     """
     last = re.split(r"[/:]", url.rstrip("/"))[-1]
     return last.removesuffix(".git")

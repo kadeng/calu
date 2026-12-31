@@ -13,16 +13,17 @@ SKIPPED = frozenset({".git", "node_modules", "__pycache__", ".venv", ".mypy_cach
 
 
 def at_word(text: str, column: int) -> tuple[int, str] | None:
-    """Find the `@` word the cursor is at the end of.
+    """Find the `@` word the cursor is in or at the end of.
 
     Args:
         text: One line of the composer.
         column: The cursor's column in that line.
 
     Returns:
-        `(start, partial)`: the column of the `@` and what follows it up to the cursor; None
-        if the cursor is not at the end of a word that starts with `@` at the start of the
-        line or after a space.
+        `(start, partial)`: the column of the last `@` before the cursor and what follows it
+        up to the cursor; text after the cursor is ignored. None if there is no such `@`, if
+        it is not at the start of the line or after a space, or if a space lies between it
+        and the cursor.
     """
     start = text.rfind("@", 0, column)
     if start < 0 or (start > 0 and not text[start - 1].isspace()):

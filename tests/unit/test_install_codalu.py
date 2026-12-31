@@ -1,17 +1,18 @@
 """The step of `install.sh` that builds codalu, and the Rust compiler it takes for it.
 
-The script's own functions run in bash. Every program they would start is a stand-in that
-appends its arguments to a log: `uv`, the tool environment's `python`, `rustup`, `cargo`,
-`rustc`, `curl`, `cc` and the downloaded `rustup-init`. So no network is used and nothing is
-installed outside the test's directory, and a test reads from the log which Rust
-installation the script took and what it asked of it.
+The script's own functions run in bash. `uv`, the tool environment's `python`, `rustup`,
+`cargo`, `rustc`, `curl`, `cc` and the downloaded `rustup-init` are stand-ins. Those for
+`rustup`, `cargo`, `curl` and `rustup-init` append their arguments to a log. `git` and the
+system's tools are the real ones. So no network is used and nothing is installed outside the
+test's directory, and a test reads from the log which Rust installation the script took and
+what it asked of it.
 
     source/                  a git repository with lib/codalu/marker and a rust-toolchain.toml
                              that pins PINNED
     path/                    the stand-ins, first on the PATH; the rest of the PATH has no
                              rustup, cargo or rustc
     home/                    HOME; a test asserts what the script wrote there
-    calls.log                one line per call of a stand-in
+    calls.log                one line per call of a stand-in that logs
 """
 
 import hashlib
@@ -275,9 +276,10 @@ def test_root_takes_its_own_rust_and_none_from_the_path(tmp_path: Path) -> None:
 
 
 def test_without_codalu_builds_nothing_and_a_failed_build_is_a_warning(tmp_path: Path) -> None:
-    """`--without-codalu` starts no program and records `codalu=0`. Without an option a
-    build that fails is a warning: the script ends with 0, says what a session does without
-    the program, and leaves none. With `--with-codalu` the same failure ends the script."""
+    """`--without-codalu` downloads nothing, starts neither rustup nor cargo, and records
+    `codalu=0`. Without an option a build that fails is a warning: the script ends with 0,
+    says what a session does without the program, and leaves none. With `--with-codalu` the
+    same failure ends the script."""
     skipped = install(tmp_path / "a", "--without-codalu", rustup=True)
     assert skipped.done.returncode == 0, skipped.done.stderr
     assert skipped.calls == [] and not skipped.program.exists()

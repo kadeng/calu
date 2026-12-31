@@ -762,9 +762,11 @@ async def _take_over_open(session: Session, states: Mapping[Path, HonestyState])
 async def _keep_open(session: Session) -> None:
     """Store which marks are open and which units have to be judged again, where it changed.
 
-    The next session in the checkout takes them over (`_take_over_open`). Whoever stores that
-    a content is verified, or certifies a commit, calls this first: if the process ends between
-    the two, the database knows too little trust and never too much.
+    The next session in the checkout takes them over (`_take_over_open`). Before calu itself
+    stores that a content is verified, or certifies a commit, it calls this: if the process
+    ends between the two, the database knows too little trust and never too much. A person's
+    certification (`honesty_states.trust`, `honesty_states.clear_mark`) is stored before this
+    runs.
 
     Side effects: writes to the database if something changed. A failed write is reported and
     tried again at the next call (`Recorder.attempt_value`).
@@ -1550,11 +1552,12 @@ async def _apply_record(session: Session, pending: PendingHonesty) -> None:
 
     In this order: the edited file and the files that commands wrote since the last look are
     watched (a written file's worktree joins the honesty scope); the checkers' marks are
-    recorded; the stored trust of every content a mark was opened on is withdrawn
-    (`SessionStore.distrust_file`); an edit that the edit checkers approved verifies the
-    file at the content they judged, and that verification is stored in the database with
-    the source "check" unless the file carries an open mark; the marks whose code is gone
-    are closed; and a plain commit made in a clean state is certified (`_certify`). A step
+    recorded; an edit that the edit checkers approved verifies the file at the content they
+    judged; the marks whose code is gone are closed; the stored trust of every content a mark
+    was opened on is withdrawn (`SessionStore.distrust_file`); the open marks and the units to
+    judge again are stored (`_keep_open`); the verification of the edit is stored in the
+    database with the source "check" unless the file carries an open mark; and a plain commit
+    made in a clean state is certified (`_certify`). A step
     that opened marks is counted for the notice to Claude (`_count_dishonest`); a save of
     the user is not.
 

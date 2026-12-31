@@ -99,7 +99,10 @@ class ClaudeRule:
         return not self.specifier or self._command.fullmatch(command) is not None
 
     def means_path(self, path: Path, workspace: Path, home: Path) -> bool:
-        """Tell whether a Read or Edit rule means a path, as `.gitignore` would.
+        """Tell whether a Read or Edit rule means a path, much as `.gitignore` would.
+
+        Unlike there, a rule without `/`, `./`, `~/` or `//` in front means any depth below the
+        project, also if it has a slash in the middle (`src/**`).
 
         A rule that names a directory means everything below it. The directory the rule starts
         from is meant only if everything in it is, as with `./` or `./**`; `.*` does not mean it,

@@ -2,7 +2,8 @@
 
 The scenarios of `tests/unit/arc_store_cases.py` run here on `DatabaseArcStore`, the same
 ones the in-memory twin passes. The rest is what only the database has. Every test works in
-a fresh test database (`db_url`) and touches nothing else.
+a fresh test database (`db_url`). Tests that set it up with `setup` or `user_login` also give
+the server-wide role `calu_admin` a new password. The test that uses `run` has its side effect.
 """
 
 import json
@@ -44,7 +45,11 @@ async def test_the_database_store_follows_the_rules_of_every_store(
 
 
 async def test_the_user_login_may_do_everything_the_store_does(db_url: str) -> None:
-    """Sessions and the command line use the role `calu_admin`, not the owner."""
+    """Sessions and the command line use the role `calu_admin`, not the owner.
+
+    The test covers the store's main actions. It leaves out `set_extra`, direct messages and
+    some of the reads.
+    """
     conn = await connect(await user_login(db_url))
     try:
         store = DatabaseArcStore(Db(conn))
@@ -228,7 +233,8 @@ async def test_calu_arc_runs_through_the_real_command_line(
 
 async def test_the_command_line_from_join_to_archive(db_url: str) -> None:
     """The actions of `calu arc` from join to archive, parsed by the real parser and carried out
-    on the database. `msg` and `info` are tested in the next test."""
+    on the database. `msg` and `info` are tested in
+    `test_the_command_line_sends_direct_messages_and_tells_about_members`."""
     owner = await connect(db_url)
     try:
         await setup(owner, db_url, "test:model")

@@ -116,7 +116,8 @@ def unknown_tools(
 
     A harness may add tools with its own updates. Such a tool goes to `default_route`, which is
     the command checker unless configured otherwise, so it is not unchecked. Naming them warns
-    the user that they exist.
+    the user that they exist. A harness may leave out the tools of MCP servers (`mcp__...`),
+    because the default route is meant for them.
 
     Args:
         offered: The tool names announced by the harness at startup.

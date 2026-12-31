@@ -6,7 +6,9 @@
 #   1. Builds the image `calu-rootbox:latest` when it is missing (or with --rebuild).
 #   2. Reuses a running container, starts a stopped one, or creates a new one. The calu
 #      checkout is mounted read-only at /src/calu; nothing else of the host is mounted,
-#      no port is published, and the container is not privileged.
+#      no port is published, and the container is not privileged. An existing container
+#      keeps its old image, also with --rebuild, and the checkout it was created from.
+#      Delete it first (see below) to change either.
 #   3. Waits for PostgreSQL inside, then runs `rootbox-install` (calu for root and for ada).
 #
 # Afterwards:  docker exec -it calu-rootbox bash            (root)

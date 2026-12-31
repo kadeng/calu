@@ -102,7 +102,8 @@ async def test_one_user_password_serves_every_database_feature_after_the_switch(
     `store`: the password opens root's `user` entry. `place-file`: root's store holds no
     login. The place file names the database without a secret (root's calu was set up with a
     user password), and the database accepts the typed password for `calu_admin`. Either way
-    the client asks nothing again.
+    the client asks nothing again. Three features stand for all of them: the session list,
+    saving a checker's instructions and setting the honesty mode.
 
     Side effects (root box only): the test database's schema, roles and user password; a
     saved instruction of the command checker and the honesty mode `track` in that database;

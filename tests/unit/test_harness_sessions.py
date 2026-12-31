@@ -3,7 +3,9 @@ tools made it.
 
 Claude Code is played by the fake runner, Antigravity CLI by the scripted ACP server with calu's
 real hook, and calu's own agent runs with a scripted model. The checkers are rule-based fakes. The
-tests run git and small commands, and write only below `tmp_path`.
+tests run git and small commands, and write only below `tmp_path`, except for the socket of the
+Antigravity hook: it is in a directory of its own in the system's temporary directory, which is
+removed at the end.
 """
 
 import json
@@ -108,8 +110,8 @@ def command(name: str, line: str, project: Path) -> dict[str, Any]:
 
     Returns:
         The action for `session_on`. The fake runner and the scripted server run nothing
-        themselves, so they are told what the command writes: it is run in a copy of the
-        project first.
+        themselves, so they are told which Python files the command creates or changes (other
+        files are left out): it is run in a copy of the project first.
     """
     given = {"claude": {"command": line}, "antigravity": {"CommandLine": line}}
     tool = {"claude": "Bash", "antigravity": "run_command"}
@@ -207,8 +209,8 @@ async def one_turn(
     Args:
         session: The session.
         recorder: Its events.
-        then: What has to hold before the session is stopped, for work that goes on in the
-            background.
+        then: What to wait for before the session is stopped, for work that goes on in the
+            background. After 5 seconds the session is stopped anyway.
     """
     async with anyio.create_task_group() as tasks:
         await session.start(tasks)

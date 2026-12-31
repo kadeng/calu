@@ -459,8 +459,9 @@ export function updateRow(handle: RowHandle, view: SettingsRowView, host: RowHos
  * @param host The dialog.
  * @returns Nothing. A text field with a known `attempted` text shows that text again (so that
  *   it can be corrected; Escape restores the stored value). Otherwise, including for a toggle or
- *   a select, the control shows the stored value. The message goes to the error line, and the
- *   row is marked invalid (see `setRowError`).
+ *   a select, the control shows the view's value, but a text field that the user is editing
+ *   keeps its text (see `refreshRow`). The message goes to the error line, and the row is marked
+ *   invalid (see `setRowError`).
  */
 export function failRow(handle: RowHandle, message: string, attempted: string | undefined, host: RowHost): void {
   if (handle.control.keepsText && attempted !== undefined) {

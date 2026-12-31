@@ -1,7 +1,8 @@
 """A real browser and a real HTTP server for the web interface tests.
 
 The tests skip unless the browser is installed: `scripts/get-browser.sh` does that without
-root. They are marked `browser` as well as `db`, so the default test run never needs either.
+root. They are marked `browser`, and also `db` where they use the test database, so the default
+test run never needs either.
 """
 
 import os

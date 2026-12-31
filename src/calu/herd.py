@@ -275,7 +275,7 @@ class TokenRow:
 
 
 async def close_gone(db: Db) -> int:
-    """Close the open escalations of sessions that are gone, so the queue holds none of them.
+    """Close the open escalations of sessions that are known to be gone.
 
     An escalation is closed and recorded as "cancelled", with a note that says why, because
     nobody decided it (agent/records/PLAN.md D57). That happens when its session
@@ -372,8 +372,9 @@ def process_exists(pid: int) -> bool:
 async def sessions(db: Db, active_only: bool = True, recent_ended: int = 0) -> list[SessionRow]:
     """List the sessions of all hosts, newest first.
 
-    Side effects: closes the open escalations of sessions that are gone first (`close_gone`),
-    so `open_escalations` counts only questions somebody still waits for.
+    Side effects: closes the open escalations of sessions that are known to be gone first
+    (`close_gone`), so `open_escalations` does not count them. Those of a session that is only
+    silent still count.
 
     Args:
         db: A connection with read access to `sessions` (the user login or the owner).
@@ -643,7 +644,7 @@ def age_text(seconds: float) -> str:
 
 @dataclass(frozen=True)
 class ConversationRow:
-    """One Claude conversation of a directory, as `calu list-sessions` shows it (D203).
+    """One conversation with a coding agent in a directory, as `calu list-sessions` shows it (D203).
 
     A conversation is what one conversation id names. It may span several `sessions` rows,
     one per `calu run` that started or resumed it.
@@ -702,7 +703,7 @@ class ConversationRow:
 async def conversations(
     db: Db, directory: str, hostname: str, os_user: str, limit: int = 5
 ) -> list[ConversationRow]:
-    """List the Claude conversations of one directory that have a stored turn (D203).
+    """List the conversations of one directory that have a stored turn, of every agent (D203).
 
     Only the runs of one host and one OS user count: Claude Code keeps a conversation's
     transcript in that user's home directory on that host, so a conversation recorded for the
@@ -1026,8 +1027,9 @@ async def stored_conversations(
 async def escalations(db: Db, session_id: str | None = None) -> list[EscalationRow]:
     """List the open escalations, oldest first.
 
-    Side effects: closes the open escalations of sessions that are gone first (`close_gone`),
-    so the list holds only questions whose answer a running session would act on.
+    Side effects: closes the open escalations of sessions that are known to be gone first
+    (`close_gone`). Those of a session that is only silent stay in the list, marked by
+    `EscalationRow.unanswerable`.
 
     Args:
         db: A connection with read access to `escalations`.
@@ -1911,8 +1913,9 @@ class StepStats:
     slowest_gate_ms: int | None
     """The same measurement's maximum, which is the delay a user actually notices."""
     median_wait_s: int | None
-    """Median time a resolved escalation waited for its answer, in seconds. This is a measure
-    of the people, not of calu. None when no escalation was resolved in the window."""
+    """Median time from asking an escalation to resolving it, in seconds. Cancelled ones count
+    too, also those that calu closed because their session was gone. None when no escalation
+    was resolved in the window."""
     resolved: int
     """Escalations resolved in the window (allowed, denied, answered or cancelled)."""
 
@@ -1921,8 +1924,9 @@ class StepStats:
         """Share of the steps that no checker ran on.
 
         Returns:
-            A value between 0 and 1, or None when no step was recorded. The rules settle these
-            steps without a model call, so the share is what keeps the token bill down.
+            A value between 0 and 1, or None when no step was recorded. These steps cost no
+            checker tokens. They include those that no rule settled (`rules_unlisted`,
+            `rules_silent`).
         """
         if self.steps <= 0:
             return None
@@ -1967,8 +1971,9 @@ async def step_stats(db: Db, since_days: int | None = None) -> StepStats:
     steps they saw, this one says how many steps reached them at all. Both read the record and
     cost nothing.
 
-    The first measure is the share of steps that no checker ran on. The allow and deny lists
-    (`calu rules`) settle those steps without a model call, so they are free.
+    The first measure is the share of steps that no checker ran on, which cost no checker
+    tokens. The steps that the allow and deny lists (`calu rules`) settled are counted apart
+    from those they did not settle.
 
     The second measure is the delay of the gate. Everything calu does sits between Claude Code
     asking to run a tool and the tool running, so the time of that decision is the cost in

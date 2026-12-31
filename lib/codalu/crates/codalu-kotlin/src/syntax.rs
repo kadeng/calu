@@ -1,8 +1,8 @@
 //! The Kotlin syntax tree, and the only place that touches the parser.
 //!
 //! The parser is `ktrs-parser`, a port of the Kotlin compiler's own. Its nodes have the
-//! compiler's names (`CALL_EXPRESSION`, `VALUE_PARAMETER`). Three things need care before a
-//! file reaches it:
+//! compiler's names (`CALL_EXPRESSION`, `VALUE_PARAMETER`). Four things about it need
+//! care:
 //!
 //! - It takes `\n` as the only line end. [`Tree`] gives it such a text and translates every
 //!   position back, so that callers only see offsets of the text they passed in.
@@ -19,14 +19,14 @@ use std::ops::Range;
 use std::panic::resume_unwind;
 use std::thread;
 
-/// Depth of brackets from which a file is refused.
+/// Depth of brackets above which a file is refused.
 const MAX_BRACKETS: usize = 500;
-/// Depth of brackets from which a file is refused if the parser may read each level twice.
+/// Depth of brackets above which a file is refused if the parser may read each level twice.
 const MAX_REPEATED: usize = 8;
-/// Number of `<` on one line without a `>` from which a file is refused. The parser looks for
+/// Number of `<` on one line without a `>` above which a file is refused. The parser looks for
 /// the end of a type argument list at each of them.
 const MAX_ANGLES: usize = 100;
-/// Number of tokens that can nest without brackets, such as `else` and `-`, from which a file is
+/// Number of tokens that can nest without brackets, such as `else` and `-`, above which a file is
 /// refused. More could need a stack of more than 512 MiB.
 const MAX_LEVELS: usize = 128 * 1024;
 /// Stack one nesting level needs at most. Measured with the parser: 1.3 KiB in an optimized
@@ -34,7 +34,7 @@ const MAX_LEVELS: usize = 128 * 1024;
 const LEVEL_BYTES: usize = 4 * 1024;
 /// Stack for everything that does not nest.
 const BASE_BYTES: usize = 16 * 1024 * 1024;
-/// Depth of the tree from which a file is refused. Long chains such as `a + b + c` make a deep
+/// Depth of the tree above which a file is refused. Long chains such as `a + b + c` make a deep
 /// tree without nesting in the text.
 const MAX_DEPTH: u32 = 2_000;
 

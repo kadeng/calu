@@ -142,10 +142,10 @@ class ShellPath:
     kind: Literal["read", "write"]
     via: str
     search: SearchSpec | None = None
+    """For a recursive search (`grep -r`, `rg`): what it reads below the directory (D149)."""
     left_out: bool = False
     """Whether the word seems to name what the command leaves out (`_left_out`). A mere guess: only
     the rule for decoy folders, which hold nothing worth protecting, does not ask then."""
-    """For a recursive search (`grep -r`, `rg`): what it reads below the directory (D149)."""
 
 
 @dataclass(frozen=True)
@@ -286,9 +286,10 @@ def command_variants(command: str, words: list[str] | None = None) -> list[str]:
     strips them one layer at a time and returns every stage. So a rule written for the plain
     command matches all of them, up to a limit: it stops after 10 rounds, each of which strips at
     most one wrapper, so what follows deeper nesting is not returned on its own. It is used
-    only for rules that hold a command back: the command deny list, and the `deny` and `ask`
-    rules of Claude Code's settings that calu's own agent applies. An allow rule must match the
-    command as written, so the extra forms can never let a step through.
+    only for checks that can hold a command back: the command deny list, the `deny` and `ask`
+    rules of Claude Code's settings that calu's own agent applies, and the recognition of
+    commands that commit or that apply a diff. An allow rule must match the command as written,
+    so the extra forms can never let a step through.
 
     Args:
         command: One simple command as the splitter recorded it.

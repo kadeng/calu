@@ -414,8 +414,10 @@ def _awk(arguments: Sequence[str]) -> tuple[Printed | None, list[str]]:
         arguments: Its arguments.
 
     Returns:
-        The lines its program selects (`NR==A`, `NR>=A`, `NR>A`, each optionally with
-        `&& NR<=B` or `&& NR<B`), None for another program; and its file arguments.
+        The lines of the first comparison in its program of the form `NR==A`, `NR>=A` or
+        `NR>A`, the last two optionally with `&& NR<=B` or `&& NR<B`; None without one; and its
+        file arguments. The rest of the program is ignored: `NR==5,NR==10` gives line 5 only.
+        With `-f` None and no files.
     """
     words = list(arguments)
     program: str | None = None

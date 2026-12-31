@@ -65,8 +65,8 @@ def play(project: Path, *turns: list[dict[str, Any]], **script: Any) -> Antigrav
     Args:
         project: The project directory; the script is written into it.
         *turns: The actions of each turn.
-        **script: Other fields of the script; `config` is the runner's configuration and
-            `system_append` its addition to the system prompt.
+        **script: Other fields of the script. `config` is not written there: it is the
+            runner's configuration.
 
     Returns:
         The runner.
@@ -558,7 +558,11 @@ async def test_the_environment_and_the_prompt_the_program_gets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The checkers' key and the hidden names are blank; the briefing goes into the prompt of
-    a new conversation."""
+    a new conversation.
+
+    The program writes its whole environment to `env.json` in `tmp_path`. Apart from the blank
+    names, that includes the variables of the test run.
+    """
     monkeypatch.setenv("ANTHROPIC_API_KEY", "secret")
     monkeypatch.setenv("MY_SECRET", "secret")
     seen: dict[str, Any] = {}
@@ -634,7 +638,7 @@ def test_as_root_agy_and_its_login_are_those_of_the_user(
 
 
 def test_the_harness_is_registered(tmp_path: Path) -> None:
-    """Its names, its section of the settings, and the report level in the system prompt."""
+    """Its names, its section of the settings, and the default report level there."""
     harness = harness_registry.get("antigravity")
     assert (harness.name, harness.product_name) == ("antigravity", "Antigravity CLI")
     config = harness.settings.with_agent(Config(), model="neon", effort="low")
@@ -707,7 +711,7 @@ async def test_side_question_cleans_up_side_map_and_call_decisions_stay_bounded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`side_question` removes its fork id from `_side` on both success and failure,
-    `_remember_call_decision` caps `_approved`/`_refused` at `MAX_TRACKED_CALLS`, and
+    `_remember_call_decision` caps `_approved` at `MAX_TRACKED_CALLS`, and
     `gemini_dir` with `~` expands via `asuser.expanduser` rather than creating `./~`."""
     from calu import asuser
     from calu.harness.adapters.antigravity.acp_runner import MAX_TRACKED_CALLS
@@ -733,7 +737,7 @@ async def test_side_question_cleans_up_side_map_and_call_decisions_stay_bounded(
         assert runner._side == {}
         monkeypatch.setattr(runner._peer, "request", original_request)
 
-    # `_approved` and `_refused` are bounded and drop entries on `PostToolUse`.
+    # `_approved` is bounded: the oldest entries are dropped.
     for i in range(MAX_TRACKED_CALLS + 10):
         runner._remember_call_decision(f"call-{i}", refused=False)
     assert len(runner._approved) == MAX_TRACKED_CALLS

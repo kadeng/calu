@@ -1,5 +1,5 @@
-"""The tests run a whole session of a root calu for another uid, as a process (D206, D211,
-D215, D225).
+"""The tests run `calu run` of a root calu as a process: a whole session for another uid, one
+for root itself, and the refusal without a named user (D206, D211, D215, D225).
 
 `uitest/rootbox/fakecalu.py` is calu's own command line with a scripted runner and fake
 checker models. Everything except Claude Code and the model calls is the real path: the
@@ -163,10 +163,11 @@ async def test_a_session_whose_claude_code_is_root_has_no_token_free_socket(
     """`--user root`: a command of Claude Code would be a root client of the root socket.
     The session therefore opens no socket for root clients without a token.
 
-    Side effects (root box only): writes a session row and the project to the test database
+    Side effects (root box only): migrates, seeds and configures the test database
     (`prepare`); writes a credential store and the fake runner's script below `tmp_path`;
     runs the fake calu as a child process that starts a session with its sockets on
-    127.0.0.1 and writes `made.txt` into the project as root."""
+    127.0.0.1, writes the session's rows to the test database and writes `made.txt` into
+    the project as root."""
     workspace = tmp_path / "project"
     workspace.mkdir()
     user_url = await prepare(db_url, workspace)

@@ -404,9 +404,11 @@ class UnitOutcome(ReviewOutcome):
 
     arrived: int = 0
     """How many tasks were answered. With `problem` set, `results` has the files whose tasks
-    were all answered, and the fields below hold what was answered."""
+    were all answered, the token counts are those of the answered tasks (not 0 as in
+    `ReviewOutcome`), and the fields below hold what was answered."""
     contracts: tuple[ContractOfUnit, ...] = ()
-    """The units whose contract changed."""
+    """The units whose contract changed, from the tasks about a whole file's change. For the
+    units of a file with a plan see `answers`."""
     cache_read_tokens: int = 0
     """How many of `input_tokens` the provider read from its prompt cache."""
     asked: int = 0
@@ -564,7 +566,7 @@ FAILURES_ENOUGH = 3
 
 
 def _over_budget(task: UnitTask) -> UnitVerdict:
-    """Answer a task for which the model used up its requests.
+    """Answer a task that went over its budget, in model requests or in output tokens.
 
     Args:
         task: The task: an honesty task, or one that only asks about the contract of one
@@ -888,7 +890,8 @@ class UnitReviewer:
     usage_limits: UsageLimits = field(
         default_factory=lambda: UsageLimits(request_limit=30, output_tokens_limit=60_000)
     )
-    """The budget of one task."""
+    """The limits of one run of a task. A run that exceeds them or is cut off is repeated once
+    with the full limits (`calu.models.run_bounded`)."""
     max_tokens: int = MAX_ANSWER_TOKENS
     """Cap on the output tokens of one answer."""
     batch_files: int = 20
@@ -1142,7 +1145,8 @@ class UnitReviewer:
             """Send one task; on a failure note the problem and let the others go on.
 
             After `FAILURES_ENOUGH` failures without an answer in between, the provider is
-            taken to be out of order, and the tasks that are left are not sent.
+            taken to be out of order: the requests that are still running are cancelled, and
+            the tasks that are left are not sent.
 
             Args:
                 shared: The batch's shared text.

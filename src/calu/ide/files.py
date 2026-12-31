@@ -1,4 +1,4 @@
-"""File synchronisation of `calu ide`: the rules, without any file access.
+"""File synchronisation of `calu ide`: the rules, without access to the project's files.
 
     request path ──► clean_path ──► a canonical relative path, or the error "path refused"
     git's output ──► listed_paths / status_paths ──► the paths a manifest is made of
@@ -10,8 +10,9 @@
 
 The contract is
 `45923e43:agent/records/notes/jetbrains-sync-spec.md`. This module holds what can be decided
-from values alone; `calu.ide.filestore` touches the files and `calu.ide.filesync` answers the
-requests. Every function here is free of side effects unless its docstring names one.
+from values alone, except that `private_prefixes` resolves the links of calu's own directories;
+`calu.ide.filestore` touches the files and `calu.ide.filesync` answers the requests. Every
+function here is free of side effects unless its docstring names one.
 """
 
 import base64
@@ -386,8 +387,8 @@ class HashCache:
 
     An entry is only stored for a file whose mtime lies at least `racy_ns` before the moment
     it was hashed: a write within the same clock tick as the hashed content would leave the
-    signature unchanged. `last` also answers for those files; it is what a change
-    notification names as the content before.
+    signature unchanged. `last` and `seen` also answer for those files; a change
+    notification takes the content before from `seen`.
     """
 
     def __init__(self, racy_ns: int = 2_000_000_000, clock: Callable[[], int] = time.time_ns):
@@ -539,7 +540,8 @@ class Listing:
     head: str | None
     """HEAD when the listing was made; None outside git or without a commit."""
     git: bool
-    """Whether git made the listing (a listed directory is then a submodule)."""
+    """Whether git made the listing (a listed directory is then a submodule or a nested
+    repository)."""
     paths: list[str]
     """Every listed path, sorted; described page by page."""
     missing: list[str]

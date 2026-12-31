@@ -1,5 +1,6 @@
-# Image for the VSCode extension's integration tests: a real VSCode under xvfb, Node for the
-# build, Python 3.14 with calu's dependencies for `calu ide` and the scripted session.
+# Image for the VSCode extension's integration tests: xvfb and the libraries a real VSCode needs
+# (the test run downloads VSCode itself into /work/ext/.vscode-test), Node for the build, and
+# Python 3.14 with calu's dependencies for `calu ide` and the scripted session.
 #
 # Build context: a directory with the repository's pyproject.toml and uv.lock only
 # (extensions/vscode/scripts/test-in-docker.sh prepares it). The repository is mounted

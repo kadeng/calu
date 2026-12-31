@@ -10,20 +10,23 @@ the turn has ended, forgets to report a subagent's command, or answers two messa
 Each of these once left a session "running" for good, where it takes no more messages.
 
 Each scenario gets a small git repository of its own below `--work` and a session of its own,
-started with `calu start`. The script is then an ordinary client of that session. After every
-interrupt it asks for the same three things:
+started with `calu start`. The script is then an ordinary client of that session. After an
+interrupt most scenarios check the same three things:
 
     interrupt ──► the turn ends ──► "idle", and it stays idle ──► the next message is answered
 
-and that no process of the interrupted command is left in the project's directory.
+If a command was running, they also check that no process of it is left in the project's
+directory. `message_right_after`, `queued_before` and `chaos` check only that the session gets
+idle and that messages are answered.
 
-It prints one line per scenario and one per failure, and ends with 1 if anything failed. The
-whole event stream of a scenario goes to `<work>/<agent>-<scenario>.log`.
+It prints one line per scenario and one per failure, and ends with 1 if anything failed. Every
+event of a scenario goes to `<work>/<agent>-<scenario>.log`, its content cut to 400 characters.
 
 Needs: `calu` on the PATH, set up, with a `calu serve` of the same user whose projects directory
 holds `--work`; the agent enabled in calu's settings and logged in. Run it in a container: the
-prompts make the agent run shell commands (`sleep`, `echo`, and `git reset --hard`, which the
-script refuses). Every scenario costs a few requests to a real model, `chaos` about ten.
+prompts make the agent run shell commands (`sleep`, `echo`, and `git reset --hard`). The
+script interrupts the `git reset --hard` while calu asks about it; the command runs if calu does
+not ask. Every scenario costs a few requests to a real model, `chaos` about ten.
 """
 
 from __future__ import annotations

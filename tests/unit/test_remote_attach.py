@@ -293,7 +293,7 @@ async def test_a_local_session_whose_process_is_gone_ends_the_client_at_once(
 
 
 async def test_a_remote_session_is_still_tried_again(tmp_path, monkeypatch) -> None:
-    """Without the check (an address given on the command line) the client keeps trying."""
+    """The client keeps trying while the check does not say that the session's process is gone."""
     monkeypatch.setattr(connection_module, "REDIAL_DELAYS_S", (0.1,))
     model = SessionModel()
     async with anyio.create_task_group() as tg, tunnelled(tmp_path, tg) as (run, tunnel):

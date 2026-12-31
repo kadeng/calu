@@ -2,9 +2,12 @@
 
 Two kinds of test reach outside the process:
 
-- The status test (`test_the_status_reports_the_tools_and_a_missing_database`) runs the real
-  environment check: it starts `uv --version` and a `bwrap` test, looks up tmux and screen,
-  and reads the tester's Claude Code settings. Its docstring says what it prints.
+- Two tests request `ide.status`, which runs the real environment check: it starts a `bwrap`
+  test, looks up tmux and screen, and reads the tester's Claude Code settings.
+  `test_the_status_reports_the_tools_and_a_missing_database` replaces `claude --version`, and
+  its docstring says what it prints.
+  `test_the_workspaces_running_session_is_attached_beside_a_stopped_one` starts the real
+  `claude --version`.
 - The last process test starts the `calu ide` entry point as a child process on pipes, with
   calu's configuration and state directories moved into the test's temporary directory.
 """
@@ -334,7 +337,11 @@ async def test_the_workspaces_running_session_is_attached_beside_a_stopped_one(
     tmp_path: Path, store: CredentialStore, own_runtime_directory: Path
 ):
     """`calu serve` keeps a session that another one replaced in its directory; its socket
-    answers, and the editor was told that several sessions match."""
+    answers, and the editor was told that several sessions match.
+
+    Side effects: the two `ide.status` requests run the real environment check. It starts
+    `claude --version` and a `bwrap` test, and reads the tester's Claude Code settings.
+    """
     sockets = own_runtime_directory / "calu" / "sessions"
     async with (
         served_on_socket(tmp_path, sockets / "aaaa1111.sock") as replaced,

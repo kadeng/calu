@@ -1,4 +1,6 @@
 // Pure helpers of the chat webview: texts, session dropdown, tabs, setup cards, usage, links, images.
+// The tests of a stopped session's composer, header and card run the real webview in a headless
+// browser (`inPage`) and are skipped without one.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {

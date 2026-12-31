@@ -2,8 +2,10 @@
 
 Design: 45923e43:agent/records/notes/dev-containers-design.md, section 5.2.
 
-Every command goes to a fake runner that records the argument lists and the standard input
-and answers from a scripted container; no docker, no network and no database is used.
+Docker commands go to a fake runner that records the argument lists and the standard input
+and answers from a scripted container; no docker, no network and no database is used. The
+tests of step 3c run its script for real with `sh`, on a made-up installation below pytest's
+temporary directory, and the test of the Docker guard runs `true`.
 Every key and password here is made up.
 """
 

@@ -6,8 +6,8 @@ judge and something goes another way than usual: the content an edit gives a fil
 trusted from elsewhere, the review fails, the check of an edit is cancelled. An outside
 review of 2026-12-19 named them (`agent/records/notes/test-plan.md`, AV6).
 
-Each test runs a session with the scripted runner on a temporary git repository. No
-real model is called.
+Most tests run a session with the scripted runner on a temporary git repository. Two
+check `HonestyState` and `RunState` without a session. No real model is called.
 """
 
 from pathlib import Path

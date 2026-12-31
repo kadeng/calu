@@ -1,9 +1,10 @@
 """`honesty.codalu.mode` "enforce": codalu's answer decides which units are judged again.
 
-The tests call `_judge_dependents` on a session that never runs a turn and read what its
-honesty state records. The projects are scenarios below `test-scenarios/codalu/`, each
-with a README that lists what is expected. The tests with the real program are skipped
-when it was not built; the fallbacks are tested with the scripted worker.
+Most tests call `_judge_dependents` on a session that never runs a turn and read what its
+honesty state records. Others call the lookup of changed names, the plan of a review or a
+helper directly. The tests with the real program use scenarios below
+`test-scenarios/codalu/`, each with a README that lists what is expected. They are skipped
+when the program was not built; the fallbacks are tested with the scripted worker.
 """
 
 from dataclasses import replace
@@ -339,8 +340,9 @@ async def test_where_codalu_does_not_decide_the_search_does(
 ) -> None:
     """With the scripted worker on the small repository of the honesty tests, where
     `main` in `src/app.py` calls `fields`. A unit codalu refuses to outline, a worker that
-    dies, and a change of a file's top level are all answered by the word search, so
-    `main` is recorded each time. codalu is not asked about a top-level change at all."""
+    dies, and a change of a file's top level are all answered by the word search. It
+    records `main` for the first two and the top level of `src/app.py` for the third.
+    codalu is not asked about a top-level change at all."""
     test_honesty_session.with_caller(repo)
     control = repo.parent / "control.json"
     monkeypatch.setattr(codalu_link, "confined", scripted(control))

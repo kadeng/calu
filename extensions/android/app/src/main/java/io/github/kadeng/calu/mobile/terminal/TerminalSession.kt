@@ -131,7 +131,10 @@ class TerminalSession(
     @Volatile
     private var run: Run? = null
 
-    /** Open the tab: the first time on a connection a shell starts. Otherwise nothing happens. */
+    /**
+     * Open the tab: a shell starts if there was none yet. After a shell has ended, also with an earlier
+     * connection, only [start] opens another one.
+     */
     fun open() {
         if (current.value.phase == ShellPhase.NotStarted) start()
     }

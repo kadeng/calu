@@ -143,9 +143,10 @@ async def _marker_review(session: Session, checkouts: Sequence[Checkout]) -> Non
     """Run the review an agent asked for and keep its outcome for the main agent.
 
     The review is calu's own, not a person's: it judges the unreviewed and the marked
-    files, certifies no commit, does not run without a baseline or with
-    `honesty.sufficient_trust` "user", and not within `REVIEW_RETRY_S` of a failed one. It
-    does run when the last review looked at the same files (`ReviewRun.again`).
+    files, certifies no commit, does not run with `honesty.sufficient_trust` "user", and
+    not within `REVIEW_RETRY_S` of a failed one. Without a baseline it judges only the
+    marked files, and does not run if there are none. It does run when the last review
+    looked at the same files (`ReviewRun.again`).
 
     Side effects: as `_run_review`. Sets `_marker_note` to `MARKER_CLEAN`, to
     `MARKER_OPEN` with the state of these checkouts (and which marked files hold what the user

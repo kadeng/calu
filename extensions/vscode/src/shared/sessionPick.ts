@@ -130,8 +130,9 @@ export function goneSession(entry: SessionEntry, running: string | null): GoneSe
  * Build the row of a stored conversation.
  *
  * @param c The conversation.
- * @returns The row: label = its last user input (one line); description = its coding agent,
- *   turns and age; detail = the conversation's id and whether it was started without calu.
+ * @returns The row: label = its name, if it has one, and its last user input (one line), or
+ *   "(no user input)" without either; description = its coding agent, turns and age; detail =
+ *   the conversation's id and whether it was started without calu.
  */
 function storedPick(c: StoredConversation): SessionPick {
   return {

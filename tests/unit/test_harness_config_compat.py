@@ -2,8 +2,8 @@
 
 Verifies that:
 1. A full stored-settings JSON fixture (matching PostgreSQL `config.value` rows across global
-   and project scopes) loads into the exact same `Config` after moving `ClaudeConfig` and
-   `SandboxConfig` into `calu.harness.adapters.claude.config`.
+   and project scopes) still loads after moving `ClaudeConfig` and `SandboxConfig` into
+   `calu.harness.adapters.claude.config`, and a selection of its fields has the stored values.
 2. `docs/CONFIGURATION.md` matches `calu.configdoc.configuration_markdown()` verbatim.
 3. `ClaudeSettingsBridge` reads and updates `Config.claude` cleanly without mutating the input.
 """

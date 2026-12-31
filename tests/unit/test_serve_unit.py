@@ -1,6 +1,8 @@
-"""`calu serve` without a database: a session whose start cannot be reported is stopped.
+"""`calu serve` without a database: session starts, the relay, the projects directory, and the
+rows of servers and tokens.
 
-`run_from` and `session_requests.finish` are replaced by fakes; no database, no Claude Code.
+The tests that host a session replace `run_from` and `session_requests.finish` by fakes. No
+test uses a database or Claude Code.
 """
 
 from pathlib import Path

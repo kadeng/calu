@@ -91,10 +91,11 @@ class LockMode(enum.Enum):
 
 
 class LockError(RuntimeError):
-    """A lock was used against its contract; it points to a bug in the caller.
+    """A lock was used against its contract, or the backend's stored state cannot be used.
 
-    Examples: an owner asked for a lock a second time, a hold was released twice, a ticket was
-    used twice.
+    The first case points to a bug in the caller. Examples: an owner asked for a lock a second
+    time, a hold was released twice, a ticket was used twice. The second case is no bug of the
+    caller: the state file of `calu.locking.filelocks` is damaged or has another version.
     """
 
 

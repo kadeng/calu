@@ -2,7 +2,8 @@
 
 The tests cover starting and resuming, the stored history, the diff screen with comments, the
 side panel as a list, held drafts, search, export, path completion, pasted texts, the stored
-settings and the screen as text at both sizes. The helpers are those of `test_tui_app`.
+settings, themes and colours, wide characters in diffs and clicks in the panel. The helpers are
+those of `test_tui_app`.
 """
 
 import re

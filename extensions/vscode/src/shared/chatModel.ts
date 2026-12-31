@@ -76,7 +76,7 @@ export function splitPath(path: string): { dir: string; base: string } {
  * Put a text on one line.
  *
  * @param text Any text.
- * @param limit Maximum length.
+ * @param limit Most characters kept of the text; the "…" of a shortened text is added to them.
  * @returns The text with runs of whitespace replaced by one space, cut at `limit` with "…".
  */
 export function oneLine(text: string, limit = 160): string {

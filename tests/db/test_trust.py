@@ -1,7 +1,7 @@
 """Trusted commits and trusted file contents in the database, and `calu honesty trust ...`.
 
 The tables `trusted_commits` and `trusted_files` hold what was certified as honest, each row
-with the source of its trust (user > review > check). These tests check five things.
+with the source of its trust (user > review > check). The tests of trust check five things.
 
 - What a session proven by its key may do: add any source, and withdraw a file content that it
   or another session verified.
@@ -12,6 +12,9 @@ with the source of its trust (user > review > check). These tests check five thi
   what changed and who changed it.
 - What the store returns and what the command line prints, `calu honesty prune` and
   `--file` included.
+
+The last two tests are about other rows that are kept per checkout: the open honesty items
+(migration 0020) and the definitions of an agent's tools (migration 0021).
 """
 
 import hashlib
@@ -400,7 +403,7 @@ async def test_prune_removes_old_check_and_review_rows_and_never_user_rows(db_ur
 
 
 async def test_a_session_s_own_file_verifications_are_not_announced(db_url: str) -> None:
-    """A verified content keeps one row, and only a person's trust of a file is announced."""
+    """Trust of a file with "check" or "review" is not announced; a person's trust is."""
     user_url = await user_login(db_url)
     conn = await connect(user_url)
     listener = await psycopg.AsyncConnection.connect(db_url, autocommit=True)
@@ -466,8 +469,9 @@ def notice(
 
 async def test_every_change_of_trust_names_what_changed_and_who_changed_it(db_url: str) -> None:
     """Migration 0013: each trust function still does what it did. Its notification names
-    the table, the action ("add" or "remove"), the content hash or the commit id, and the
-    session (null for an operator). For a removal of several rows it also names their count."""
+    the table, the action ("add" or "remove"), the session (null for an operator) and the
+    content hash or the commit id. An operator's removal of files and a prune name the count
+    of rows. A prune and a removal of several files name no hash or commit id."""
     user_url = await user_login(db_url)
     conn = await connect(user_url)
     operator = await connect(user_url)

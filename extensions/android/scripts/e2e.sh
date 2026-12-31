@@ -200,7 +200,8 @@ instrument() {
     grep -qE "^OK \($count tests?\)" <<<"$out" || { echo "the end-to-end test failed" >&2; exit 1; }
 }
 
-#    First with the key restricted to calu in the two ways of authorized_keys, then without.
+# Rewrite the line of the app's key in dev's ~/.ssh/authorized_keys in the box, with the key
+# options $1 before the key ("" for none).
 options() {
     docker exec -i -u dev "$BOX" bash -c '
         key="$(cat)"
@@ -208,6 +209,7 @@ options() {
         cat /tmp/authorized_keys >~/.ssh/authorized_keys' - "$1" <<<"$KEY"
 }
 trap 'options ""' EXIT
+#    First with the key restricted to calu in the two ways of authorized_keys, then without.
 for line in "restrict,command=\"$COMMAND ide\" " "command=\"$COMMAND ide\" "; do
     options "$line"
     instrument "$TEST#aRestrictedKeyGetsNoTerminal" 1 -e caluRestricted true

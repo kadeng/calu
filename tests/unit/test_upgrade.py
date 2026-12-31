@@ -1,8 +1,9 @@
 """`calu upgrade` and the install record of `install.sh`, without a download or an install.
 
-The record step of `install.sh` runs for real in bash, with a fake `uv` that names a folder
-below the test's directory as its tool directory. Everything else uses fakes; no network is
-used and nothing is installed.
+Single steps of `install.sh` run for real in bash, on folders below the test's directory and with
+a fake `uv` where a step needs one. One test runs the whole script as a user, which refuses before
+it installs anything. The test checkouts are made with the real git. Downloads and installers are
+fakes; no network is used and nothing is installed.
 """
 
 import os

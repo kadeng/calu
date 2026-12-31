@@ -251,8 +251,8 @@ class Header:
     """The conversation id, or None while it is not known."""
     project: str
     started: datetime | None
-    """When the trace started, with a time zone; None leaves the time out of the header
-    (`traces.header_times` off)."""
+    """When the trace started, in UTC: `render_header` does not convert it. None leaves the time
+    out of the header (`traces.header_times` off)."""
     user: str | None
     """The OS user Claude Code runs as; None leaves the user out of the header
     (`traces.header_user` off)."""

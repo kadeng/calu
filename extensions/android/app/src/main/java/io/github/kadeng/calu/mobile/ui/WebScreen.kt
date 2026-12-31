@@ -144,7 +144,8 @@ class PaneChat(
  * page with unsaved text asks before it is left, also when the whole screen is.
  *
  * Each opening clears the cookies and the storage of the app's web views and signs in anew
- * ([openPage]); leaving the screen clears them, too. A `calu web` that was started again knows no
+ * ([openPage]). They are cleared, too, when the user leaves the screen. If the app closes the screen
+ * itself, as after a disconnect, they stay until the next opening. A `calu web` that was started again knows no
  * sign-in any more. As soon as it says so, the screen signs in with the password of [access] in a second
  * web view, which is not shown. All web views of the app share the cookies and the storage, so the page
  * on screen goes on with what was typed in it. Without a password the sign-in is the user's.

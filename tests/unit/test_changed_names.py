@@ -1,8 +1,8 @@
 """Which units rely on a changed line around them: codalu's names, calu's choice of lines.
 
-The project is `test-scenarios/codalu/changed_names`; its README has the table that these tests
-check. codalu is the real program, started without a sandbox, and no model is asked. The
-tests are skipped when the program was not built.
+The parametrized test checks the table in the README of the project
+`test-scenarios/codalu/changed_names`. It starts the real codalu program without a sandbox and is
+skipped when the program was not built. The last test only compares two texts. No model is asked.
 """
 
 from pathlib import Path

@@ -2,12 +2,15 @@
  * State of the chat view (the types; the pure reducer that applies events to it is in
  * `Reducer.kt`).
  *
- * The plugin keeps one authoritative copy per project (it receives every event, also while the
- * tool window is hidden) and renders the chat from it:
+ * The Android app keeps one `ViewState` per chat (`ChatSession`) and renders the chat from it:
  *
  *     calu ide ──session.event──► applyEvent(state, event) ──► view
- *     plugin (ui.* / bridge.status events of its own) ──same path──►
+ *     app (ui.* / bridge.status events of its own) ──same path──►
  *     ide.attach / ide.start result ──► `ui.attached` event (snapshot + recorded events)
+ *
+ * The types were written for an IDE plugin that no longer exists. "The plugin" in this package
+ * means the program that holds the state. The app sends only some of the `ui.*` events; state
+ * that only the others set (e.g. `serverHelp`, `hints`, `sync`, `interpreter`) keeps its default.
  *
  * No IntelliJ Platform dependency. Every type is an immutable, `@Serializable` data class; the
  * whole `ViewState` can be written with `CaluJson` and read back. The JSON has the shape of the
@@ -315,8 +318,8 @@ data class UsagePanelView(
 )
 
 /**
- * What the user is shown about starting the server (`ServerHelp` of `serverCommand.ts`; built
- * by `io.github.kadeng.calu.logic`).
+ * What the user is shown about starting the server (`ServerHelp` of `serverCommand.ts`; read
+ * from the event `ui.serverHelp`).
  *
  * @property command The complete command for a POSIX shell.
  * @property tool What keeps the server running: "tmux", "screen" or "plain" (nothing does).
@@ -580,8 +583,8 @@ data class QuestionView(
  * @property answer The answer text the user sent for the questions (kept after the card closed).
  * @property note The note of the decision; `null` if none.
  * @property suggestedRule A temporary rule a checker suggested (`escalation.request`
- *   `suggested_rule`, set by `addEscalation`); "" for none. `EscalationCard` puts it into its
- *   rule field.
+ *   `suggested_rule`, set by `addEscalation`); "" for none. The app's `EscalationCard` does not
+ *   show it.
  * @property isEdit Whether the step changes a file, so that there is a diff to show.
  */
 @Serializable
@@ -988,8 +991,8 @@ data class SetupHint(
 /**
  * The file synchronisation of the SSH mode, as the chat and the status bar show it.
  *
- * @property phase "connecting", "refused", "waiting", "syncing", "idle", "offline" or "failed"
- *   (the lower-case names of `SyncPhase`).
+ * @property phase "connecting", "refused", "waiting", "syncing", "idle", "offline" or "failed",
+ *   as the `ui.sync` event named it.
  * @property text The status bar's line, e.g. "calu sync: in sync".
  * @property message Detail of the phase (why refused or failed, what waits); `null` if none.
  * @property conflicts Relative paths that need the user's decision.
@@ -1037,7 +1040,8 @@ data class ContextView(val tokens: Int, val maxTokens: Int, val percent: Double,
  *
  * @property rateLimits One entry per limit Claude Code reported (the newest state of each).
  * @property costUsd Cost of the last finished turn's session total, as `turn.result` reported it.
- * @property numTurns Number of turns as `turn.result` or `usage.get` reported it.
+ * @property numTurns Model calls of the last turn, as `turn.result` or `usage.get` reported them;
+ *   0 before the first report.
  * @property context Context window of the main agent (from `usage.get`); `null` until asked.
  */
 @Serializable
@@ -1071,12 +1075,14 @@ data class BridgeView(val status: String, val message: String? = null, val versi
 data class LinkView(val status: String, val message: String? = null, val cause: String? = null)
 
 /**
- * The attached session. All `null`/"stopped" while `link.status` is "detached"; after a detach
- * the transcript of the last session stays visible until the next attach.
+ * The attached session, or the last one. `ui.detached` resets every member except `workspace`.
+ * When the bridge stops, `state` becomes "stopped" and the other members stay; when the link is
+ * lost, all stay. The transcript of the last session stays visible until the next attach.
  *
  * @property state The session state as the protocol names it (`session.state`), e.g. "idle",
  *   "running", "escalated", "stopped", "failed".
- * @property sessionId calu's session id; `null` if none is attached.
+ * @property sessionId calu's id of the attached or last session; `null` before the first attach
+ *   and after `ui.detached`.
  * @property conversationId The conversation id; `null` if unknown.
  * @property workspace The directory the session works in.
  * @property project The session's project in calu; `null` if unknown.
@@ -1100,7 +1106,8 @@ data class SessionView(
  * The running sessions of this machine (for the dropdown).
  *
  * @property list The sessions, sessions of the workspace first.
- * @property attachedId Id of the attached session; `null` if none. Equal to `session.sessionId`.
+ * @property attachedId Id of the attached session; `null` if none. `session.sessionId` can
+ *   still name the last session then (lost link, stopped bridge).
  * @property error Why the list could not be loaded; `null` if it could.
  * @property loaded True after the first answer of `ide.sessions` (an empty list then means
  *   "none run").
@@ -1158,7 +1165,7 @@ data class FocusRequest(val tab: String, val seq: Int)
  * @property queue Chat messages sent but not taken in by Claude yet (`chat.queue`), oldest first.
  * @property agents All subagents of the session, in the order of the last `agents.update`.
  * @property subagents Task and result per subagent, keyed by `agent_id` (an entry exists once
- *   its launch was seen).
+ *   its launch or the result of the launching call was seen).
  * @property items Message lists per agent; always contains `MAIN`.
  * @property tools The tool calls, keyed by `tool_use_id`.
  * @property escalations The escalations, keyed by `EscalationView.key`.

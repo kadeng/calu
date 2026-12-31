@@ -114,8 +114,8 @@ async def test_a_reset_needs_the_password_and_a_phrase_typed_by_hand(
         assert await run(store) == 1  # a wrong password
         assert await untouched()
 
-        # The typist takes more than two seconds to type the password and the phrase. Then
-        # everything is new.
+        # The password is right, and the typist takes more than two seconds to type the phrase.
+        # Then everything is new.
         assert await _reset(store, Typist(cli.RESET_PHRASE, 3.0), monkeypatch) == 0
         said = capsys.readouterr().out
         assert "1 project(s)" in said and "the database is empty again" in said

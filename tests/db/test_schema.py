@@ -395,9 +395,7 @@ async def _session_with_escalation(conn: psycopg.AsyncConnection) -> int:
     """Create a session and an open escalation on the given connection.
 
     It goes through `calu_start_session`. It binds the connection with the session id and the
-    session key, like `DatabaseSessionStore.start` does. Row-level security refuses a direct
-    insert of a `sessions` row (migration 0015), and gives access only to the session whose key
-    the connection holds (migration 0025).
+    session key, like `DatabaseSessionStore.start` does.
     """
     cur = await conn.execute(
         "INSERT INTO hosts (hostname) VALUES ('h')"
@@ -491,8 +489,10 @@ async def test_the_user_login_runs_a_session_through_every_statement_the_store_u
     db_url: str,
 ) -> None:
     """D265: sessions log in as `calu_admin`. Two sessions of one conversation (a resume): the
-    second reads the first one's summary, and each writes its rows through every statement of
-    `DatabaseSessionStore`."""
+    second reads the first one's summary. Together they write steps, a checker run, turns,
+    summaries, an escalation, the heartbeat and the end through `DatabaseSessionStore`. The
+    test does not call the store's other methods, such as those for agents, comments, client
+    tokens and trust."""
     conn = await connect(db_url)
     try:
         _, user_url = await setup(conn, db_url, "test:model")
@@ -595,10 +595,11 @@ async def test_a_session_records_its_own_setting_changes(db_url: str) -> None:
 
 async def test_migration_43_leaves_one_user_login(db_url: str) -> None:
     """D265: after the migrations `calu_session` and `calu_operator` cannot log in and have no
-    password; `calu_admin` is a member of `calu_operator`. The roles are server-wide, so
-    migration 0043 itself undoes any login that a test gave one of them before (it is
-    re-applied here on a fresh database). Reads `pg_authid`, which needs the test server's
-    owner to be a superuser, as the test container's is."""
+    password; `calu_admin` is a member of `calu_operator`. `0001_baseline.sql` now contains the
+    former migration 0043. The roles are server-wide, so the baseline itself undoes any login
+    that a test gave one of them before (it is applied here on a fresh database). Reads
+    `pg_authid`, which needs the test server's owner to be a superuser, as the test
+    container's is."""
     conn = await connect(db_url)
     try:
         await migrate(conn)

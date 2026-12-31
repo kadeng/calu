@@ -484,7 +484,7 @@ async def test_the_publishing_set_is_added_once_and_respects_a_disabled_rule(
 
 
 async def test_setup_replaces_an_unedited_old_default_but_keeps_an_edited_text(db_url: str) -> None:
-    """D181: an old shipped text is upgraded to the compact one; a written one is not touched."""
+    """D181: an old shipped text is replaced by the present one; a written one is not touched."""
     db, conn = await prepared(db_url)
     try:
         old = legacy_instructions("edit")

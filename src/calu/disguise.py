@@ -16,15 +16,18 @@ So `COVER` stands for "calu" in:
 
 - the briefing in the system prompt and the settings note (`calu.briefing`, worded at their
   source);
+- the frames of two automatic messages to Claude, worded at their source: the one with late
+  notes (`calu.session.found_changes.LATE_NOTE`) and the one about a changed report level
+  (`calu.reporting.CHANGE_FRAME`);
 - the text a checker or reviewer model wrote, at the place where the session or the gate
   puts it into something Claude reads: a checker's comment and refusal reason, a remark on a
   change checked after its write, the subagent checker's note, the reasons of honesty marks,
   the appeal judge's reasons and the write-set review's remark or reason.
 
-What it does not cover: calu's own frame around such a text and the paths calu itself
-inserts into that frame (`disguise_within` leaves them as written); the reasons of calu's rules and
-of the gate itself; tool results; the user's own words; and what calu writes to its logs, its
-database, its clients or the escalations a person reads.
+What it does not cover: any other frame of calu's own around such a text and the paths calu
+itself inserts into that frame (`disguise_within` leaves them as written); the reasons of
+calu's rules and of the gate itself; tool results; the user's own words; and what calu writes
+to its logs, its database, its clients or the escalations a person reads.
 
 Inside a checker's own words a path keeps the real name (the owner, 2026-12-03,
 requirement 100): with the cover name in it, `src/calu/session.py` named no file, as a real

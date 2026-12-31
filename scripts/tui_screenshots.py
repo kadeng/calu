@@ -4,7 +4,7 @@ Usage: `uv run python scripts/tui_screenshots.py DIR [TEXT]`. The files go into 
 created if it is missing. With TEXT, only the states whose name contains it are written.
 
 The client runs headless on a scripted session (`calu.tui.fake`, `calu.tui.scenarios`) with a
-clock the script controls, so the pictures are the same on every run. Each state is written as
+clock the script controls, so the SVG files are the same on every run. Each state is written as
 SVG (Textual's own export) at 120x36 and 80x24; if a headless Chromium is available through
 Playwright (`scripts/get-browser.sh` installs it without root) each SVG is also rendered to a
 PNG next to it.
@@ -27,8 +27,9 @@ The states, in the order of their numbers:
 - 29 the list of slash commands, 30 a message to a subagent that waits in the queue, 31 the
   filtered help, 32 the first press of `w`
 
-Side effect: the state without colours sets `NO_COLOR` in the environment while the app is
-built, and the script restores the earlier value afterwards.
+Side effects: the state without colours sets `NO_COLOR` in the environment while the app is
+built, and the script restores the earlier value afterwards. For the PNG files the browser may
+load a font from the network (`to_png`).
 """
 
 import asyncio
@@ -157,8 +158,8 @@ async def press(pilot: Pilot[None], clock: Clock, key: str) -> None:
     """Press one key as a person does: a moment after the one before.
 
     The clock moves 0.6 s first. The client ignores a deciding key within half a second
-    after the card changed. It also ignores a second `a` or `d` pressed sooner than a held key
-    would repeat, because it counts that as the key's auto-repeat.
+    after the card changed. Once it has taken an `a` or `d` for the auto-repeat of a held key,
+    it also ignores that letter until it has been quiet for half a second.
 
     Args:
         pilot: The pilot of the running app.
@@ -534,7 +535,8 @@ async def shoot(name: str, scenario: str, drive: Drive, theme: str, size: tuple[
 
     Args:
         name: The state's name, for the title in the picture.
-        scenario: A key of `calu.tui.scenarios.SCENARIOS`.
+        scenario: A key of `calu.tui.scenarios.SCENARIOS`, or "history" for `simple_turn`
+            below a stored history.
         drive: What to do after the scenario was played.
         theme: A theme name; "" for the default.
         size: Terminal width and height.
@@ -583,6 +585,9 @@ async def to_png(svgs: list[Path]) -> bool:
     the browser's libraries. When its `root/usr/lib/x86_64-linux-gnu` exists, that path comes
     first on `LD_LIBRARY_PATH` for the browser. A browser that does not start prints a notice
     on stderr.
+
+    The SVG files use the font Fira Code. Where it is not installed, the browser loads it from
+    cdnjs.cloudflare.com; without a network it draws with another monospace font.
 
     Args:
         svgs: The SVG files.

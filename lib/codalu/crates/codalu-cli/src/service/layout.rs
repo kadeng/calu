@@ -938,8 +938,8 @@ impl Layout {
     /// record an `"ambiguous Rust crate reference"` gap. Without a match, this
     /// pass adds neither a link nor a gap.
     ///
-    /// When `projects` is non-empty, resolves for each file in a language without a linker
-    /// of its own here (every one but Rust, Kotlin, Java and C#) the absolute
+    /// When `projects` is non-empty, resolves for each file, except those in Rust, Kotlin,
+    /// Java and C# (linked above) and in C, C++ and CUDA (not linked here), the absolute
     /// imports, fallback alternatives, and [`text_names`] that are not already
     /// linked by an earlier pass (such as TypeScript `link_modules`): local
     /// project modules win over `depends_on` projects, a unique `depends_on`

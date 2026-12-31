@@ -29,7 +29,8 @@ The scenarios (first message `scenario: <name>`):
                     It is for filling the list of stored conversations. The words after `echo`
                     tell them apart, e.g. `scenario: echo payment refactoring`.
 
-`agent/records/notes/test-plan.md` section C says how the terminal clients were tested with these.
+Section C of `45923e43:agent/records/notes/test-plan.md` (in git history only) says how the
+terminal clients were tested with these.
 """
 
 from __future__ import annotations

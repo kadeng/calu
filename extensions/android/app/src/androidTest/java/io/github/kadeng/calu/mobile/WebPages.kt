@@ -30,7 +30,10 @@ fun inPage(script: String): String {
     return value.get(30, TimeUnit.SECONDS)
 }
 
-/** Wait up to 30 seconds until [condition], a JavaScript expression, is true in the app's web view. */
+/**
+ * Wait up to 30 seconds until [condition], a JavaScript expression, is true in the app's web view. If it does
+ * not become true, the failure message shows the page's address and the beginning of its text.
+ */
 fun ComposeTestRule.waitForPage(condition: String) {
     val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
     while (inPage(condition) != "true") {

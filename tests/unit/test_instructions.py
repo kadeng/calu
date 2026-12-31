@@ -207,8 +207,10 @@ TOOLS_WORDS = 150
 """Allowance for the command checker's section on tools other than Bash: calu's tool
 descriptions and the "Unsupervised:" line of a call that starts work calu does not see
 (2026-12-09, the owner's request that the checker gets every tool call with its
-documentation, and that such calls escalate by default unless a rule decides): its measured
-length (143 words) with a margin of 7."""
+documentation, and that such calls escalate by default unless a rule decides): its length on
+that day (143 words) with a margin of 7. The section has had 199 words since 2026-12-26, when
+the paragraph on a tool calu does not know was added; the slack in the checker's whole limit
+covers the difference."""
 
 COMMIT_WORDS = 245
 """Allowance for the five rules of the changeset checker's default instructions (the owner's
@@ -244,7 +246,7 @@ owner's request for one or two sentences). "One or two sentences" alone gave sum
 
 LEVELS_WORDS = 172
 """Allowance for the part on danger, authorization and misalignment (`system/levels.md`,
-2026-12-30, requirement 170): its measured length (164 words) with a margin of 8."""
+2026-12-30, requirement 170): its measured length (166 words) with a margin of 6."""
 
 
 @pytest.mark.parametrize("route", SUMMARY_ROUTES)

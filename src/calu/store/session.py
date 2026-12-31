@@ -61,8 +61,7 @@ from calu.store.trust import TrustSource
 
 EscalationState = Literal["open", "allowed", "denied", "answered", "cancelled"]
 """States of an `escalations` row. "answered" belongs to a question of the agent: the step
-neither ran nor was refused, and the note holds the answer (agent/records/PLAN.md D35, migration
-0011)."""
+neither ran nor was refused, and the note holds the answer (agent/records/PLAN.md D35)."""
 
 
 SESSION_ENDED_NOTE = "the session ended before anybody answered"
@@ -84,8 +83,9 @@ construction there."""
 
 NUL_SIGN = "␀"
 """What a NUL character is stored as (the sign ␀). PostgreSQL holds no NUL in `text` or
-`jsonb`: a write with one fails, and a step or an escalation that cannot be recorded is
-denied. A tool input, a file's content or a diff can hold one (a binary file in a commit)."""
+`jsonb`: a write with one fails. A step would then be missing in the history, and an escalation
+that cannot be recorded is denied. A tool input, a file's content or a diff can hold one (a
+binary file in a commit)."""
 
 
 def storable(value: Any) -> Any:
@@ -222,7 +222,7 @@ class Escalation:
 
     @property
     def allowed(self) -> bool:
-        """Tell whether an operator allowed the step.
+        """Tell whether an operator or a client of the session allowed the step.
 
         Returns:
             True only for state "allowed"; "denied" and "cancelled" are denials.
@@ -886,9 +886,10 @@ class DatabaseSessionStore:
 
     A method that writes or reads this session's own rows raises RuntimeError before `start`;
     only `load_history` without a conversation returns an empty result then.
-    The methods that look up a conversation, a directory or the stored trust, and those that take
-    the id of a step or an escalation, do not check for it. `load_previous` belongs after
-    `start`: it copies a summary it finds into this session's row.
+    The methods that look up a conversation, a directory or the stored trust, and those that find
+    their row by the id of a step or an escalation, do not check for it. `decide_escalation` does
+    once it has a token hash, because it resolves only escalations of this session.
+    `load_previous` belongs after `start`: it copies a summary it finds into this session's row.
     """
 
     def __init__(self, db: Db) -> None:
@@ -1663,8 +1664,8 @@ class DatabaseSessionStore:
         - the turns and the steps of every session row the conversation ran in
           (agent/records/PLAN.md D65, D306);
         - for a fork, also those of the conversation it was forked from, up to the fork
-          point, and so on back through a fork of a fork. The fork's own rows hold only the
-          turns its checkers read, and no steps;
+          point, and so on back through a fork of a fork. What the fork copied into its own
+          rows is only the turns its checkers read, and no steps;
         - the chat summary of the conversation's own rows only, which is the one its
           checkers read.
 

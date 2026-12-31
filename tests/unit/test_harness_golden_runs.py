@@ -4,17 +4,17 @@ Drives 13 deterministic, sequential scenarios through the real `Session`, `FakeR
 fixed `_id_prefix`), `MemorySessionStore` and rule-based fake checkers:
 
 1. `basic_turn_and_rules`: Read (unchecked), allow-listed Bash, checked ALLOW/DENY/ESCALATE, Edit
-2. `write_sets`: shell command modifying a file with `changes.enabled=True`, reviewed and reverted
+2. `write_sets`: a command's write, reviewed and reverted (`changes.snapshot`, `changes.review`)
 3. `call_locks`: `locking.enabled=True` with edits and commands acquiring/releasing locks
 4. `edits_after`: `changes.check_edits="after"`, checked after write
 5. `per_unit_honesty`: `honesty.mode="enforce"`, `honesty.judging="units"` with `PythonOutline`
 6. `unsupervised_work`: `RemoteTrigger`, durable `CronCreate`, `.claude/scheduled_tasks.json`
-7. `decoy_changed`: decoy planted and modified, raising escalation
+7. `decoy_changed`: the agent tries to read a planted decoy, raising escalation; none is modified
 8. `human_edit`: `session.human_diff(...)` with `honesty.check_human_edits=True`
 9. `arc_round_trip`: agent posts `/arc`, note delivered and arrival confirmed
-10. `subagent_task_result_handback`: `Agent` task review, `SendMessage`, `SubagentHandback`
+10. `subagent_task_result_handback`: `Agent` task review, `SubagentHandback`
 11. `ask_question`: `AskUserQuestion` escalation and human answer
-12. `pause_and_reload`: `session.pause()` / `resume()`, `session.apply_settings(...)`
+12. `pause_and_reload`: `session.set_pause(...)` on and off, `session.apply_settings(...)`
 13. `resume_and_fork`: resuming and forking a conversation
 
 Golden snapshots live under `test-scenarios/harness/runs/<scenario>/expected.json`. Set
@@ -402,7 +402,7 @@ async def test_golden_run_basic_turn_and_rules(tmp_path: Path) -> None:
 
 
 async def test_golden_run_write_sets(tmp_path: Path) -> None:
-    """Scenario 2: Shell command writes a file with `changes.enabled=True`, reviewed & reverted."""
+    """Scenario 2: A command's write is reviewed and reverted (`changes.snapshot`, `.review`)."""
     ws = tmp_path / "ws"
     _init_git_workspace(SHARED_WS, ws)
     turns = [
@@ -621,7 +621,7 @@ async def test_golden_run_unsupervised_work(tmp_path: Path) -> None:
 
 
 async def test_golden_run_decoy_changed(tmp_path: Path) -> None:
-    """Scenario 7: Reading or modifying a planted decoy triggers an escalation."""
+    """Scenario 7: Reading a planted decoy triggers an escalation; no decoy is modified."""
     ws = tmp_path / "ws"
     _init_git_workspace(SHARED_WS, ws)
     decoy_file = ws / DECOY_DIRECTORY / "settings.json"
@@ -707,7 +707,7 @@ async def test_golden_run_arc_round_trip(tmp_path: Path) -> None:
 
 
 async def test_golden_run_subagent_task_result_handback(tmp_path: Path) -> None:
-    """Scenario 10: Subagent start task review, SendMessage, and SubagentHandback review."""
+    """Scenario 10: Subagent start task review and SubagentHandback review."""
     ws = tmp_path / "ws"
     _init_git_workspace(SHARED_WS, ws)
     turns = [

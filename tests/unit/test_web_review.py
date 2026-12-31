@@ -14,7 +14,7 @@ import httpx
 import psycopg
 import pytest
 
-# The web interface is an optional extra, so a checkout synced without it skips these tests.
+# An environment without the web interface's packages (not synced) skips these tests.
 pytest.importorskip("starlette", reason="the web interface's packages are missing: uv sync")
 pytest.importorskip("jinja2", reason="the web interface's packages are missing: uv sync")
 

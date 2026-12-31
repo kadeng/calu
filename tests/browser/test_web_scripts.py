@@ -1,8 +1,9 @@
-"""The page scripts of `calu web` (`calu.js`, `live.js`, `markdown.js`) in a real browser.
+"""The page scripts of `calu web` (`calu.js`, `live.js`, `markdown.js`, `triage.js`, `arc.js`) in a
+real browser.
 
-The pages and scripts are the real ones. What the server would send is scripted by the test: the
-answers of `/api/sessions` and the messages of the live view's WebSocket. So these tests need the
-browser, but no database and no session.
+The pages and scripts are the real ones. The tests script the answers of the JSON endpoints and
+the messages of the live view's WebSocket, and replace the database queries of `calu.herd`. So
+these tests need the browser, but no database and no session.
 """
 
 import json

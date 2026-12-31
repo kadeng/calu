@@ -28,7 +28,7 @@ def write(path: Path, size: int, start: str = "") -> str:
 
     Args:
         path: The file.
-        size: Its length in bytes.
+        size: Its length in characters. The file has more bytes if `start` is not ASCII.
         start: How it begins.
 
     Returns:

@@ -123,7 +123,7 @@ TEMPLATES = Jinja2Templates(directory=str(HERE / "templates"))
 
 
 def _lasted(seconds: float) -> str:
-    """Write a duration in the largest unit that fits: "5 min", "3 h", "4 days".
+    """Write a duration, e.g. "5 min", "3 h" (from 2 hours on) or "4 days" (from 48 hours on).
 
     Args:
         seconds: The duration.
@@ -563,7 +563,7 @@ def _inline_script_hashes(tag: str = "script") -> list[str]:
     the template source, which is what the browser receives as long as the script contains no
     template expression (`tests/unit/test_web_gate.py` checks that). The password page carries
     an inline `<style>` the same way, because a browser without a login is served no file of
-    `/static` (`TokenGate`).
+    `/static` except those of the chat pane (`_public`).
 
     Args:
         tag: "script" or "style": the element without attributes whose bodies are hashed.

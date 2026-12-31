@@ -1,8 +1,9 @@
-# The checks of docs/TESTING.md, run on every push and pull request.
+# The checks of docs/TESTING.md, run on every push to `main` and on every pull request.
 #
 # Layer 1 (unit) and layer 2 (database) run here, with the formatter, the linter and the type
-# checker. codalu (lib/codalu, Rust) is built and tested in a job of its own, which also runs
-# calu's tests that need the built program; everywhere else those tests are skipped.
+# checker. codalu (lib/codalu, Rust) is built and tested in a job of its own. That job also runs
+# calu's unit tests with `codalu` or `unit_review_sound` in their name against the built program.
+# Other tests that need the program are skipped in CI.
 # Layer 3 (browser) runs in its own job, because it needs a headless Chromium. Layer 4
 # (live: a real `claude` CLI and real model API keys) does not run in CI at all -- it would need
 # the maintainer's credentials and it costs money, so it stays a local and manual check.
@@ -49,7 +50,6 @@ jobs:
         with:
           version: "0.12.23"  # as install.sh
           enable-cache: true
-      # The web interface is an optional extra, and the database tests exercise it.
       - run: uv sync --locked
       - run: uv run ruff format --check .
       - run: uv run ruff check .
@@ -92,7 +92,8 @@ jobs:
         working-directory: lib/codalu
         run: python3 -m unittest discover -s tests
       # The other jobs have no codalu program, so there every test that needs it is skipped.
-      # Here the program is built, and `-rs` lists a test that was skipped all the same.
+      # Here the program is built, and `-rs` lists a selected test that was skipped all the same.
+      # `-k` selects by name: a test that needs the program under another name does not run here.
       - name: calu's tests that use codalu
         run: uv run pytest -q -rs -m 'not live' -k 'codalu or unit_review_sound' tests/unit
 

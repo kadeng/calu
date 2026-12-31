@@ -17,12 +17,15 @@ transport to Claude, the chat log, the events for the clients):
                                                       info set, history, list, msg, say
     a fork started                 forked(origin)     copies the origin's memberships
 
-An agent's line is checked before it is stored, without a model:
+An agent's message is checked before it is stored, without a model:
 
 1. The conversation is a member of the channel.
 2. The text is one line of plain text within `arc.max_chars`.
 3. It holds no known secret value and no key shape.
 4. The member is within `arc.agent_per_minute` and `arc.agent_per_hour`.
+
+For `/arc info set` only the membership and the form and size of the JSON object are checked,
+not secrets or the rate limits.
 
 A refused line is never cut or changed. The agent is told why.
 

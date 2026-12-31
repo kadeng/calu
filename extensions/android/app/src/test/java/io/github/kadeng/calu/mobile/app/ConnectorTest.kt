@@ -13,7 +13,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 class ConnectorTest {
-    /** The work ignores interrupts, as the SSH library's wait for the login does. */
+    /** The work goes on after the caller's timeout, as the SSH library's wait for the login does. */
     @Test
     fun workThatHangsIsLeftBehindAndWhatItMakesLateIsDiscarded() = runBlocking {
         val hangs = CountDownLatch(1)

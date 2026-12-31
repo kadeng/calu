@@ -1373,7 +1373,9 @@ def runs_calu(command: str) -> bool:
       `calu.<module>`, or whose `-m` names another module that runs calu
       (`python -m coverage run -m calu`, `python -m pdb src/calu`; `_python_module_calu`);
     - or it is a program that runs modules (`MODULE_RUNNERS`) and it runs calu
-      (`coverage run -m calu`, `coverage run .venv/bin/calu`; `_module_runs_calu`);
+      (`coverage run -m calu`, `coverage run .venv/bin/calu`; `_module_runs_calu`). For
+      `py-spy` and `memray`, which are not in `SCRIPT_RUNNERS`, only `-m calu` is recognised,
+      not a calu script;
     - or it is a launcher (`LAUNCHERS`): its leading words are read until the run verb (`run`,
       `exec`, `x`, `tool run`; none for `uvx` and `pipx run`). A known non-running
       subcommand (`NON_RUN_SUBCOMMANDS`: `uv add`, `uv pip`, `poetry install`) ends the check.
@@ -1751,7 +1753,7 @@ ORDINARY_PROGRAMS = frozenset(
     }
 )
 """Programs a launcher commonly runs: a `calu` after one of them is its argument, unless it
-follows `-m` (D173, D174)."""
+follows `-m` or is the script that a program of `SCRIPT_RUNNERS` runs (D173, D174)."""
 
 
 def _absolute(text: str, cwd: Path) -> Path | None:
@@ -1799,7 +1801,8 @@ class DiffTargets:
 
     paths: list[Path] = field(default_factory=list)
     unchecked: str = ""
-    """Why the diff could not be checked completely ("" when it could); the step then asks."""
+    """Why the diff is known not to be checked completely; the step then asks. "" otherwise, also
+    when the text of the diff was not found or could not be read."""
 
 
 def diff_targets(command: str, cwd: Path, parsed: ParsedCommand | None = None) -> DiffTargets:
@@ -1830,6 +1833,9 @@ def diff_targets(command: str, cwd: Path, parsed: ParsedCommand | None = None) -
     characters if it can be the diff: a `<` redirect, an argument of a `cat` or a word of the
     diff tool's command. The target of a `>` and an argument of another git command are not.
 
+    A diff from any other source (`curl ... | patch`), from a file that is missing or cannot be
+    read, or from below /proc, /sys or /dev is not seen: it adds no path and no reason.
+
     Side effects: reads the diff files (never below /proc, /sys or /dev).
 
     Args:
@@ -1838,7 +1844,7 @@ def diff_targets(command: str, cwd: Path, parsed: ParsedCommand | None = None) -
         parsed: The splitter's result for `command`; None parses it here.
 
     Returns:
-        The candidate paths, and why the diff could not be checked if it could not.
+        The candidate paths, and the reason if the diff is known not to be checked completely.
 
     Raises:
         UnicodeEncodeError: `parsed` is None and `command` holds a lone surrogate.
@@ -2053,7 +2059,8 @@ def _path_literals(code: str) -> list[str]:
         code: Source code, or a command holding some.
 
     Returns:
-        The literals that contain "/" or start with "." or "~", in order.
+        The literals that contain "/" or start with "." or "~", each once, grouped by the kind
+        of quote.
     """
     found: list[str] = []
     for quote in "'\"`":

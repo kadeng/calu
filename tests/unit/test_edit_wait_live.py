@@ -261,7 +261,8 @@ async def test_measure_three_edits_and_a_run_with_a_real_claude_code(
     variant: str,
 ) -> None:
     """A real Claude Code (Haiku) does the task. It may split or join the edits, so the
-    test asserts only that nothing was refused and that the code was run."""
+    test asserts only that nothing was refused and that the new function is in the file. It
+    does not check that the code was run."""
     if not os.environ.get("CALU_MEASURE_WAIT"):
         pytest.skip("a measurement with real models; set CALU_MEASURE_WAIT=1 to run it")
     if not BINARY.is_file():

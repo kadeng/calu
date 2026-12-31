@@ -6,7 +6,8 @@ Runs contracts of `calu.harness.api.Runner` against the runners that can play a 
 `antigravity` with a scripted ACP server, `pydantic_ai` with a scripted model, inside calu and as
 a process of its own. What only one of
 them does is in `test_antigravity_runner.py` and `test_pydantic_ai_harness.py`. Writes only
-inside `tmp_path`.
+inside `tmp_path`, except for the hook socket of the antigravity runner: the runner creates it in
+a new directory below the system's temporary directory and removes both when it ends.
 """
 
 import json

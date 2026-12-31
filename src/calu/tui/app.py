@@ -333,8 +333,8 @@ class CaluApp(App[None]):
         self.admin: AdminAccess = admin if admin is not None else StoreAdmin()
         self.switch_to: str | None = None
         """The id of the session to attach to next: the client ended for it after `/new`,
-        `/fork`, `/rewind` or `/switch`, or because a restart gave the session a new row
-        (`_run_link`). None otherwise."""
+        `/fork`, `/rewind`, `/switch` or a `/start` without a connection, or because a restart
+        gave the session a new row (`_run_link`). None otherwise."""
         self.carry = Carry()
         """What the next client gets when `switch_to` follows a restarted session."""
         self._unsent = ""
@@ -660,8 +660,9 @@ class CaluApp(App[None]):
         Called for every event, so it only merges; the drawing happens at most every
         `FLUSH_S` seconds, and a burst of events (a replay) is drawn once.
 
-        Side effect: the first change after the session said which one it is starts
-        `_read_name`, if `TuiOptions.read_name` asks for it.
+        Side effects: the first change after the session said which one it is starts
+        `_read_name`, if `TuiOptions.read_name` asks for it. It also sends the main agent the
+        message that the client before this one left unsent (`Carry.send`), if there is one.
 
         The drawing it schedules has side effects of its own, among them requests to the
         session (`_draw_pending`).
@@ -5427,7 +5428,8 @@ class CaluApp(App[None]):
 
         A held draft is not sent and not in the session's queue: it can be edited or deleted
         in the side panel (`f2`) and is sent as a message for the next turn when the session
-        turns idle. It is lost when the client ends.
+        turns idle. It is lost when the client ends, unless the client follows the restarted
+        session (`Carry`).
 
         Args:
             rest: A text to hold instead of the composer's.
@@ -5511,9 +5513,10 @@ class CaluApp(App[None]):
         """Find the project paths that complete the `@` word at the cursor.
 
         Returns:
-            None if the cursor is not at the end of a word that starts with `@`. Otherwise
-            `((row, column of the @, cursor column), paths)`; the list is empty if nothing
-            matches or the project directory is not on this machine.
+            None outside chat mode, or if there is no `@` word at the cursor
+            (`completion.at_word`). Otherwise `((row, column of the @, cursor column), paths)`;
+            the list is empty if nothing matches or the project directory is not on this
+            machine.
         """
         composer = self.composer
         row, column = composer.cursor_location
@@ -5670,7 +5673,9 @@ def worktree_directory(workspace: str, name: str) -> str:
         workspace: The project directory.
         name: A worktree's name (`calu.checkouts.worktree_name`): "" or "." for the main
             checkout, `<name>` for `.claude/worktrees/<name>`, a path relative to the project
-            or an absolute path otherwise.
+            or an absolute path otherwise. A name without `/` is always taken for one below
+            `.claude/worktrees`, so the result is wrong for a worktree directly in the
+            project directory.
 
     Returns:
         The directory; it may not exist on this machine.

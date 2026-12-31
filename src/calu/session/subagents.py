@@ -115,8 +115,8 @@ async def review_subagent_result(session: Session, result: SubagentResult) -> Ga
     in the context, and for ESCALATE asks the human like a tool call (`escalation.request`
     with tool name "SubagentResult"). The note reports a "Decision of the user" only if a
     human allowed or denied; an escalation that timed out or could not be stored is reported
-    as undecided. The human's note or answer also enters Claude's context as user input
-    (`_ask`), and an allowed result counts as a running call.
+    as undecided. The human's note or answer is also recorded as user input in the checkers'
+    context (`_ask`).
 
     Args:
         session: The session.
@@ -159,8 +159,7 @@ async def _reviewed(session: Session, result: SubagentResult) -> tuple[str, bool
         return await _review_subagent_result(session, result)
     finally:
         # The review is recorded as a step, but it is no tool call: no result event ends
-        # it. Without this, a result that a human allowed left the session in the state
-        # "tool_call" until the next start.
+        # it, so its per-call record is removed here.
         session._run_state.forget(f"result-{result.agent_id}")
         if result.agent_id:
             # The subagent makes no further tool call that could carry a remark: what

@@ -606,7 +606,8 @@ def final_redactor(instructions: str, model: str | Model, timeout_s: float) -> R
     Args:
         instructions: `calu.defaults.instructions.final_redaction_instructions(...)`.
         model: A Pydantic AI model string or `Model`.
-        timeout_s: Seconds the pass may take for one file (`traces.final_timeout_s`).
+        timeout_s: Seconds the redaction of one stretch may take (`traces.final_timeout_s`). A
+            file that was edited by hand can have several stretches, each with its own limit.
 
     Returns:
         A `Redactor` that reads pieces of `FINAL_CHUNK_CHARS` characters.

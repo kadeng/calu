@@ -887,8 +887,9 @@ class Recorded:
 def survey(found: Sequence[Installed], wanted: str, run: Runner) -> list[Recorded]:
     """Find which recorded containers still exist, run, and have another calu than `wanted`.
 
-    Side effects: runs `docker inspect` for each entry and `calu --version` as root in each
-    one that runs and is still the recorded container.
+    Side effects: calls `inspect` for each entry, which runs its probe as root in every running
+    container of that name, also in one that replaced the recorded container. Runs
+    `calu --version` as root in each one that runs and is still the recorded container.
 
     Args:
         found: The registry's entries (`calu.container_registry.entries`).

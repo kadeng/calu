@@ -52,19 +52,20 @@ def default_settings(
     model: str = "test:model",
     honesty: bool = False,
 ) -> ProjectSettings:
-    """Return the settings that `calu setup` loads into an empty database.
+    """Return settings with the built-in checkers that `calu setup` enables, and rules for tests.
 
     Args:
         workspace: The workspace root (for the rules).
         config: The configuration; None uses the defaults.
-        rules: The rules; None uses the built-in ones.
+        rules: The rules; None uses `default_rules` of this module (`calu setup` itself
+            loads no rules).
         model: Model string of the checker definitions.
         honesty: True also enables the honesty checker, which `calu setup` seeds switched
             off; it is the only checker that judges honesty (agent/records/PLAN.md D224).
 
     Returns:
-        Settings with the enabled built-in checker definitions (version 1), the built-in
-        rules and `config`.
+        Settings with the enabled built-in checker definitions (version 1), the rules and
+        `config`.
     """
     checkers = {
         name: CheckerDefinition(
@@ -72,8 +73,9 @@ def default_settings(
             route=route,
             instructions=default_instructions(name),
             model=model,
-            # The budgets a fresh database holds (`calu.setup`, migration 0017/0018): the
-            # changeset checker gets more requests than a step checker (D75).
+            # The request limits are those a fresh database holds (`calu.setup`): the changeset
+            # checker gets more requests than a step checker (D75). The token limits are a step
+            # checker's for all; `calu setup` gives the changeset checker larger ones.
             request_limit=request_limit or CheckerConfig.model_fields["request_limit"].default,
             output_tokens_limit=CheckerConfig.model_fields["output_tokens_limit"].default,
             max_tokens=CheckerConfig.model_fields["max_tokens"].default,
@@ -175,8 +177,8 @@ class PythonOutline:
     """A stand-in for codalu's outlines: it outlines Python text itself.
 
     calu parses no code and asks codalu for the units of a file, in the functions
-    `_outlines`, `_outlines_of` and `_edited_units` of `calu.session.codalu_link`. A test
-    replaces them with the methods of this class (the fixture `units_named` replaces the
+    `_outlines` and `_edited_units` of `calu.session.codalu_link`. A test replaces them with
+    the methods `outlines` and `edited` of this class (the fixture `units_named` replaces the
     last one), which start no process and need no codalu program.
     """
 

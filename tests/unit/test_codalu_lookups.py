@@ -2,8 +2,9 @@
 
 The tests with the real program read the scenario
 `test-scenarios/codalu/users_in_other_languages`: a function in Rust and one in TypeScript,
-each with users in its own language, and a Scala file, which codalu does not read. They
-are skipped when the program was not built.
+each with users in its own language, and a Scala file, which codalu does not read. The test
+of what a unit uses reads `test-scenarios/codalu/callee_contracts` instead. All of them are
+skipped when the program was not built.
 """
 
 from collections.abc import AsyncIterator, Sequence

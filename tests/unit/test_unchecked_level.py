@@ -160,7 +160,11 @@ async def test_a_subagent_result_is_accepted_without_the_result_checker(tmp_path
 async def test_the_level_set_in_a_running_session_takes_effect_at_the_next_step(
     tmp_path: Path,
 ) -> None:
-    """A client switches the level with `auto_escalate.set`; the change is in the audit log."""
+    """A level set before the session starts applies to its first step and is in the audit log.
+
+    The test calls `Session.set_auto_escalate`, the method behind the clients' request
+    `auto_escalate.set`. It does not change the level while the session runs.
+    """
     session, rec, store = make_session(
         tmp_path, [[{"tool": "Bash", "input": {"command": "python3 run.py  # calu:deny"}}]]
     )

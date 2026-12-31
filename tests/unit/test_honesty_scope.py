@@ -92,8 +92,8 @@ async def leave_foreign_worktree(root: Path) -> None:
 
     The worktree `old` branches off the first commit and commits `src/extra.py`, which no
     one reviewed. Then `main` gets a commit of its own. Only `main`'s HEAD is certified by
-    `session_on`. The caller certifies the first commit, the worktree's baseline, with
-    `certify_first`.
+    `session_on`. A caller that needs a baseline for the worktree certifies the first commit
+    with `certify_first`, or the worktree's own HEAD with `certify_old`.
 
     Side effects: creates the worktree and two commits.
 

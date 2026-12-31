@@ -13,8 +13,9 @@ Nested objects merge key by key (see `merge_settings`); lists and scalars are re
 checker instructions themselves are not part of `Config`; the session passes them to the
 checkers directly.
 
-Checker API keys are not configuration: calu reads them from its own environment and from
-`~/.config/calu/.env` (`load_secrets`), and hides them from Claude Code.
+Checker API keys are not configuration: calu reads them from its own environment, from
+`~/.config/calu/.env` (`load_secrets`) and from the database's stored keys (`calu.keys.load`),
+and hides them from Claude Code.
 """
 
 import functools

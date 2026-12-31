@@ -304,7 +304,7 @@ describe.skipIf(!BROWSER)('the error of a refused setting in the dialog', () => 
       problems: [],
     };
   };
-  /** Opens the dialog in the global scope; `row`, `write` and `look` work on the setting rows. */
+  /** Opens the dialog in the global scope; `field`, `write` and `look` work on the setting rows. */
   const OPEN = `
     await import('./webview/settings');
     const byId = (id) => document.querySelector('[data-testid="' + id + '"]');

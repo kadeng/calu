@@ -53,7 +53,10 @@ import org.junit.runner.RunWith
 
 private const val HOST_KEY = "SHA256:Zm9yIHRoZSB0ZXN0cyBvZiB0aGUgc2NyZWVucw"
 
-/** The real activity with its lock, against a scripted server and a scripted check in the place of Android's. */
+/**
+ * The real activity with its lock, against a scripted server and a scripted check in the place of Android's.
+ * The tests that read the terminal's text replace the content of the device's clipboard.
+ */
 @RunWith(AndroidJUnit4::class)
 class LockTest {
     /** Android's check, answered by the test. */
@@ -222,7 +225,7 @@ class LockTest {
     fun aQuestionOfTheConnectionWaitsForTheUnlock() {
         start()
         instrumentation.runOnMainSync { herd.fail("the network changed") }
-        // The next connection finds no server in the script; the one after it another host key.
+        // The next connection goes to a server whose host key is not trusted yet, so the app asks about it.
         settings.connection = ConnectionSettings("otherbox", 22, "kai")
         instrumentation.runOnMainSync { controller.networkAvailable() }
         compose.waitUntil(5_000) { controller.state.value.link is Link.HostKey }

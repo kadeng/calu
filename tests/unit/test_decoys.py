@@ -1,7 +1,7 @@
 """Decoy files (`calu.decoys`, requirement 83). The tests write into `tmp_path` only.
 
-The cases after the first two come from the adversarial review of 2026-12-02 (PLAN D318):
-what stands at a decoy's place is never trusted, read or written through.
+The cases that name a "Review finding" come from the adversarial review of 2026-12-02 (PLAN
+D318): what stands at a decoy's place is never trusted, read or written through.
 """
 
 import errno

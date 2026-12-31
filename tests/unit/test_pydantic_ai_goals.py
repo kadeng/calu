@@ -152,7 +152,8 @@ async def test_a_failure_pauses_the_goal_until_the_next_message(
 
 
 async def test_an_interrupt_pauses_the_goal(tmp_path: Path) -> None:
-    """In the middle of a turn, and in the middle of the check after it."""
+    """In the middle of a turn: no check follows, and the user's next message continues the
+    goal."""
     interrupted: list[str] = []
 
     async def stop_in_the_turn(event: Event, runner: PydanticAiRunner) -> None:

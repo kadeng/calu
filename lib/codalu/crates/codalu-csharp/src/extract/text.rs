@@ -282,7 +282,10 @@ impl<'t> Walk<'t> {
     /// Returns:
     /// Names, member accesses and calls as written, without `?` and `!`. `base` becomes `super`.
     /// A new object, a constant, a cast or a comparison becomes `as[Type]`, an expression with
-    /// branches `when[a,b]`, and `await x` becomes `x#await`. Everything else is `?`.
+    /// branches `when[a,b]`, and `await x` becomes `x#await`. An arithmetic operator becomes a call
+    /// of its method, `x[i]` becomes `x[?]`, a visited lambda `literal[scope]`, and an assignment
+    /// its right side. An expression without such a form, or one whose text is longer than
+    /// `MAX_VALUE`, is `?`.
     pub(super) fn value(&self, node: Node<'t>) -> String {
         let text = self.whole_value(node);
         if text.len() > MAX_VALUE {
