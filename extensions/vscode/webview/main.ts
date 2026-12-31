@@ -560,6 +560,9 @@ function buildQuickRow(): HTMLElement[] {
   const options: [string, string][] = LEVELS.map((l) => [l.id, l.name]);
   if (level === 'custom') options.unshift(['', levelLabel(view.autoEscalate)]);
   const select = buildSelect('level', 'header-level', 'Supervision level: which steps wait for you', options, level === 'custom' ? '' : level, !attached);
+  for (const option of select.options) option.title = LEVELS.find((l) => l.id === option.value)?.description ?? '';
+  const current = LEVELS.find((l) => l.id === level);
+  if (current) select.title = `Supervision level "${current.name}": ${current.description}`;
   const modes = view.session.agent.modes.length > 0 ? [permissionSelect(attached)] : [];
   return [checkers, context, honesty, graphButton, select, ...modes];
 }
@@ -2512,6 +2515,9 @@ function chooseOption(button: HTMLElement): void {
  * Handle clicks for the whole page (delegated `data-action` handler). Links without an action
  * (rendered Markdown) never navigate; they are sent to the host.
  *
+ * Only the first click of a double click decides a step, sends an answer, or pauses or resumes.
+ * After it another step's card, or Pause in Stop's place, can be under the pointer.
+ *
  * @param event The click event.
  * @returns Nothing.
  */
@@ -2530,6 +2536,7 @@ function onClick(event: MouseEvent): void {
   event.preventDefault();
   if (actionEl instanceof HTMLButtonElement && actionEl.disabled) return;
   const data = actionEl.dataset;
+  if (event.detail > 1 && ['decide', 'answer', 'togglePause'].includes(data.action ?? '')) return;
   const inPopup = actionEl.closest('.popup') !== null;
   switch (data.action) {
     case 'post':

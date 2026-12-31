@@ -573,6 +573,14 @@ async def test_a_save_writes_only_what_changed(db_url: str) -> None:
             # "Reset" removes the stored value, so the default applies again.
             await client.post("/settings", data={"claude.effort": "", "_reset": "claude.effort"})
             assert "effort" not in (await admin.settings(db))["claude"]
+
+            # The model of a checker is in its definition too, which would apply otherwise.
+            await admin.set_all_models(db, "test:model")
+            key = "command_checker.model"
+            await client.post("/settings", data={key: "test:model", "_reset": key})
+            assert "model" not in (await admin.settings(db)).get("command_checker", {})
+            models = {row.name: row.model for row in await admin.checkers(db)}
+            assert models["command"] == "" and models["edit"] == "test:model"
     finally:
         await conn.close()
 

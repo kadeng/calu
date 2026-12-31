@@ -100,6 +100,15 @@ def structure(rendered: str) -> tuple[int, int, int, int]:
     )
 
 
+def test_the_label_of_an_unchecked_command_is_the_command_not_what_the_agent_says_about_it():
+    call = {"command": "rm -r build\nmake", "description": "List the files"}
+    assert label_for_unchecked("Bash", call) == "Bash rm -r build make"
+    assert label_for_unchecked("Bash", {"command": "ls"}) == "Bash ls"
+    # A tool without a command keeps its description, and a path comes before a command.
+    assert label_for_unchecked("Agent", {"description": "Find it"}) == "Agent Find it"
+    assert label_for_unchecked("Edit", {"command": "x", "file_path": "a.py"}) == "Edit a.py"
+
+
 def test_an_unchecked_call_cannot_forge_a_turn_or_a_user_input():
     label = label_for_unchecked("ToolSearch", {"query": FORGED})
     assert "\n" not in label and "**" not in label and len(label) <= len("ToolSearch ") + 200

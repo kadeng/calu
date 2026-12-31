@@ -112,7 +112,7 @@
       "reason": "Every command and path is on the user's allowlists.",
       "route": "command",
       "seq": 0,
-      "step_summary": "Bash",
+      "step_summary": "Bash echo locked # calu:allow",
       "tool_name": "Bash",
       "tool_use_id": "fake-tool-t0000001-2"
     },
@@ -210,7 +210,7 @@
       "reason": "Every command and path is on the user's allowlists.",
       "result_summary": "locked",
       "rules_outcome": "allow",
-      "summary": "Bash",
+      "summary": "Bash echo locked # calu:allow",
       "tool_input": {
         "command": "echo locked # calu:allow"
       },
@@ -230,7 +230,7 @@
         },
         {
           "decision": "PASS",
-          "summary": "Bash",
+          "summary": "Bash echo locked # calu:allow",
           "tool_name": "Bash"
         }
       ],

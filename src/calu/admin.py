@@ -27,6 +27,7 @@ from pydantic import BaseModel, ValidationError
 
 from calu.checkers.rules import RULE_LISTS
 from calu.config import (
+    CHECKER_FIELDS,
     DEFAULT_ALLOWED_DOMAINS,
     DEFAULT_NETWORK_POLICY,
     SETTINGS_KEY,
@@ -700,6 +701,39 @@ async def unset_setting(db: Db, key: str, project: str | None = None) -> dict[st
     return remaining
 
 
+async def reset_setting(db: Db, key: str, project: str | None = None) -> list[str]:
+    """Remove one configuration value, and what would apply in its place instead of the default.
+
+    `unset_setting` removes the value. The model of a checker or of the narrator can be stored
+    in the checker definition too, and `calu.config.build_config` uses it where the settings
+    store none. In the global scope this function therefore also removes the definition's model
+    when `key` names that model or a section that holds it. The definition's limits stay. In a
+    project's scope the definitions stay.
+
+    Args:
+        db: A connection that may change `config` and `checker_types`.
+        key: A dotted path into the configuration.
+        project: The project whose settings to change, or None for the global ones.
+
+    Returns:
+        The names of the checker definitions whose model was removed.
+
+    Raises:
+        AdminError: As `unset_setting`.
+        psycopg.Error: On database errors.
+    """
+    await unset_setting(db, key, project)
+    if project is not None:
+        return []
+    cleared = []
+    for row in await checkers(db):
+        model_key = DEFINITION_MODEL_KEYS.get(row.name)
+        if row.model and model_key and f"{model_key}.".startswith(f"{key}."):
+            await set_checker(db, row.name, model="")
+            cleared.append(row.name)
+    return cleared
+
+
 def _validate(values: dict[str, Any]) -> None:
     """Check that a partial configuration fits `Config`.
 
@@ -1335,6 +1369,13 @@ MODEL_KEYS = (
 """The configuration keys that name the model of a checker, the narrator, the summarizer or the
 redaction agent. Not among them are the honesty models, `honesty.reviewer_model`
 and `honesty.appeal_model`."""
+
+DEFINITION_MODEL_KEYS = {
+    **{name: f"{section}.model" for name, section in CHECKER_FIELDS.items()},
+    "narrator": "context.narrator_model",
+}
+"""Checker type -> the configuration key its definition's model applies to where the settings
+store none (`calu.config.build_config`)."""
 
 EFFORT_KEYS = (
     "command_checker.effort",

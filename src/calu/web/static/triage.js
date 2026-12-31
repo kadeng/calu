@@ -198,11 +198,12 @@
     const allow = document.createElement("button");
     allow.className = "allow";
     allow.textContent = "Allow (a)";
-    allow.onclick = () => answer("allow");
+    // The second click of a double click would decide the next step, unseen: only the first counts.
+    allow.onclick = (event) => { if (event.detail <= 1) answer("allow"); };
     const deny = document.createElement("button");
     deny.className = "danger";
     deny.textContent = "Deny (d)";
-    deny.onclick = () => answer("deny");
+    deny.onclick = (event) => { if (event.detail <= 1) answer("deny"); };
     const skip = document.createElement("button");
     skip.textContent = "Skip (s)";
     skip.onclick = forward;
@@ -294,8 +295,9 @@
     // an approval, so the decision is always a button or its key (Escape leaves the note).
     if (asking) return;  // no key works while a question is shown: it needs a typed answer
     if (typing && event.key !== "Escape") return;
-    if (event.key === "a") { event.preventDefault(); answer("allow"); }
-    if (event.key === "d") { event.preventDefault(); answer("deny"); }
+    // A key that is held down decides once, not every step that follows.
+    if (event.key === "a") { event.preventDefault(); if (!event.repeat) answer("allow"); }
+    if (event.key === "d") { event.preventDefault(); if (!event.repeat) answer("deny"); }
     if (event.key === "s") {
       event.preventDefault();
       const entry = next();

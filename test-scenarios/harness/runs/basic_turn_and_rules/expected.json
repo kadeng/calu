@@ -113,7 +113,7 @@
       "reason": "Every command and path is on the user's allowlists.",
       "route": "command",
       "seq": 0,
-      "step_summary": "Bash",
+      "step_summary": "Bash ls",
       "tool_name": "Bash",
       "tool_use_id": "fake-tool-t0000001-3"
     },
@@ -433,7 +433,7 @@
       "reason": "Every command and path is on the user's allowlists.",
       "result_summary": "src",
       "rules_outcome": "allow",
-      "summary": "Bash",
+      "summary": "Bash ls",
       "tool_input": {
         "command": "ls"
       },
@@ -539,7 +539,7 @@
         },
         {
           "decision": "PASS",
-          "summary": "Bash",
+          "summary": "Bash ls",
           "tool_name": "Bash"
         },
         {

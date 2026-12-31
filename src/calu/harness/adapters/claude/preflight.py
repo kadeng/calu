@@ -52,14 +52,21 @@ def sandbox_warnings(config: Config) -> list[str]:
         One warning if the sandbox is off, one warning naming every missing program, or one
         warning that the sandbox cannot start here, with what bubblewrap said and what helps.
         An empty list if none of these holds. With `sandbox.fail_if_unavailable` the
-        warning about missing programs says that Claude Code will refuse to start.
+        warning about missing programs says that Claude Code will refuse to start. The
+        warning about a sandbox that is off depends on `auto_escalate.unchecked`, with which
+        neither checkers nor deny lists apply.
     """
     sandbox = config.claude.sandbox
     if not sandbox.enabled:
+        protection = (
+            "The supervision level is Unchecked, so calu's checkers and deny lists do not "
+            "protect this machine either, only Claude Code's own permission check."
+            if config.auto_escalate.unchecked
+            else "Only the checkers and the deny lists protect this machine."
+        )
         return [
             "The sandbox for Bash commands is off: commands run with the full rights of the "
-            "user Claude Code runs as. Only the checkers and the "
-            "deny lists protect this machine."
+            f"user Claude Code runs as. {protection}"
         ]
     missing = missing_sandbox_tools()
     if not missing:
@@ -186,9 +193,14 @@ def self_approval_warnings(config: Config, store: CredentialStore | None = None)
         return []
     if not unprotected:
         return []
+    guard = (
+        "Claude Code's own permission check (the supervision level is Unchecked)"
+        if config.auto_escalate.unchecked
+        else "the checkers' judgement"
+    )
     return [
         f"Without a working sandbox, the credential(s) {', '.join(unprotected)} stored without a "
-        "password are kept from the programs Claude runs only by the checkers' judgement, and "
+        f"password are kept from the programs Claude runs only by {guard}, and "
         "such a credential can resolve escalations. Switch the sandbox on, or put a password "
         f"back on them ({password_commands(unprotected)})."
     ]

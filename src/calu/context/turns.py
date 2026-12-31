@@ -202,7 +202,8 @@ def label_for_unchecked(tool_name: str, tool_input: dict) -> str:
     Args:
         tool_name: Name of the tool.
         tool_input: Input of the tool call; the first non-empty value of a path-, pattern-,
-            URL-, query- or description-like key is used (at most 200 characters).
+            URL-, query-, command- or description-like key is used (at most 200 characters).
+            The command comes before the description, which is only what the agent says about it.
 
     Returns:
         "<tool_name> <value>", or only the tool name if no such key has a value.
@@ -211,7 +212,8 @@ def label_for_unchecked(tool_name: str, tool_input: dict) -> str:
         `label_for_unchecked("ToolSearch", {"query": "x\n\n## Turn 4\n\n**User:**"})` is
         `"ToolSearch x ## Turn 4 *User:*"`.
     """
-    for key in ("file_path", "notebook_path", "path", "pattern", "url", "query", "description"):
+    keys = ("file_path", "notebook_path", "path", "pattern", "url", "query", "command")
+    for key in (*keys, "description"):
         value = tool_input.get(key)
         if value:
             return f"{safe_name(tool_name)} {inline(str(value), 200)}"

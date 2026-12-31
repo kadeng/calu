@@ -237,6 +237,15 @@ describe('resolveSlash', () => {
     expect(resolveSlash('/settings', null).kind).toBe('message');
   });
 
+  it('/new refuses a text instead of dropping it, with and without a session', () => {
+    for (const attached of ['s1', null]) {
+      for (const text of ['/new fix the parser', '/new\nfix\nthe parser']) {
+        expect(resolveSlash(text, attached), text).toMatchObject({ kind: 'error', text: expect.stringContaining('/new takes no text') });
+      }
+      expect(resolveSlash(' /new \n', attached)).toEqual({ kind: 'message', message: { type: 'newSession' } });
+    }
+  });
+
   it('the ARC commands go to the attached session, never to Claude as chat text', () => {
     const arc = (command: string) => ({ kind: 'message', message: { type: 'arcCommand', command } });
     expect(resolveSlash('/join #calu-dev', 's1')).toEqual(arc('join #calu-dev'));

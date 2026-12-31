@@ -194,9 +194,10 @@ class RunState:
     agent_prompts: dict[str, str] = field(default_factory=dict[str, str])
     """Subagent id (the id of its Agent call) -> the task Claude gave it, from the call's input;
     the review of a report it hands back reads it (D252)."""
-    handed_back: set[str] = field(default_factory=set[str])
-    """The subagents whose report was reviewed when they handed it back (`SubagentHandback`,
-    D252): an empty final result of theirs then needs no review."""
+    handed_back: dict[str, bool] = field(default_factory=dict[str, bool])
+    """The subagents that handed their report back (`SubagentHandback`, D252) -> whether a
+    checker or a person judged it then. At the level Unchecked nobody may have. An empty final
+    result of theirs needs no review."""
 
     relays: list[str] = field(default_factory=list[str])
     """The user's texts for a subagent that calu asked the main agent to relay with

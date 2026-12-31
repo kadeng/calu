@@ -4,7 +4,8 @@
  *
  *     openPopup(id, content, place)   append to <body>, position inside the window, focus the first item
  *     keys inside:  ArrowDown/ArrowUp/Home/End move between the items, Escape closes and gives
- *                   the focus back, Tab closes and lets the focus move on
+ *                   the focus back, Tab closes and lets the focus move on; also after a click
+ *                   on the popup's text
  *     pointer down outside            closes
  *     refreshPopup(id, content)       replace the content of the open popup (state changed),
  *                                     keeping the focused item's position
@@ -98,6 +99,8 @@ export function openPopup(id: string, content: HTMLElement, place: PopupPlace, f
   closePopup(false);
   const box = el('div', 'popup', undefined, { 'data-popup': id });
   box.append(content);
+  // A click on the popup's text focuses the box, so that `onKeydown` still gets the keys.
+  box.tabIndex = -1;
   box.addEventListener('keydown', onKeydown);
   const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   document.body.append(box);
@@ -194,7 +197,7 @@ function onKeydown(event: KeyboardEvent): void {
   const index = all.indexOf(document.activeElement as HTMLElement);
   const next =
     event.key === 'ArrowDown' ? (index + 1) % all.length
-    : event.key === 'ArrowUp' ? (index - 1 + all.length) % all.length
+    : event.key === 'ArrowUp' ? (index <= 0 ? all.length : index) - 1
     : event.key === 'Home' ? 0
     : event.key === 'End' ? all.length - 1
     : -1;

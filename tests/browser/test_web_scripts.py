@@ -654,6 +654,65 @@ async def test_triage_keeps_a_step_that_somebody_else_decided_until_the_person_g
     assert answered[0].endswith("/2/resolve")
 
 
+async def test_a_double_click_or_a_held_key_on_the_triage_page_decides_one_step(
+    page: Any, base: str
+) -> None:
+    """After a decision the next step comes up under the pointer: the second click of a double
+    click allowed it unseen, and so did the repeats of a key that is held down."""
+    waiting = [
+        {
+            "id": number,
+            "where": f"box:/w{number}",
+            "reason": f"step {number}",
+            "rendered": f"./deploy.sh region-{number}",
+            "session_url": "/",
+            "created_at": "2026-12-27T12:00:00",
+            "complete": True,
+        }
+        for number in (1, 2, 3)
+    ]
+    answered: list[str] = []
+
+    async def escalations(route: Any) -> None:
+        """Answer a poll with what waits; a decision takes its step out."""
+        if route.request.method == "POST":
+            answered.append(route.request.url.split("/")[-2])
+            waiting[:] = [entry for entry in waiting if str(entry["id"]) != answered[-1]]
+            await route.fulfill(json={"ok": True})
+            return
+        await route.fulfill(json={"escalations": waiting})
+
+    await page.route("**/api/escalations**", escalations)
+    await page.goto(f"{base}/triage")
+    await page.wait_for_selector("text=region-1")
+    box = await page.get_by_role("button", name="Allow (a)").bounding_box()
+    assert box is not None
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down(click_count=1)
+    await page.mouse.up(click_count=1)
+    await page.wait_for_selector("text=region-2")
+    under = "([x, y]) => document.elementFromPoint(x, y).textContent"
+    assert await page.evaluate(under, [x, y]) == "Allow (a)", "the next step's button is there"
+    await page.mouse.down(click_count=2)
+    await page.mouse.up(click_count=2)
+    await anyio.sleep(0.3)
+    assert answered == ["1"]
+
+    # The note has the focus, where a letter is text.
+    await page.press("#note", "Escape")
+    await page.keyboard.down("a")
+    await page.wait_for_selector("text=region-3")
+    await page.press("#note", "Escape")
+    await page.keyboard.down("a")  # still held: the browser reports a repeat
+    await anyio.sleep(0.3)
+    assert answered == ["1", "2"]
+    await page.keyboard.up("a")
+    await page.keyboard.press("a")
+    await page.wait_for_selector("text=Nothing is waiting")
+    assert answered == ["1", "2", "3"]
+
+
 async def test_a_letter_of_an_answer_does_not_skip_a_question_that_was_answered_elsewhere(
     page: Any, base: str
 ) -> None:

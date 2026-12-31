@@ -10,7 +10,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu.checkers import CheckContext
 from calu.checkers.result_checker import ResultChecker, ResultVerdict, SubagentResult
-from calu.config import Config
+from calu.config import AutoEscalate, Config
 from calu.protocol.messages import (
     ChatSendParams,
     CheckResult,
@@ -19,6 +19,7 @@ from calu.protocol.messages import (
     TurnResult,
     UserInput,
 )
+from calu.session.subagents import HANDED_BACK_EMPTY, HANDED_BACK_UNCHECKED
 from tests.unit.helpers import make_session
 
 pytestmark = pytest.mark.anyio
@@ -186,6 +187,29 @@ async def test_a_handed_back_report_is_reviewed_and_its_empty_result_passes(tmp_
     assert [row.row.tool_input.get("handback") for row in rows] == [True, None]
     assert rows[1].checker_runs == [] and rows[1].decision is not None
     assert "passed without a check" in (rows[1].decision.reason or "")
+
+
+@pytest.mark.parametrize("person", [False, True])
+async def test_the_empty_result_after_an_unchecked_handback_does_not_claim_a_review(
+    tmp_path: Path, person: bool
+) -> None:
+    """At the level Unchecked nobody read the report, so the empty result is not judged either.
+    With `subagents` on as well, a person decided about the report."""
+    config = Config(auto_escalate=AutoEscalate(unchecked=True, subagents=person))
+    session, rec, store = make_session(tmp_path, handback_turn("1. fine"), config)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        if person:
+            asked = (await rec.wait_for(EscalationRequest))[0]
+            await session.decide_escalation(asked.escalation_id, "allow", "")
+        await rec.wait_for(TurnResult)
+        await session.stop()
+    last = result_checks(rec)[-1]
+    assert (last.decision, last.judged) == ("PASS", person)
+    assert last.step_summary == (HANDED_BACK_EMPTY if person else HANDED_BACK_UNCHECKED)
+    row = [s for s in store.steps.values() if s.row.tool_name == "SubagentResult"][-1]
+    assert row.decision is not None and row.decision.judged is person
 
 
 async def test_claude_codes_pointer_to_a_handed_back_report_passes_without_a_check(

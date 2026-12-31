@@ -510,6 +510,70 @@ describe.skipIf(!BROWSER)('the keyboard focus on an escalation card', () => {
     await frame();
     const focused = () => document.activeElement?.dataset.esc ?? document.activeElement?.tagName;`;
 
+  it('decides nothing with the second click of a double click', { timeout: PAGE_TIMEOUT }, async () => {
+    const seen = await inPage(
+      `${OPEN}
+      const press = (selector, detail) => document.querySelector(selector).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+      const card = (key) => '[data-action="decide"][data-decision="allow"][data-key="' + key + '"]';
+      const sent = () => posted.splice(0).filter((m) => m.type === 'decide' || m.type === 'setPause');
+      sent();
+      const out = [];
+      // The second click of the pair hits another step's button, as when its card took the place.
+      press(card('first'), 1);
+      press(card('second'), 2);
+      out.push(sent().map((m) => m.escalationId));
+      press(card('second'), 1);
+      // A click by the keyboard has no count.
+      press(card('third'), 0);
+      out.push(sent().map((m) => m.escalationId));
+      press('[data-testid="input-pause"]', 2);
+      out.push(sent());
+      press('[data-testid="input-pause"]', 1);
+      out.push(sent());
+      return out;`,
+      waiting,
+    );
+    expect(seen).toEqual([['first'], ['second', 'third'], [], [{ type: 'setPause', paused: true }]]);
+  });
+
+  it('says in the tooltip of the level selector what the level does', { timeout: PAGE_TIMEOUT }, async () => {
+    const seen = await inPage(
+      `${OPEN}
+      const select = () => document.querySelector('[data-testid="header-level"]');
+      const out = [select().title, select().querySelector('[value="unchecked"]').title];
+      send({ type: 'event', event: { method: 'auto_escalate.changed', params: { settings: { commands: true, edits: false, subagents: false, unchecked: true } } } });
+      await frame();
+      return [...out, select().title];`,
+      waiting,
+    );
+    expect(seen).toEqual([
+      expect.stringContaining('"Checkers decide": Only a checker'),
+      expect.stringContaining("calu's rules are off"),
+      // A combination outside the ladder has no description; the selector shows its switches.
+      'Supervision level: which steps wait for you',
+    ]);
+  });
+
+  it('closes a menu with Escape after a click on its text, and the arrow keys still work', { timeout: PAGE_TIMEOUT }, async () => {
+    const seen = await inPage(
+      `const { openPopup, openPopupId } = await import('./webview/popup');
+      const content = document.createElement('div');
+      content.innerHTML = '<p>text</p><button>one</button><button>two</button><button>three</button>';
+      const key = (name) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+      const out = [];
+      for (const name of ['ArrowUp', 'ArrowDown', 'Escape']) {
+        openPopup('menu', content, { x: 5, y: 5 });
+        // What the browser does for a click on text: it focuses the nearest element that can take it.
+        document.activeElement.blur();
+        content.querySelector('p').closest('[tabindex]')?.focus();
+        key(name);
+        out.push([openPopupId() ?? 'closed', document.activeElement.textContent]);
+      }
+      return out.map(([id, text]) => (id === 'closed' ? id : text));`,
+    );
+    expect(seen).toEqual(['three', 'one', 'closed']);
+  });
+
   it('goes to the step whose entry in the strip was clicked', { timeout: PAGE_TIMEOUT }, async () => {
     const seen = await inPage(
       `${OPEN}

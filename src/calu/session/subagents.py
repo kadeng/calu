@@ -62,6 +62,13 @@ HANDED_BACK_EMPTY = (
 step's recorded reason, D252)."""
 
 
+HANDED_BACK_UNCHECKED = (
+    "The final result is empty because the subagent handed its report back with "
+    "SubagentHandback. No checker read that report: the supervision level was unchecked."
+)
+"""As `HANDED_BACK_EMPTY`, for a report that was handed back at the level Unchecked."""
+
+
 RESULT_UNCHECKED = "Subagent result accepted without a check: the supervision level is unchecked."
 """The summary of a subagent result that no checker read (`auto_escalate.unchecked`)."""
 
@@ -178,8 +185,9 @@ async def _handback(session: Session, step: Step) -> GateResult:
     So the report is reviewed here, before the call runs, like a final result
     (`review_subagent_result`): the result checker's note goes to the main agent
     (`GateResult.main_note`), an escalation waits for a person, and a person's denial
-    denies the call, so the report is not handed back. The subagent is remembered as
-    having handed back (`RunState.handed_back`).
+    denies the call, so the report is not handed back. At the level Unchecked no checker
+    reads the report. The subagent is remembered as having handed back, and whether the
+    report was judged (`RunState.handed_back`).
 
         review                          verdict      main_note
         accepted, with or without note  PASS         the note ("" for none)
@@ -216,8 +224,10 @@ async def _handback(session: Session, step: Step) -> GateResult:
             background=info.background if info is not None else True,
             handback=True,
         )
+        auto = session.config.auto_escalate
+        judged = not auto.unchecked or auto.subagents
         note, denied = await _reviewed(session, result)
-        session._run_state.handed_back.add(agent_id)
+        session._run_state.handed_back[agent_id] = judged
     except Exception as exc:
         log.exception("reviewing a handed-back report failed")
         return GateResult(
@@ -234,10 +244,10 @@ async def _handback(session: Session, step: Step) -> GateResult:
 async def _review_subagent_result(session: Session, result: SubagentResult) -> tuple[str, bool]:
     """Implement `_reviewed`; the caller removes the step's per-call record.
 
-    An empty final result of a subagent whose report was reviewed when it was handed back
-    (`RunState.handed_back`) is recorded as passed, with `HANDED_BACK_EMPTY` as the
-    reason, without a checker; so is Claude Code's pointer to that report
-    (`HANDBACK_POINTER`), the final result of a foreground subagent.
+    An empty final result of a subagent that handed its report back before
+    (`RunState.handed_back`) is recorded as passed without a checker, with
+    `HANDED_BACK_EMPTY` or `HANDED_BACK_UNCHECKED` as the reason; so is Claude Code's
+    pointer to that report (`HANDBACK_POINTER`), the final result of a foreground subagent.
 
     Side effects: as `review_subagent_result`.
 
@@ -404,26 +414,31 @@ async def _review_subagent_result(session: Session, result: SubagentResult) -> t
 
 
 async def _pass_handed_back(session: Session, step: Step, step_id: int | None) -> None:
-    """Record an empty final result after a reviewed handback as passed without a check.
+    """Record an empty final result after a handback as passed without a check.
 
-    Side effects: records the decision and the step's result (`HANDED_BACK_EMPTY`), emits
-    `check.result` (route "subagent", PASS, the reason as the summary) and a `log` line.
+    Side effects: records the decision and the step's result, emits `check.result` (route
+    "subagent", PASS, the reason as the summary) and a `log` line. The reason is
+    `HANDED_BACK_EMPTY`. If nobody judged the report when it was handed back, it is
+    `HANDED_BACK_UNCHECKED`, and the decision and the event say `judged` false.
 
     Args:
         session: The session.
-        step: The "SubagentResult" step of the empty result.
+        step: The "SubagentResult" step of the empty result; its agent is in
+            `RunState.handed_back`.
         step_id: Its recorded id; None if recording it failed.
     """
+    judged = session._run_state.handed_back[step.agent_id or ""]
+    reason = HANDED_BACK_EMPTY if judged else HANDED_BACK_UNCHECKED
     if step_id is not None:
         await session.recorder.attempt(
             "recording a decision",
             session.store.decide_step(
                 step_id,
-                StepDecision(decision="pass", reason=HANDED_BACK_EMPTY, summary=HANDED_BACK_EMPTY),
+                StepDecision(decision="pass", reason=reason, summary=reason, judged=judged),
             ),
         )
         await session.recorder.attempt(
-            "recording a step result", session.store.finish_step(step_id, HANDED_BACK_EMPTY)
+            "recording a step result", session.store.finish_step(step_id, reason)
         )
     await events._emit_safely(
         session,
@@ -433,14 +448,15 @@ async def _pass_handed_back(session: Session, step: Step, step_id: int | None) -
             tool_name="Agent",
             route=Route.SUBAGENT,
             decision=Decision.PASS,
-            step_summary=HANDED_BACK_EMPTY,
+            step_summary=reason,
+            judged=judged,
         ),
     )
     await events._emit_safely(
         session,
         Log(
             level="info",
-            message=f"subagent {step.agent_id}: empty final result passed: {HANDED_BACK_EMPTY}",
+            message=f"subagent {step.agent_id}: empty final result passed: {reason}",
         ),
     )
 

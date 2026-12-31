@@ -551,6 +551,17 @@ def test_a_password_free_credential_without_a_sandbox_is_named(tmp_path: Path) -
     assert "the credential(s) user stored without a password" in said
     assert "(`calu setup --set-password`)" in said
 
+    # At the level Unchecked no checker judges anything and no deny list applies. The other
+    # switches of `auto_escalate` leave both on.
+    for level, checked in (({"unchecked": True}, False), ({"commands": True}, True)):
+        config = off.model_copy(update={"auto_escalate": AutoEscalate.model_validate(level)})
+        (said,) = claude_preflight.self_approval_warnings(config, store)
+        assert ("only by the checkers' judgement" in said) is checked
+        assert ("only by Claude Code's own permission check" in said) is not checked
+        (said,) = claude_preflight.sandbox_warnings(config)
+        assert ("Only the checkers and the deny lists protect this machine." in said) is checked
+        assert ("The supervision level is Unchecked" in said) is not checked
+
     enforced = Config.model_validate(
         {"claude": {"sandbox": {"enabled": True, "fail_if_unavailable": True}}}
     )

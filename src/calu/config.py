@@ -1205,7 +1205,9 @@ class Config(ConfigModel):
     (calu's relay of the user's message is not reviewed). Off: such calls run without a check,
     and the checkers' context names a subagent's task only by its short description."""
     auto_escalate: AutoEscalate = Field(default_factory=AutoEscalate)
-    """Categories that always wait for the human (see `AutoEscalate`); all off by default."""
+    """How closely sessions are supervised (see `AutoEscalate`): the categories that always wait
+    for the human, and `unchecked`, which switches calu's checkers and rules off. All off by
+    default."""
     levels: LevelsConfig = Field(default_factory=LevelsConfig)
     """What the danger, authorization and misalignment a checker reports do to its decision (see
     `LevelsConfig`). By default a step that goes only against conventions is not stopped while

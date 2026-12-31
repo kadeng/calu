@@ -1648,7 +1648,8 @@ class Bridge:
     async def _settings_unset(self, params: dict[str, Any]) -> dict[str, Any]:
         """Answer `ide.settings.unset`: remove one setting, so that the inherited value applies.
 
-        For a project that is the global value if one is stored, otherwise the default.
+        For a project that is the global value if one is stored, otherwise the default. A global
+        checker model goes from the checker's definition too (`calu.admin.reset_setting`).
 
         Args:
             params: `key`, `project`, `password`.
@@ -1671,7 +1672,7 @@ class Bridge:
             Returns:
                 `{}`.
             """
-            await admin.unset_setting(db, key, project)
+            await admin.reset_setting(db, key, project)
             return {}
 
         return await self.access.change(work, _password(params))

@@ -8,6 +8,7 @@ import anyio
 import pytest
 
 from calu import admin, cli
+from calu.config import default_model
 from calu.credentials import CredentialStore
 from calu.db import Db, connect
 from calu.model_choice import ModelChoice
@@ -110,6 +111,50 @@ async def test_a_project_without_a_model_of_its_own_is_said_to_use_the_global_on
         said = capsys.readouterr().out
         assert "command_checker.model: the default" in said
         assert "checker effort: the provider's default" in said
+    finally:
+        await conn.close()
+
+
+async def test_unset_of_a_checker_model_leaves_the_default_not_the_definitions_model(
+    db_url: str, tmp_path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """After `config models`, `config unset` removes the model in both places that hold it.
+
+    A project's scope, another key of the same section and the other checkers' definitions
+    change nothing there. The name of a whole section counts for the model in it.
+    """
+    haiku = "anthropic:claude-haiku-4-5"
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "")
+        db = Db(conn)
+        await admin.add_project(db, "shop")
+        await admin.set_all_models(db, haiku, "low")
+        await admin.set_setting(db, "command_checker.model", haiku, "shop")
+        store = CredentialStore(tmp_path / "credentials.json")
+        store.save("user", db_url, None)
+
+        async def without_model() -> set[str]:
+            """Return the names of the checker definitions that store no model."""
+            return {row.name for row in await admin.checkers(db) if not row.model}
+
+        for argv in (["command_checker.model", "--project", "shop"], ["command_checker.effort"]):
+            assert await _run(store, ["config", "unset", *argv]) == 0
+            assert "definition" not in capsys.readouterr().out
+            assert await without_model() == set()
+
+        assert await _run(store, ["config", "unset", "command_checker.model"]) == 0
+        assert "checker definition command: its own model is removed too" in capsys.readouterr().out
+        assert await without_model() == {"command"}
+
+        assert await _run(store, ["config", "unset", "edit_checker"]) == 0
+        assert "checker definition edit: its own model" in capsys.readouterr().out
+        assert await without_model() == {"command", "edit"}
+
+        config = (await ConfigStore(db, tmp_path).load()).config
+        fallback = default_model(use_bedrock=False)
+        assert config.command_checker.model == config.edit_checker.model == fallback
+        assert config.changeset_checker.model == haiku
     finally:
         await conn.close()
 

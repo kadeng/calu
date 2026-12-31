@@ -111,7 +111,7 @@ change them there, not here.
 | `changeset_checker.max_tokens` | int | `12000` | Token cap for one answer of this checker. On a provider that counts thinking towards the answer, a reasoning model can spend several thousand tokens before writing its decision, so a lower cap makes it fail rather than decide. |
 | `check_subagent_results` | bool | `true` | Review the final result of every subagent with the subagent checker. |
 | `check_subagent_tasks` | bool | `true` | Review with the subagent checker what Claude tells a subagent, before the subagent gets it: the task of an Agent call, and a later message of Claude's own to one of its subagents (calu's relay of the user's message is not reviewed). Off: such calls run without a check, and the checkers' context names a subagent's task only by its short description. |
-| `auto_escalate` | AutoEscalate | see below | Categories that always wait for the human (see `AutoEscalate`); all off by default. |
+| `auto_escalate` | AutoEscalate | see below | How closely sessions are supervised (see `AutoEscalate`): the categories that always wait for the human, and `unchecked`, which switches calu's checkers and rules off. All off by default. |
 | `auto_escalate.commands` | bool | `false` | Every command waits for a human, even one the command checker approved. |
 | `auto_escalate.edits` | bool | `false` | Every file edit waits for a human, even one the edit checker approved. |
 | `auto_escalate.subagents` | bool | `false` | Every subagent's final result waits for a human, even an accepted one. |

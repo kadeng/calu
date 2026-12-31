@@ -464,8 +464,13 @@
       const deny = document.createElement("button");
       deny.className = "danger";
       deny.textContent = "Deny";
-      allow.onclick = () => decide(id, { decision: "allow", note: note.value || null });
-      deny.onclick = () => decide(id, { decision: "deny", note: note.value || null });
+      // Only the first click of a double click counts: at the second one this card may have taken
+      // the place of the one that was decided.
+      const pressed = (event, decision) => {
+        if (event.detail <= 1) decide(id, { decision, note: note.value || null });
+      };
+      allow.onclick = (event) => pressed(event, "allow");
+      deny.onclick = (event) => pressed(event, "deny");
       row.append(note, allow, deny, status);
       card.append(why, rendered, row);
     }

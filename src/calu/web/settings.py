@@ -606,7 +606,8 @@ async def _save_field(
 
     An emptied configuration field stores the setting's empty value (`Field.empty`) only where
     that differs from what the scope inherits. Otherwise, and for a setting without an empty
-    value, the stored value is removed and the inherited one applies.
+    value, the stored value is removed and the inherited one applies. A global checker model
+    goes from the checker's definition too (`calu.admin.reset_setting`).
 
     Args:
         db: A connection with the user login, which may write `config`, `checker_types` and
@@ -680,7 +681,7 @@ async def _save_field(
         or (new is None and _comparable(item) is not None and (item.required or not item.base_text))
     ):
         if item.is_set:
-            await admin.unset_setting(db, item.name, src.project)
+            await admin.reset_setting(db, item.name, src.project)
             result.count += 1
     elif new != _comparable(item):
         if item.kind == "json" and src.project and isinstance(new, dict):

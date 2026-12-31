@@ -283,7 +283,7 @@ export type SlashResult =
  *   "error" in these cases: an argument of "/effort", "/level", "/mode" or "/honesty" that is
  *   not one of the command's values (for "/model": not such a name); a command that needs an
  *   argument and has none; a command that needs a session while none is attached; a "/trust"
- *   with more than two words, a "/rule-remove" with no id. The arguments of "/statusbar",
+ *   with more than two words, a "/rule-remove" with no id, a "/new" with a text. The arguments of "/statusbar",
  *   "/join", "/leave", "/arc" and "/rule" are passed on unchecked; "/statusbar" alone passes
  *   on an empty command. Other commands ignore an argument they do not take.
  */
@@ -339,7 +339,10 @@ export function resolveSlash(text: string, attachedId: string | null): SlashResu
     case 'sessions':
       return { kind: 'ui', action: 'sessions' };
     case 'new':
-      return { kind: 'message', message: { type: 'newSession' } };
+      // A first message typed after the command would be lost: the new chat opens empty.
+      return arg
+        ? { kind: 'error', text: '/new takes no text. Send /new alone, then type the message in the new chat.' }
+        : { kind: 'message', message: { type: 'newSession' } };
     case 'start':
       // As `/start` of the terminal clients; the host resumes the conversation in this folder.
       // No attached session is needed: the conversation of a session that ended can be named.

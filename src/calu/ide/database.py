@@ -70,13 +70,6 @@ ROLE_LABELS = {
 Not among them are the appeal judge's model (`honesty.appeal_model`) and the coding agents' own
 models (such as `claude.model`)."""
 
-DEFINITION_ROLES = {
-    **{name: f"{section}.model" for name, section in ROUTE_CHECKERS.items()},
-    "narrator": "context.narrator_model",
-}
-"""Checker type -> the key of `ROLE_LABELS` its definition's model applies to where the settings
-store none (`calu.config.build_config`)."""
-
 CHECKER_ROLE = "checker:"
 """Prefix of the role key of an extra checker type, whose model is in its definition row."""
 
@@ -332,11 +325,7 @@ async def set_role_model(db: Db, role: str, model: str, project: str | None) -> 
     if model:
         await admin.set_setting(db, role, model, project)
     else:
-        await admin.unset_setting(db, role, project)
-        if project is None:
-            for row in await admin.checkers(db):
-                if row.model and DEFINITION_ROLES.get(row.name) == role:
-                    await admin.set_checker(db, row.name, model="")
+        await admin.reset_setting(db, role, project)
 
 
 async def checker_view(db: Db, name: str) -> dict[str, Any]:

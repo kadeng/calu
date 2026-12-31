@@ -7168,7 +7168,8 @@ def cmd_config(args: argparse.Namespace, store: CredentialStore) -> None:
     `list` prints every key with its effective value, where that value comes from and its
     default; `get`, `set` and `unset` work on whole values; `add` and `remove` change one entry
     of a list setting and keep the others, starting from the list the scope effectively uses
-    (`calu.admin.add_to_setting`).
+    (`calu.admin.add_to_setting`). `unset` of a global checker model also removes the model in
+    the checker's definition, and says so (`calu.admin.reset_setting`).
 
     `models` takes the model in the place of the key: a model string, `auto` (chosen from
     the credentials found, `detect_model`) or `default` (no stored model). It points the
@@ -7254,8 +7255,11 @@ def cmd_config(args: argparse.Namespace, store: CredentialStore) -> None:
             merged = await admin.remove_from_setting(db, args.key, entry, args.project)
             where = _value_at(merged, args.key)
             return f"removed {entry!r} from {args.key} in {scope}; now {where}"
-        await admin.unset_setting(db, args.key, args.project)
-        return f"unset {args.key} in {scope}"
+        cleared = await admin.reset_setting(db, args.key, args.project)
+        return "\n".join(
+            [f"unset {args.key} in {scope}"]
+            + [f"checker definition {name}: its own model is removed too" for name in cleared]
+        )
 
     _admin_command(store, work, args)
 
