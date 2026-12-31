@@ -31,7 +31,7 @@ class SandboxConfig(ConfigModel):
     user's settings files, so a settings file does not switch the sandbox off. `settings()` writes
     each key of `PINNED_SANDBOX_KEYS`, also when its value is empty or false, so that the document
     itself says what every one of them is. Measured with CLI 2.1.319
-    (`agent/records/notes/spike-results.md`, "Can a
+    (`45923e43:agent/records/notes/spike-results.md`, "Can a
     settings file widen the pinned sandbox?"): while `--settings` carries that document,
     `filesystem.allowRead`, `network.allowedDomains` and `excludedCommands` of the project's
     `.claude/settings.json` and `.claude/settings.local.json` have no effect. Not measured: the
@@ -56,7 +56,7 @@ class SandboxConfig(ConfigModel):
     `excluded_commands` run outside the sandbox and are therefore only covered by the checkers
     and the deny lists; the default is empty. `allowed_domains` and `denied_domains` configure
     the sandbox's network: with an empty `allowed_domains` the sandbox blocks outgoing network
-    access (verified in `agent/records/notes/spike-results.md`).
+    access (verified in `45923e43:agent/records/notes/spike-results.md`).
     """
 
     enabled: bool = True

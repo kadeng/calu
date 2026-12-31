@@ -1,4 +1,6 @@
-"""Checker keys through the database (agent/records/notes/dev-containers-design.md, section 14).
+"""Checker keys through the database.
+
+Design: 45923e43:agent/records/notes/dev-containers-design.md, section 14.
 
 The checkers' provider keys can be rows of the table `secrets` instead of lines of each
 machine's env file. A row holds what an entry of the credential store holds: the key

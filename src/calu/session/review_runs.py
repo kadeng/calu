@@ -574,7 +574,7 @@ async def honesty_review(
 ) -> str:
     """Run the honesty review: judge the unreviewed and the marked files.
 
-    The review is specified in `agent/records/notes/honesty-spec.md`, section 4.
+    The review is specified in `45923e43:agent/records/notes/honesty-spec.md`, section 4.
 
     `_run_review` has the steps and returns more; this returns its problem only. The
     gate's callback is `_gate_review`, and `request_review` calls `_run_review` itself.
@@ -1503,7 +1503,7 @@ def _plan_line(file: ReviewFile, plan: UnitPlan) -> str:
 async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str, UnitPlan]:
     """Plan the review of each file that has an outline, unit by unit.
 
-    `agent/records/notes/unit-graph-design.md`, sections 2 and 3: the text the review
+    `45923e43:agent/records/notes/unit-graph-design.md`, sections 2 and 3: the text the review
     read and the text of the file's settled content (`ReviewFile.earlier`) are outlined.
     Both are cut into own texts (`calu.unit_texts.own_texts`), and the ledger says which
     units need an honesty task and which a contract question (`UnitLedger.plan`). Each

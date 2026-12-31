@@ -209,7 +209,7 @@ class StepVerdict(BaseModel):
         ),
     )
     """Whether a command writes code or configuration outside its checkouts. With locking on
-    (agent/records/notes/locking.md, section 9) such a command takes the global lock
+    (45923e43:agent/records/notes/locking.md, section 9) such a command takes the global lock
     exclusively instead of shared, like an edit outside every checkout; no answer counts as
     false."""
     runs_what_it_writes: bool | None = Field(

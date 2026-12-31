@@ -100,7 +100,7 @@ motion is checked itself:
   always matches, because the id it tells the main agent to use comes from that same registry.
 * `Skill` loads instructions. The tool calls the skill then asks for are checked like any other.
 * `EnterWorktree` creates `.claude/worktrees/<name>` on a new branch from `HEAD` and moves the
-  main agent into it (measured: `agent/records/notes/spike-results.md`, worktrees). With
+  main agent into it (measured: `45923e43:agent/records/notes/spike-results.md`, worktrees). With
   `path` it enters an existing worktree instead. It changes no file that exists, neither in
   the project nor elsewhere. The main checkout's write sets leave the new worktree out. Every
   later call of the agent in the worktree goes through the gate, so a checker would only judge

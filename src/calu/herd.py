@@ -1,6 +1,6 @@
 """Watching and unblocking sessions through the database.
 
-See agent/records/PLAN.md §8, REQUIREMENTS 12, 13.
+See 45923e43:agent/records/PLAN.md §8, REQUIREMENTS 12, 13.
 
 These queries need no running session: they work from any machine that can reach the database.
 Besides the database, they read the local process table to judge whether the process of a

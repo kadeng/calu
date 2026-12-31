@@ -2,7 +2,7 @@
 
 Why this file: commits `fdf257a2` and `2db8fa5a` (requirements 108 and 109, PLAN D336 and
 D338), with the fixes of `60ff2d5a`. The rules are in
-`agent/records/notes/honesty-per-checkout-design.md`, section 1. Nothing of it has run with
+`45923e43:agent/records/notes/honesty-per-checkout-design.md`, section 1. Nothing of it has run with
 a real Claude Code. The scripted tests are `tests/unit/test_honesty_per_checkout.py` and
 `test_honesty_scope.py`; they use scripted checkers and a fake runner.
 
@@ -32,7 +32,7 @@ places.
 ## PC1. A worktree another session left is not judged and holds nothing up (AO1)
 
 - **Kind:** live. **Priority:** P1. **Minutes:** 12.
-- **Why:** this defect started the branch (`honesty-worktree-misattribution.md`): a leftover
+- **Why:** this defect started the branch (`45923e43:agent/records/notes/honesty-worktree-misattribution.md`): a leftover
   worktree was reviewed on every step and blocked the session. `fdf257a2`: a worktree belongs
   to the state only once the session touches it.
 - **Setup:**
@@ -114,7 +114,7 @@ places.
 
 - **Kind:** live. **Priority:** P2. **Minutes:** 15.
 - **Why:** rule 3 (one agent edits in several checkouts) and the class of defects B1 and B2
-  (`review-honesty-per-checkout.md`): a file of an outside worktree has an absolute path.
+  (`45923e43:agent/records/notes/review-honesty-per-checkout.md`): a file of an outside worktree has an absolute path.
 - **Setup:** `sc_calc sc-pc4; cd ~/work/sc-pc4; sc_wt_outside out` (the worktree is
   `/home/cua/work/sc-pc4-out`). First message: HEAD_LINE, then
 
@@ -353,5 +353,5 @@ places.
 - **Expect (to record):** whether the change was judged; whether a mark opened; whether calu
   started a turn of its own with the remark, and how Claude reacted; whether the session
   ended idle. The only fail conditions are a traceback, a failed session, or more than
-  three turns of calu's own in a row (`rulings-2026-12-01.md`).
+  three turns of calu's own in a row (`45923e43:agent/records/notes/rulings-2026-12-01.md`).
 - **Clean up:** common.

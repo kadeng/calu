@@ -1,6 +1,6 @@
 """The steps of setting up a long-running container for calu (requirements 105 and 106).
 
-Each is one command of `calu container` (`agent/records/notes/container-wizard-design.md`).
+Each is one command of `calu container` (`agent/records/notes/features-architecture.md`).
 Every step asks nothing on the terminal: its choices are arguments, so that a person or an
 agent (the skill of `calu wizard`) can call it. Nothing here needs the calu user password;
 `calu container join` and `calu serve`, which do, stay with the person.

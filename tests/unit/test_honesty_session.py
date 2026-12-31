@@ -3467,7 +3467,7 @@ async def test_under_enforce_a_file_git_ignores_is_reviewed_before_a_command_run
     assert "build/tool.py" not in rec.of(HonestyUpdate)[-1].unreviewed
 
 
-# The tests below follow agent/records/notes/cases/honesty-mark-on-read-ignored-file.md,
+# The tests below follow 45923e43:agent/records/notes/cases/honesty-mark-on-read-ignored-file.md,
 # "Tests to add": under "enforce" a named ignored file is watched when the command writes
 # it, or when the command needs a clean state; a read alone records nothing. All of this
 # happens only with `honesty.exclude_ignored` off. So these tests use `watching_ignored`.

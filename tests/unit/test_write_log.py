@@ -1,7 +1,7 @@
 """The write log and the attribution of a change found after a command (`calu.write_log`).
 
 The tests need no session. They fill a `WriteLog` as a session would and ask `attribute`. The rules
-are those of `agent/records/notes/checker-notes-attribution.md`, section 7.
+are those of `45923e43:agent/records/notes/checker-notes-attribution.md`, section 7.
 """
 
 from pathlib import Path

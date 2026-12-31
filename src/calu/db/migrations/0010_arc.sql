@@ -1,4 +1,4 @@
--- ARC, agent relay chat (agent/records/notes/arc-design.md, section 4; requirement 94).
+-- ARC, agent relay chat (45923e43:agent/records/notes/arc-design.md, section 4; requirement 94).
 --
 -- Channels through which the main agents of Claude Code conversations and people exchange
 -- short lines of text. The database stores and relays: every participant reads and writes

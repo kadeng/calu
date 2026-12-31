@@ -8,7 +8,8 @@
     changes ──► ChangeLog ──► `ide.fs.changed` notifications: merged per path, cut into
                               batches, numbered, kept for a replay
 
-The contract is `agent/records/notes/jetbrains-sync-spec.md`. This module holds what can be decided
+The contract is
+`45923e43:agent/records/notes/jetbrains-sync-spec.md`. This module holds what can be decided
 from values alone; `calu.ide.filestore` touches the files and `calu.ide.filesync` answers the
 requests. Every function here is free of side effects unless its docstring names one.
 """

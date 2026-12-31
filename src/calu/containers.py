@@ -1,6 +1,6 @@
 """Dev containers that use the host's calu database: `calu container join` and `list`.
 
-See `agent/records/notes/dev-containers-design.md`, sections 3 and 5 (scenario 1: a
+See `45923e43:agent/records/notes/dev-containers-design.md`, sections 3 and 5 (scenario 1: a
 persistent container). The host owns the database; a running dev container joins its Docker
 network and reaches it as `calu-db:5432`:
 

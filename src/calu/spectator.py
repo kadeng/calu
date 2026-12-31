@@ -2,7 +2,7 @@
 
 The VSCode extension's spectator mode shows the agents' diffs one after the other, each for
 some seconds. When too many wait to be shown it sends `spectator.hold {held: true}`, and
-`held: false` when its queue is empty (`agent/records/notes/spectator-mode-design.md`).
+`held: false` when its queue is empty (`agent/records/notes/clients-architecture.md`).
 
     a client holds ─► an approved checked call waits (`SpectatorHolds.wait`), after the
                       user's pause and in the same PreToolUse hook

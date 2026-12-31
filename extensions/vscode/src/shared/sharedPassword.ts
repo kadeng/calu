@@ -1,6 +1,6 @@
 /**
  * One password prompt and one password store for all bridges of a window (requirement 85,
- * agent/records/notes/vscode-multi-root-design.md, section 3).
+ * 45923e43:agent/records/notes/vscode-multi-root-design.md, section 3).
  *
  * A window with several root folders runs one bridge (`calu ide`) per folder. Each bridge has
  * its own password flow (`host/bridgeCore.ts`), and each asks through a `PasswordClient` of

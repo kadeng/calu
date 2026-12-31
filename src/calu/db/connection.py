@@ -1,4 +1,4 @@
-"""Database connections and schema migrations (agent/records/PLAN.md §7, D13).
+"""Database connections and schema migrations (45923e43:agent/records/PLAN.md §7, D13).
 
 `Db` wraps one connection so that several tasks of a session can use it one after another.
 Given a `ConnectionSource`, it also replaces a connection that was lost (a restarted server, a

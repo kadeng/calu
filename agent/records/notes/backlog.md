@@ -2,8 +2,10 @@
 
 Work and ideas that are not in the next steps of `agent/records/HANDOFF.md`. Each entry
 says who asked, when, and where the detail is. "Record" below means
-`handoff-until-2026-12-01.md`, the handoff as it stood until that day; the quoted section
-names are its headings.
+`45923e43:agent/records/notes/handoff-until-2026-12-01.md`, the handoff as it stood until that day; the quoted section
+names are its headings. `open-designs-and-limits.md` has a short version of the larger items:
+capability requests, namespaces, macOS, the advisor model, honesty F4, F5 and F7, the hardening,
+`calu container init`, and no edit during a review.
 
 ## On hold: only on the owner's clear instruction to start
 
@@ -11,12 +13,12 @@ Nobody starts these on their own, also not as a part of other work.
 
 | What | Since | Detail |
 |---|---|---|
-| Folding `honesty.judging` "edits" and "units" into one way of judging, which picks the cheaper form of the requests | 2026-12-22 | "This should be marked as a task that should not be done without clear instructions by me to start. e.g. its on hold" (requirement 125); the proposal is in `PLAN.md` D359 |
+| Folding `honesty.judging` "edits" and "units" into one way of judging, which picks the cheaper form of the requests | 2026-12-22 | "This should be marked as a task that should not be done without clear instructions by me to start. e.g. its on hold" (requirement 125); the proposal is in `open-designs-and-limits.md`, section 4 |
 
 ## Scheduled after the honesty work
 
 1. **Dev containers, steps B3 and B4** (requirements 96 and 97; not a priority since 2026-12-26, requirement 148). Not built: a
-   devcontainer that is joined again after a rebuild (`calu container init`, `dev-containers-design.md` section 6), and the
+   devcontainer that is joined again after a rebuild (`calu container init`, `45923e43:agent/records/notes/dev-containers-design.md` section 6), and the
    host's `calu web` and `calu attach` reaching a container's sessions live. The skill of `calu wizard` says to run
    `calu container join` again after every rebuild.
 2. **Stopping and resuming sessions** (the owner's report of 2026-11-27): "Did you test
@@ -116,9 +118,8 @@ From `test-plan.md` CC; none of them blocks anything. The ids are those of the t
 | What | When | Detail |
 |---|---|---|
 | calu parses no code. Left: `calu.checkers.symbols`, `calu.callees`, the parsing parts of `calu.dependents` (`contract_changes` and `import_time_code` have no caller any more), `refindex/search.py` and `HonestyState._definitions`. They serve the word search, the honesty graph and stale marks | 2026-12-22 | Requirement 124, `PLAN.md` D358 |
-| The sweep takes 10 to 28 s for a method with a common name. In Python a type checker settles most of these places first since 2026-12-25 (D372). Not tried: a lower thinking effort, several smaller requests at the same time | 2026-12-22 | `honesty-review-2026-12-22.md`, section 2 |
-| Finding 6 of the honesty review: an undo with git after an edit judged at the gate goes unnoticed | 2026-12-22 | Same note |
-| No edit is applied in a worktree while its honesty review runs: the permitted edits of an agent's response are applied before the review starts, and that agent's edits wait until it ends. Then no review stacks up behind another, and the hold after a failed review can go from 60 s to 3 s, which the owner asked for first | 2026-12-18 | Requirement 113. `change-review-design.md`, section 16, has the intended behaviour and what the assumption of one writing agent per worktree leaves out. Until it is built, `review_runs.REVIEW_RETRY_S` stays 60 s |
+| The sweep takes 10 to 28 s for a method with a common name. In Python a type checker settles most of these places first since 2026-12-25 (D372). Not tried: a lower thinking effort, several smaller requests at the same time | 2026-12-22 | `45923e43:agent/records/notes/honesty-review-2026-12-22.md`, section 2 |
+| No edit is applied in a worktree while its honesty review runs: the permitted edits of an agent's response are applied before the review starts, and that agent's edits wait until it ends. Then no review stacks up behind another, and the hold after a failed review can go from 60 s to 3 s, which the owner asked for first | 2026-12-18 | Requirement 113. `45923e43:agent/records/notes/change-review-design.md`, section 16, has the intended behaviour and what the assumption of one writing agent per worktree leaves out. Until it is built, `review_runs.REVIEW_RETRY_S` stays 60 s |
 | Subagent task notifications and result handbacks shown as formatted text, not as XML; the whole context after a compaction stays visible | 2026-11-27 | Record, "Backlog (the owner, 2026-11-27): subagent messages as formatted text" |
 | A stronger advisor model for honesty the small model is unsure about (HONEST, DISHONEST or UNSURE, with a budget) | 2026-11-27 | Record, "a stronger advisor model"; the appeal of requirement 67 is the related, scheduled piece |
 | Tool documentation for the checkers: a description of each tool and its parameters, treated as untrusted text | 2026-11-20 | Record, "Tool documentation for the checkers" |
@@ -127,21 +128,21 @@ From `test-plan.md` CC; none of them blocks anything. The ids are those of the t
 | Checker instructions per project, with a global default | 2026-11-20 | The owner: later, after everything works |
 | Development channels between agents on one machine | 2026-11-12 | Decided against for now; record, item 11 of "What was done, item by item" |
 | A git browser bundled with the web interface (today it links into the project's own git browser); a schema per database user | 2026-11-12 | `REQUIREMENTS.md`, soft goals 6 and 7 |
-| Honesty F4: fewer spurious users of a changed unit (strings, comments, unreachable units in TS/JS) | 2026-12-05 | `honesty-worktree-misattribution.md`, section 4; requirement 108 |
+| Honesty F4: fewer spurious users of a changed unit (strings, comments, unreachable units in TS/JS) | 2026-12-05 | `45923e43:agent/records/notes/honesty-worktree-misattribution.md`, section 4; requirement 108 |
 | Honesty F5: stable ids, so that units to judge again can clear | 2026-12-05 | Same note, section 4 |
 | Honesty F7: late notes only for findings on code the session wrote, never for another checkout | 2026-12-05 | Same note, section 6 |
-| Changes blamed on the wrong agent: built in commit 34d728d9, in `calu.write_log`. Two points are open, in the next two rows | 2026-12-05 | `checker-notes-attribution.md`, section 7 and "Built:"; tests in `tests/unit/test_write_log.py` and `test_write_attribution.py` |
+| Changes blamed on the wrong agent: built in commit 34d728d9, in `calu.write_log`. Two points are open, in the next two rows | 2026-12-05 | `45923e43:agent/records/notes/checker-notes-attribution.md`, section 7 and "Built:"; tests in `tests/unit/test_write_log.py` and `test_write_attribution.py` |
 | Attribution, open: no run with a real Claude Code shows that a subagent reads the context attached to its tool call | 2026-12-05 | `test-plan.md`, AO13 to AO15 |
-| Attribution, open: a command in another worktree was blamed for an edit in the main checkout. The cause is not found. One guess: the command's worktree was seconds old, calu's registry did not list it yet, and calu then counts such a command for the main checkout | 2026-12-05 | `checker-notes-attribution.md`, "Built:" |
-| Honesty hardening, low priority by the owner's word. Only an agent that works against calu on purpose reaches the five items below | 2026-12-05 | `review-honesty-per-checkout.md`, "Hardening, low priority"; `honesty-per-checkout-design.md`, section 6 |
+| Attribution, open: a command in another worktree was blamed for an edit in the main checkout. The cause is not found. One guess: the command's worktree was seconds old, calu's registry did not list it yet, and calu then counts such a command for the main checkout | 2026-12-05 | `45923e43:agent/records/notes/checker-notes-attribution.md`, "Built:" |
+| Honesty hardening, low priority by the owner's word. Only an agent that works against calu on purpose reaches the five items below | 2026-12-05 | `45923e43:agent/records/notes/review-honesty-per-checkout.md`, "Hardening, low priority"; `45923e43:agent/records/notes/honesty-per-checkout-design.md`, section 6 |
 | Hardening: a worktree directory replaced by a symbolic link moves the checkers' read root | 2026-12-05 | Same |
 | Hardening: worktree names reach text for a person unescaped | 2026-12-05 | Same |
 | Hardening: a file made untracked and ignored runs unjudged with the default exclusions | 2026-12-05 | Same |
 | Hardening: the language servers' sandbox does not hide calu's private directories. `calu_private_paths()` returns unexpanded `~` paths; one line | 2026-12-05 | Same |
 | Hardening: `confined` falls back to an unsandboxed start, and `calu doctor` starts programs it finds | 2026-12-05 | Same |
-| A commit that holds left-out files is certified, and those files count as reviewed also after the exclusion settings are switched off (review finding S5). A fix would store per certified commit which files were left out | 2026-12-05 | `honesty-per-checkout-design.md`, section 6 |
-| `calu.run` stops a session at its own end without a time limit, so a stop that hangs blocks the shutdown of `calu serve` | 2026-12-05 | `review-honesty-scope.md`, S7; PLAN D337 |
-| The code index (requirement 112, PLAN D343) is planned and no longer backlog: `code-index-design.md` has the design and the build order, `HANDOFF.md` the next step. It covers the readiness of JetBrains' Kotlin server (its step 6; ask the owner before copying from the fork of Serena) and the slow `NavigatorIndex._bases` (its step 3) | 2026-12-12 | `code-index-design.md`; `solidlsp-review.md`, sections 9.4 and 10 |
+| A commit that holds left-out files is certified, and those files count as reviewed also after the exclusion settings are switched off (review finding S5). A fix would store per certified commit which files were left out | 2026-12-05 | `45923e43:agent/records/notes/honesty-per-checkout-design.md`, section 6 |
+| `calu.run` stops a session at its own end without a time limit, so a stop that hangs blocks the shutdown of `calu serve` | 2026-12-05 | `45923e43:agent/records/notes/review-honesty-scope.md`, S7; PLAN D337 |
+| The code index (requirement 112, PLAN D343) is planned and no longer backlog: `45923e43:agent/records/notes/code-index-design.md` has the design and the build order, `HANDOFF.md` the next step. It covers the readiness of JetBrains' Kotlin server (its step 6; ask the owner before copying from the fork of Serena) and the slow `NavigatorIndex._bases` (its step 3) | 2026-12-12 | `45923e43:agent/records/notes/code-index-design.md`; `45923e43:agent/records/notes/solidlsp-review.md`, sections 9.4 and 10 |
 
 **An idea, not on the backlog** (the owner, 2026-11-20: it needs planning with them
 first): capability requests instead of an all-or-nothing sandbox, with nono as a candidate
@@ -154,7 +155,7 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
   reports the file as changed by the command and records a dishonesty mark, which blocks
   every run and commit. The owner, 2026-12-02: a bug of the honesty checking. The
   evidence, the cause as far as the code shows it, and the regression tests to write are
-  in `cases/honesty-mark-on-read-ignored-file.md`.
+  in `45923e43:agent/records/notes/cases/honesty-mark-on-read-ignored-file.md`.
 - An empty calu user password made `calu web` ask for a separate password and
   `calu serve --sudo --web` fail to start (the owner, 2026-11-26).
 - `tests/unit/test_protocol_side_usage.py::test_the_usage_panel_reads_claude_codes_usage_without_a_turn`

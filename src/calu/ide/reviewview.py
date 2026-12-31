@@ -8,9 +8,9 @@ and a comment on a line of a diff goes into that session's chat:
            ── ide.git.file {old, new} ────────►      │
            ── ide.git.comment {…, line, text} ►      └──► comment.add ──► the attached session
 
-`agent/records/notes/android-review-design.md` has the shapes. A client names file contents by their
-git object ids, as `ide.git.diff` gave them. So a comment quotes the lines the person saw, also when
-the agent has edited the file since.
+`45923e43:agent/records/notes/android-review-design.md` has the shapes. A client names file contents
+by their git object ids, as `ide.git.diff` gave them. So a comment quotes the lines the person saw,
+also when the agent has edited the file since.
 """
 
 import os

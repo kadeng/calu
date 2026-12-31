@@ -2,7 +2,7 @@
 
 It speaks ACP (JSON-RPC, one message per line) on stdin and stdout and runs calu's real hook
 command, as `agy` 1.6.1 does. What `agy` does was measured on 2026-12-21
-(`agent/records/notes/harness-review-2026-12-21.md`), and this server does the same:
+(`45923e43:agent/records/notes/harness-review-2026-12-21.md`), and this server does the same:
 
     a tool call    update "pending" ─► PreToolUse hook ─► session/request_permission
                    ─► the tool ─► PostToolUse hook ─► update "completed" or "failed"

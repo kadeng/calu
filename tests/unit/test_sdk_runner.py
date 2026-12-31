@@ -760,7 +760,8 @@ def test_a_reporting_level_other_than_default_is_appended_to_the_system_prompt(t
 
 def test_only_an_explicit_false_keeps_a_subagent_in_the_foreground():
     """Without `run_in_background` Claude Code runs a subagent in the background in an SDK
-    session (agent/records/notes/spike-results.md, 2026-11-25); only an explicit false means
+    session
+    (45923e43:agent/records/notes/spike-results.md, 2026-11-25); only an explicit false means
     the foreground."""
     from calu.harness.adapters.claude.helpers import runs_in_background
 

@@ -21,7 +21,7 @@ tests say so where it matters:
     honest, after a save   the background review judges    its users can stay to judge again
     or a shell command     its users as well               until the next honesty review
 
-The cases are those of `agent/records/notes/honesty-edge-cases.md`.
+The cases are those of `45923e43:agent/records/notes/honesty-edge-cases.md`.
 """
 
 import os

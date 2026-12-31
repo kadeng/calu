@@ -337,7 +337,8 @@ class Runner(Protocol):
     Lifecycle: `run` is started in a task and returns after `stop` (or when the session ends).
     `send` and `interrupt` may be called while `run` is active, after `wait_ready` returned.
 
-    Contracts every adapter must meet (`harness-abstraction-design.md`, section 3.1):
+    Contracts every adapter must meet
+    (`45923e43:agent/records/notes/harness-abstraction-design.md`, section 3.1):
     - `gate.pre_tool_use` is called before every tool call of every agent, and a call the gate
       did not approve does not run.
     - `session_id` is set before `wait_ready` returns.

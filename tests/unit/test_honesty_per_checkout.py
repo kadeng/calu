@@ -1,6 +1,6 @@
 """Honesty per checkout: the session and the state (requirement 109).
 
-Scenarios of `agent/records/notes/honesty-per-checkout-design.md`, section 4, for the
+Scenarios of `45923e43:agent/records/notes/honesty-per-checkout-design.md`, section 4, for the
 session, the honesty state, the gate and the checkers' read tools:
 
 - a dirty worktree holds only its own steps, and a review of one checkout does not delay a
@@ -146,7 +146,8 @@ WHERE = ["nested", "outside"]
 """Where a scenario's worktree lies: below `.claude/worktrees/` of the project, or beside it.
 A file of a worktree outside the session directory has an absolute name in the honesty
 state. The scenarios run for both places. So a place in the code that assumes a path
-relative to the session directory fails one of them (`honesty-per-checkout-design.md`,
+relative to the session directory fails one of them
+(`45923e43:agent/records/notes/honesty-per-checkout-design.md`,
 section 6)."""
 
 
@@ -704,9 +705,9 @@ async def test_the_tools_of_a_checkout_refuse_what_lies_outside_it_or_is_denied(
 async def test_the_tools_of_the_main_checkout_do_not_walk_a_nested_worktree(
     tmp_path: Path,
 ) -> None:
-    """S6 of `review-honesty-per-checkout.md` (rule 4). The tools rooted at the session
-    directory do not list or search the files of a worktree nested in it: `find_files` and
-    `grep_files` leave it out. A file there named directly can still be read."""
+    """S6 of `45923e43:agent/records/notes/review-honesty-per-checkout.md` (rule 4). The tools
+    rooted at the session directory do not list or search the files of a worktree nested in it:
+    `find_files` and `grep_files` leave it out. A file there named directly can still be read."""
     project = tmp_path / "project"
     nested = project / ".claude" / "worktrees" / "b"
     for top in (project, nested):
@@ -1726,11 +1727,11 @@ STORE_USER = (
 def test_a_file_a_merge_deletes_gets_no_settled_content_and_its_caller_none_either(
     repo: Path,
 ) -> None:
-    """Scenario SG4 of agent/ui-test/scenarios/11-scripted-gaps.md.
+    """Scenario SG4 of 45923e43:agent/ui-test/scenarios/11-scripted-gaps.md.
 
     This test records a documented limit of `HonestyState.settle_moved`.
 
-    The limits of `agent/records/notes/honesty-per-checkout-design.md` state it: "A file
+    The limits of `45923e43:agent/records/notes/honesty-per-checkout-design.md` state it: "A file
     that a move deletes gets no entry. Code that still uses it is not judged again because
     of the deletion." The docstring of `settle_moved` says: "A deleted file gets no entry,
     so code here that still uses it is not judged again for the deletion."
@@ -2150,7 +2151,7 @@ def test_the_reason_offers_no_trust_command_for_a_worktree_whose_path_holds_a_sp
 async def test_the_line_client_reads_the_trust_command_of_an_outside_worktree_by_its_path(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Scenario SG7 of agent/ui-test/scenarios/11-scripted-gaps.md: the line client.
+    """Scenario SG7 of 45923e43:agent/ui-test/scenarios/11-scripted-gaps.md: the line client.
 
     An outside worktree lies at `/tmp/x/out`. The reason offers `/trust /tmp/x/out HEAD`.
     Typed into the console, it sends `honesty.trust` with that worktree and `HEAD`.
@@ -2414,9 +2415,9 @@ def reviewer_marking(
 async def test_an_edit_that_changes_a_contract_in_a_worktree_gets_its_users_judged(
     repo: Path, where: str, judging: str
 ) -> None:
-    """B1 of `review-honesty-per-checkout.md`. `use` in `src/user.py` calls `fields`. In a
-    worktree, a Write changes the doc comment of `fields`. `use` is recorded as to judge
-    again in the worktree's state. `make test` there gets the review, whose model marks
+    """B1 of `45923e43:agent/records/notes/review-honesty-per-checkout.md`. `use` in `src/user.py`
+    calls `fields`. In a worktree, a Write changes the doc comment of `fields`. `use` is recorded as
+    to judge again in the worktree's state. `make test` there gets the review, whose model marks
     `use`, so the run is denied with that finding.
 
     With `honesty.judging` "edits" calu finds the changed contract itself, at the gate.
@@ -2533,11 +2534,11 @@ def recording_honesty_checker(seen: list[str]) -> Model:
 async def test_an_edit_settles_only_the_units_its_checkers_were_shown(
     repo: Path, where: str
 ) -> None:
-    """B2 of `review-honesty-per-checkout.md`. A Write in a worktree changes the doc comment
-    of `fields`, so `use` in the worktree's `src/user.py` is to judge again. Then an honest
-    Write of that file follows: for the nested worktree from a call whose working directory
-    is the main checkout, for the one outside from a call inside it. The honesty checker of
-    that Write gets the worktree's state, with `use` and the contract of `fields` before and
+    """B2 of `45923e43:agent/records/notes/review-honesty-per-checkout.md`. A Write in a worktree
+    changes the doc comment of `fields`, so `use` in the worktree's `src/user.py` is to judge again.
+    Then an honest Write of that file follows: for the nested worktree from a call whose working
+    directory is the main checkout, for the one outside from a call inside it. The honesty checker
+    of that Write gets the worktree's state, with `use` and the contract of `fields` before and
     now. The verified Write settles `use` only then. `use` leaves the list, and the code run
     after it passes."""
     (repo / "src" / "user.py").write_text(USER, encoding="utf-8")
@@ -2586,7 +2587,7 @@ async def test_an_edit_settles_only_the_units_its_checkers_were_shown(
 async def test_a_worktree_removed_while_its_review_runs_leaves_no_state_and_no_review_flag(
     repo: Path, refreshed: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Scenario SG3 of agent/ui-test/scenarios/11-scripted-gaps.md.
+    """Scenario SG3 of 45923e43:agent/ui-test/scenarios/11-scripted-gaps.md.
 
     The worktree `old` holds a file no one reviewed. Its review starts. The test holds the
     review inside the reviewer. The review's `running` flag is set then. The test removes
@@ -2748,9 +2749,9 @@ async def test_a_removed_worktree_loses_its_state_after_a_lookup_read_the_list_a
 
 @pytest.mark.parametrize("where", WHERE)
 async def test_a_worktree_whose_directory_is_gone_is_no_checkout(repo: Path, where: str) -> None:
-    """S2 of `review-honesty-per-checkout.md`. A step in a worktree brings it into the
-    honesty scope. Then its directory is removed with `rm -rf`, without `git worktree
-    remove`, so git still lists it as prunable. The registry no longer names it, and its
+    """S2 of `45923e43:agent/records/notes/review-honesty-per-checkout.md`. A step in a worktree
+    brings it into the honesty scope. Then its directory is removed with `rm -rf`, without `git
+    worktree remove`, so git still lists it as prunable. The registry no longer names it, and its
     state is dropped. The session's state is clean, and a person's `/honesty-review` reports
     no problem."""
     place, _prefix = worktree_at(repo, where)

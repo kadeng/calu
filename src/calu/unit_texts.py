@@ -1,6 +1,7 @@
 """The own text of each unit of a file, from the file's text and its outline.
 
-Part of the per-unit honesty review (`agent/records/notes/unit-graph-design.md`, section 2).
+Part of the per-unit honesty review
+(`45923e43:agent/records/notes/unit-graph-design.md`, section 2).
 A file's units are its functions, methods and classes as codalu outlines them
 (`OutlineUnit`, from `calu.codalu.lookups.outline`), and its top level, named "". The own text of a
 unit is the lines of its range without the lines of the units inside it. The comment and

@@ -8,10 +8,11 @@ session and reconnects, `calu.ide.access` chooses the database login without eve
 terminal, `calu.ide.database` reads and writes what the editor shows (settings, models,
 checker instructions, sessions), `calu.ide.presets` holds the model presets, and
 `calu.ide.serve` is the entry point the CLI calls. The contract with the extension is
-`agent/records/notes/vscode-extension-spec.md`.
+`agent/records/notes/clients-architecture.md`.
 
 For an editor that works on a copy of the project and reaches the server over SSH only, the bridge
-also synchronises files (`agent/records/notes/jetbrains-sync-spec.md`): `calu.ide.files` holds the
+also synchronises files
+(`45923e43:agent/records/notes/jetbrains-sync-spec.md`): `calu.ide.files` holds the
 rules that need no file access (paths, limits, the change log, the held files), `calu.ide.filestore`
 every access to the project's files, and `calu.ide.filesync` the `ide.fs.*` requests, the watcher
 and the `ide.fs.changed` notifications.

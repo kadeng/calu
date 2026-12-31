@@ -1,6 +1,6 @@
 """Temporary rules: sentences a person wrote, which the checkers read until they expire.
 
-The design is `agent/records/notes/temporary-rules-design.md`. A rule widens or narrows what the
+The design is `agent/records/notes/features-architecture.md`. A rule widens or narrows what the
 command, edit and changeset checkers approve, for a limited time and a scope:
 
     scope     applies to                                       stored as

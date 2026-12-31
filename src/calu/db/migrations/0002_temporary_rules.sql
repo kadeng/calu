@@ -1,5 +1,5 @@
 -- Temporary rules for the command, edit and changeset checkers
--- (agent/records/notes/temporary-rules-design.md).
+-- (agent/records/notes/features-architecture.md).
 --
 -- A rule is a sentence a person wrote; the checkers read it next to their instructions until it
 -- expires. Its scope is every session, one project, or one conversation (Claude's session id,

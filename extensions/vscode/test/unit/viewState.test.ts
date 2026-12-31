@@ -560,7 +560,7 @@ describe('the settings a conversation holds itself (conversation_settings.*)', (
     expect(older.conversation).toEqual({ own: {}, honestyJudging: 'units' });
   });
 
-  // Scenario SG6 of agent/ui-test/scenarios/11-scripted-gaps.md.
+  // Scenario SG6 of 45923e43:agent/ui-test/scenarios/11-scripted-gaps.md.
   it('hide the "stored" note of the honesty menu while the conversation holds its own mode', () => {
     // The stored mode is "track"; the session runs "enforce" because the conversation chose it.
     const enforcing = applyEvents(initialViewState(), [

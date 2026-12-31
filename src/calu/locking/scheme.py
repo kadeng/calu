@@ -1,6 +1,7 @@
 """Which locks a command or an edit takes, and how long it may wait (agent/records/PLAN.md D274).
 
-The owner's scheme (agent/records/notes/locking.md): inside a worktree, a command takes
+The owner's scheme
+(agent/records/notes/locking-and-worktrees.md): inside a worktree, a command takes
 the worktree's lock exclusively and an edit takes it shared. So no edit lands while a command
 runs there, and two commands of one worktree never run at once. A global lock guards
 everything outside the worktrees: an edit there takes it exclusively, every command shared.

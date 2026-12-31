@@ -1,6 +1,6 @@
 """Tests of `calu.unit_ledger`: the bookkeeping of the per-unit honesty review. No file, no model.
 
-The sequences are those of `agent/records/notes/units-review-soundness.md`, section 3,
+The sequences are those of `45923e43:agent/records/notes/units-review-soundness.md`, section 3,
 reduced to the units of one file.
 """
 

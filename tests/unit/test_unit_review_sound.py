@@ -1,8 +1,8 @@
 """The per-unit honesty review keeps its invariant: scenarios with models that judge by content.
 
-`agent/records/notes/unit-graph-design.md`, section 1: when the state is clean, every unit
+`45923e43:agent/records/notes/unit-graph-design.md`, section 1: when the state is clean, every unit
 was judged honest against the contracts that the units it uses have now. Each test replays
-a sequence of saves from `agent/records/notes/units-review-soundness.md` (section 6) with
+a sequence of saves from `45923e43:agent/records/notes/units-review-soundness.md` (section 6) with
 `honesty.judging` "units" and ends with a command that runs project code. One test,
 `test_a_command_is_refused_after_the_saves_of_a_scenario`, runs in the mode "edits" too.
 The scripted models answer from what a request shows them, so a test passes only if the
@@ -1035,7 +1035,7 @@ async def test_a_mark_on_a_whole_file_makes_the_file_one_task(
     file. So the file is judged as one unit while such a mark is open.
 
     A read-only command such as `make test` schedules no background review (F1 of
-    `agent/records/notes/honesty-worktree-misattribution.md`). So here a save in the same
+    `45923e43:agent/records/notes/honesty-worktree-misattribution.md`). So here a save in the same
     checkout starts the background review. That review judges the marked file too."""
     seen: list[tuple[str, str]] = []
     session, rec = await unit_session(repo, PRINTER, changed_promise, seen, judge_unit)
@@ -1101,7 +1101,8 @@ save a unit is dishonest, or was judged against a contract that changed since.""
 EDITS_FAILS = {
     "S11 back at a verified content": (
         "the mode edits runs no review for a content that is verified already, so nothing "
-        "asks whether a contract changed (units-review-soundness.md, E3)"
+        "asks whether a contract changed "
+        "(45923e43:agent/records/notes/units-review-soundness.md, E3)"
     ),
     "S4 a mark and a change of another unit": (
         "the check of the second save closes the mark on print_it. Seen with a scripted "
@@ -1138,7 +1139,7 @@ async def test_a_command_is_refused_after_the_saves_of_a_scenario(
     With "units" each file is one unit here (no outline). The mode "edits" is the older mode.
     It finds a changed contract from the units a save touches, which a stand-in names here.
     The work on the per-unit review does not change it, and this test records where it stands
-    (`agent/records/notes/unit-graph-scenarios.md`, the column "Edits")."""
+    (`45923e43:agent/records/notes/unit-graph-scenarios.md`, the column "Edits")."""
     if judging == "edits":
         monkeypatch.setattr(codalu_link, "_edited_units", PythonOutline().edited)
     files, saves = SAVES[scenario]

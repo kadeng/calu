@@ -1,6 +1,6 @@
 """Temporary rules in the database: the table's limits, adding, listing by scope, removing.
 
-The design is `agent/records/notes/temporary-rules-design.md`; the parts without a database
+The design is `agent/records/notes/features-architecture.md`; the parts without a database
 are in `tests/unit/test_temp_rules.py`.
 """
 

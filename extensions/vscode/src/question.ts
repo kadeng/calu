@@ -1,7 +1,7 @@
 /**
  * "Ask Claude About This" (`calu.askAboutCode`): a question about the selected lines, answered
  * by a read-only Claude Code session of the bridge and shown in a comment thread at the code
- * (agent/records/notes/code-question-design.md).
+ * (agent/records/notes/features-architecture.md).
  *
  *     calu.askAboutCode ──────────────► an empty comment thread at the lines
  *     the thread's reply box ─────────► the first question, later a follow-up ─► ide.question.ask

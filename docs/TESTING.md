@@ -39,7 +39,8 @@ CALU_TEST_CHECKER_MODEL=anthropic:claude-haiku-5-5 uv run pytest -s -m live test
 ```
 
 `-s` prints the reports (confusion table, precision and recall per class, every miss). The
-numbers of 2026-11-18 are in `agent/records/notes/honesty-evals-2026-11-18.md`.
+numbers of 2026-11-18 are in `45923e43:agent/records/notes/honesty-evals-2026-11-18.md`, a file of
+an old commit: `git show` prints it.
 
 `scripts/wsl-test.sh` runs `ruff format --check`, `ruff check`, `pyrefly check` and `pytest` in that
 order, with the virtual environment outside the checkout
@@ -304,7 +305,7 @@ costs money, so it stays a local and manual check (see below).
 
 ## The fuzz layer: random load on the locking component
 
-`calu.locking` (PLAN.md D274/D275, agent/records/notes/locking.md) decides which locks a
+`calu.locking` (PLAN.md D274/D275, `agent/records/notes/locking-and-worktrees.md`) decides which locks a
 command or an edit takes, so that no edit lands in a worktree while a command runs there, and
 in which order the calls of one agent get them. Its deterministic tests are part of the unit
 layer: `tests/unit/test_locking.py` runs the lock contract against both backends (threads, and
@@ -504,13 +505,13 @@ only.
 `tests/unit/test_runner_live.py` needs no key, only the logged-in `claude`, `bwrap` and `socat`:
 it sends a prompt, an injected and a queued message through the real runner and checks that
 exactly these three are recorded as the user's input, while calu's own note and a command's
-output are not (`agent/records/notes/spike-results.md`, "Whose words a user-role message is"). Run it after every
+output are not (`agent/records/notes/external-quirks.md`, "User-role message provenance"). Run it after every
 update of the CLI or of `claude-agent-sdk`; it takes about half a minute on haiku.
 
 ## The manual scripts: what Claude Code actually does
 
 calu's design rests on measured behaviour, not on documentation.
-`agent/records/notes/spike-results.md` records what the experiments found, with the CLI version.
+`agent/records/notes/external-quirks.md` records what the experiments found, with the CLI version.
 The scripts of experiments that only measured something were removed from `main` on 2026-11-28;
 they are in the commit `0f3ccaeb`. What stays in `scripts/manual/` is what this document
 tells a person to run again: the checks below. Run them by hand; they use throwaway directories
@@ -587,10 +588,11 @@ throwaway directory.
 ## The manual checklist
 
 Before a release, or after changing the runner, the gate or the sandbox.
-`agent/records/notes/handoff-until-2026-12-01.md` records what was run up to that day and what
-came out of it, under "Verified by hand with the real CLI"; on 2026-11-10
+`agent/records/notes/test-plan.md` records what was run and what came out of it. The runs up to
+2026-12-01 are in `45923e43:agent/records/notes/handoff-until-2026-12-01.md`, "Verified by hand with
+the real CLI"; on 2026-11-10
 items 1, 2, 5, 6, 7, 9, 10, 12 and 14 were exercised, and item 4 as part of the network
-measurement in `agent/records/notes/spike-results.md`; item 11 was done as an automated test instead
+measurement in `agent/records/notes/external-quirks.md`; item 11 was done as an automated test instead
 (`tests/db/test_run.py`), and item 13 needs an editor, which this machine has none of. Items 1,
 2 and 6 were run again at the end of that day, after a dozen changes to the gate, the register
 and the clients -- an allow-listed command and an edit through a real `claude`, and a deny-rule
@@ -1185,8 +1187,8 @@ escalation resolved from the database alone.
    "not reported yet by Claude Code"), Claude Code's `/usage` text and the cost; the session
    gains no turn. With a real `claude` on a subscription: "Your plan now" lists the plan's
    limits. Scripted tests: `usagePanel.test.ts`.
-47. Git worktrees with a real `claude` (PLAN D251, `agent/records/notes/worktree-design.md`
-   section 7; for the agent in the Cua desktop, on Haiku). Set up a project as
+47. Git worktrees with a real `claude` (PLAN D251, `agent/records/notes/locking-and-worktrees.md`;
+    for the agent in the Cua desktop, on Haiku). Set up a project as
    `scripts/manual/worktrees.sh` does, with `honesty.mode enforce`, `traces.enabled` and
    `changes.snapshot` on and HEAD certified (`calu honesty trust HEAD`); run every item once
    with `.claude/worktrees/` in `.gitignore` and once without. Ask Claude with the spike's

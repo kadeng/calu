@@ -1,5 +1,5 @@
 /**
- * The spectator mode in VSCode (requirement 110, agent/records/notes/spectator-mode-design.md).
+ * The spectator mode in VSCode (requirement 110, agent/records/notes/clients-architecture.md).
  *
  *     edit.diff, file.read of a pane's session (live, not replayed)
  *         └─► SpectatorQueue (shared/spectator.ts) ─► open / close / hold

@@ -1,4 +1,6 @@
-"""The steps of `calu container` that use only Docker, without Docker (container-wizard-design.md).
+"""The steps of `calu container` that use only Docker, without Docker.
+
+Design: agent/records/notes/features-architecture.md.
 
 Every docker command goes to `FakeDocker`, which answers from a small state of containers and
 records what it was sent; `git clone` and `docker build` go to a recording fake terminal.

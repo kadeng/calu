@@ -1,4 +1,4 @@
-"""The generations of `calu.locking` (agent/records/notes/locking.md, sections 4, 8 and 9).
+"""The generations of `calu.locking` (45923e43:agent/records/notes/locking.md, sections 4, 8 and 9).
 
 A generation is a number per lock. It advances when a hold is released with `changed=True`.
 The backend tests run against the thread backend and the file backend (its state below

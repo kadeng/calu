@@ -1,6 +1,6 @@
 """Who is told about a change found after a command, in a running session.
 
-Scenarios of `agent/records/notes/checker-notes-attribution.md`, sections 5 and 7. Several
+Scenarios of `45923e43:agent/records/notes/checker-notes-attribution.md`, sections 5 and 7. Several
 agents work at the same time, a shell command ends, and a file differs from what it was
 when the command's check began. The session decides whose change it is (`calu.write_log`,
 tested without a session in `test_write_log.py`). It has the change checked at most once
@@ -644,7 +644,7 @@ async def test_with_check_edits_after_a_subagents_edit_is_checked_once_and_told_
 async def test_a_save_the_editor_reports_during_a_command_is_not_noted_as_the_commands(
     repo: Path, way: str
 ):
-    """Scenario SG5 of agent/ui-test/scenarios/11-scripted-gaps.md.
+    """Scenario SG5 of 45923e43:agent/ui-test/scenarios/11-scripted-gaps.md.
 
     The main agent runs a read-only command. The command takes 1.5 s. While it runs, the
     test writes `src/parser.py` with Windows line ends and then reports the save as VSCode

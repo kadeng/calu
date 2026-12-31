@@ -1,7 +1,7 @@
 """The honesty graph: the part of the honesty state that a client draws.
 
 The chat pane can show the honesty state as a graph
-(`agent/records/notes/honesty-graph-design.md`). This module turns the state into that graph.
+(`agent/records/notes/honesty-architecture.md`). This module turns the state into that graph.
 It draws nothing; layout and drawing are the client's.
 
 A node is a unit of code: a function, a method or a class, or a whole file where no unit can

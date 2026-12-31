@@ -1,6 +1,7 @@
 """Checker keys through the database, without a database (`calu.keys`).
 
-The design is section 14 of `agent/records/notes/dev-containers-design.md`; the rows and their
+The design is section 14 of
+`45923e43:agent/records/notes/dev-containers-design.md`; the rows and their
 audit entries are tested in `tests/db/test_keys_db.py`. Every key here is made up. The tests
 write temporary env files under pytest's `tmp_path`, and print nothing they read. `keys.load`
 writes `os.environ`; its test registers each name with `monkeypatch` first, so that every

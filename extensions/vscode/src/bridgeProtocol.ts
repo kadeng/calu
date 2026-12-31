@@ -1,6 +1,7 @@
 /**
  * The types of the bridge protocol. They say what the extension asks `calu ide` and what
- * `calu ide` tells the extension (agent/records/notes/vscode-extension-spec.md, sections 2 and 6).
+ * `calu ide` tells the extension
+ * (45923e43:agent/records/notes/vscode-extension-spec.md, sections 2 and 6).
  * They are written by hand. The session protocol that the bridge relays is in
  * `protocol.generated.ts`.
  *
@@ -380,7 +381,7 @@ export interface IdeTemporaryRule {
 
 /**
  * Params of `ide.question.ask`. A read-only Claude Code session of the bridge answers a question
- * about the code (agent/records/notes/code-question-design.md).
+ * about the code (agent/records/notes/features-architecture.md).
  */
 export interface IdeQuestionAskParams {
   /** The user's question. */

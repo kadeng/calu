@@ -158,7 +158,7 @@ Some of them can run what they name: `find -exec`, `rsync -e`, `tar --use-compre
 `sort --compress-program` and git's hooks. calu's parser does not follow that. The command
 checker's rule in `system/checkouts.md` covers it: it denies a command that runs another
 checkout's code in a form calu did not count for that checkout (the owner's decision,
-`agent/records/notes/honesty-per-checkout-design.md`, section 6, S4)."""
+`45923e43:agent/records/notes/honesty-per-checkout-design.md`, section 6, S4)."""
 
 _ARGUMENT_OF = ("argument of ", "value of an option of ")
 """How `calu.checkers.shell` starts the `via` of a path that is an argument of a program."""

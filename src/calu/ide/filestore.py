@@ -16,7 +16,7 @@ a link during a listing can add names from outside to it, but never their conten
 are read through the descriptors (`describe`). Nothing here needs more rights than the user who
 started the bridge has. All methods block: call them from a worker thread. The rules that need
 no file access are in `calu.ide.files`, the contract in
-`agent/records/notes/jetbrains-sync-spec.md`.
+`45923e43:agent/records/notes/jetbrains-sync-spec.md`.
 """
 
 import contextlib

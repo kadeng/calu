@@ -1,6 +1,6 @@
 /**
  * The spectator mode's queue of diffs and reads (requirement 110,
- * agent/records/notes/spectator-mode-design.md).
+ * agent/records/notes/clients-architecture.md).
  *
  * No `vscode` import: the time comes in as an argument, and every method returns what the
  * caller has to do (open an entry, close the one it opened, hold or release the sessions).

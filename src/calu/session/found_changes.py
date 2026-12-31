@@ -1383,7 +1383,7 @@ async def _check_command_edits(session: Session, before: StateBefore, step: Step
     with its bytes unchanged: another session withdrew the stored trust of its content,
     a parallel call's mark did, or the baseline moved. Such a file is not blamed on the
     command and gets no edit check. It stays unreviewed for the honesty review
-    (`agent/records/notes/honesty-worktree-misattribution.md`, F8.1).
+    (`45923e43:agent/records/notes/honesty-worktree-misattribution.md`, F8.1).
 
     Not checked: a deleted file, a file with the text of the baseline (a merged commit that is
     trusted), a file that is not text or larger than `COMMAND_EDIT_BYTES`, and what goes beyond

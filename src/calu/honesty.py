@@ -481,7 +481,7 @@ class RecheckUnit:
     A unit's contract is its name, its signature and its doc comment. The code that uses a
     unit was judged honest against the old contract. When that contract changes, the using
     unit's own documentation may no longer cover what it does, or it may cover it again
-    (`agent/records/notes/honesty-dependencies-design.md`, section 3). Such a unit is not
+    (`45923e43:agent/records/notes/honesty-dependencies-design.md`, section 3). Such a unit is not
     dishonest; it is not known to be honest any more, and an honesty review or a checked edit
     of its file judges it again.
     """
@@ -2472,7 +2472,7 @@ class HonestyState:
         self.settled: dict[str, str] = {}
         """Path -> the SHA-256 of the file's settled content: the last content that was
         honest and whose users were judged against it
-        (`agent/records/notes/unit-graph-design.md`, section 2); "" for a file with no
+        (`45923e43:agent/records/notes/unit-graph-design.md`, section 2); "" for a file with no
         earlier content. A path is added by a review plan made with `from_settled`
         (`_settled_base`), by a move of HEAD (`settle_moved`) and, before an edit of the
         edit tools, by `settle_before_edit`. The session uses the first and the last only
@@ -3097,7 +3097,7 @@ class HonestyState:
 
         A file with a settled content (`settled`) is the exception: then only that content
         counts, because the code that uses the file was judged against it
-        (`agent/records/notes/honesty-worktree-misattribution.md`, F8.4).
+        (`45923e43:agent/records/notes/honesty-worktree-misattribution.md`, F8.4).
 
         Args:
             key: The file.
@@ -3466,7 +3466,7 @@ class HonestyState:
         becomes the file's settled content (`settled`), and a text file counts as unreviewed
         while it differs from it (`unreviewed`). The next review plans it with the diff
         since that content and asks which contracts changed. The users of a changed unit
-        in this checkout are then judged again (`agent/records/notes/unit-graph-design.md`,
+        in this checkout are then judged again (`45923e43:agent/records/notes/unit-graph-design.md`,
         section 2). A file that is not text gets an entry too. While it is not text, the
         entry does not make it unreviewed. Only `honesty.judging` "units" uses settled
         contents. The session does not call this for "edits".
@@ -3988,7 +3988,7 @@ class HonestyState:
         files, unless that check left this content to a person before and `asked` is False.
 
         With `from_settled`, three things differ
-        (`agent/records/notes/unit-graph-design.md`):
+        (`agent/records/notes/honesty-architecture.md`):
 
         - The earlier content a file is compared with is its settled content
           (`_settled_base`), not the content verified last. A review that found the file
@@ -5006,7 +5006,7 @@ class HonestyState:
         The contract is read from a content of the changed unit's file: the one `cause_read`
         names for `cause` (the entry is taken), else the file's content now. Two rules
         depend on that content
-        (`agent/records/notes/honesty-worktree-misattribution.md`, F5):
+        (`45923e43:agent/records/notes/honesty-worktree-misattribution.md`, F5):
 
         - A unit that was recorded for `cause` at the same content keeps its id, and only
           its `after` is replaced. So a verdict about it that a running review gives still

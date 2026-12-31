@@ -349,7 +349,7 @@ export interface CheckerContextResult {
  * One checker definition as a client may read it (a row of `checker_types`).
  *
  * Clients read these; changing them needs other credentials than a session has
- * (agent/records/PLAN.md §6.2), so there is no request to write them here.
+ * (45923e43:agent/records/PLAN.md §6.2), so there is no request to write them here.
  */
 export interface CheckerInfo {
   enabled?: boolean;
@@ -664,7 +664,8 @@ export interface FileRead {
  * `files.user_edit`: the user is about to write these files through an editor.
  *
  * `calu ide` sends it immediately before it replaces, deletes or renames a file for the
- * editor's file synchronisation (`agent/records/notes/jetbrains-sync-spec.md`). Such a write is
+ * editor's file synchronisation
+ * (`45923e43:agent/records/notes/jetbrains-sync-spec.md`). Such a write is
  * the user's own edit, not a step of Claude: no checker judges it. The session leaves the paths
  * out of the write set of a command that runs at that moment. It watches the files for the code
  * honesty state, where they count as unreviewed like any change made outside calu. With an empty

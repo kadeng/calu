@@ -135,7 +135,8 @@ session id (D27). `decide_escalation` is the second path: a client attached to t
 process decides. The decision is written to the row first and releases the step only once the
 database accepted it, so the row never says anything else than what happened to the step.
 
-States (`calu.protocol.messages.State`, agent/records/PLAN.md §3.1) follow what runs at the moment;
+States (`calu.protocol.messages.State`,
+45923e43:agent/records/PLAN.md §3.1) follow what runs at the moment;
 steps of the main agent and of subagents overlap, so the most important one wins:
 
     escalated (an escalation is open) > checking (a checker or the narrator runs)

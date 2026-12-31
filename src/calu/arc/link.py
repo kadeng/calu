@@ -1,4 +1,6 @@
-"""One session's connection to its ARC channels (agent/records/notes/arc-design.md, section 5).
+"""One session's connection to its ARC channels.
+
+Design: 45923e43:agent/records/notes/arc-design.md, section 5.
 
 `ArcLink` knows the store and the session's conversation, and nothing of the session's
 machinery. The session calls it at a few places and does the rest itself (the notes'

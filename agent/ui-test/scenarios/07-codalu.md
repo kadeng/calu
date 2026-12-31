@@ -11,7 +11,7 @@ gone.
   which code is judged again. With "outline" the word search decides. The runs recorded
   below were made while "shadow" was the default, a mode that is gone (requirement 125),
   and CD4, which tested it, is gone too.
-- `12-codalu-mode-switch.md` has the scenarios for switching among the three modes.
+- `45923e43:agent/ui-test/scenarios/12-codalu-mode-switch.md` has the scenarios for switching among the three modes.
 - `calu doctor` and a start-up warning say when the program is missing.
 
 The scripted tests are `tests/unit/test_codalu_*.py` and the runs "codalu" and

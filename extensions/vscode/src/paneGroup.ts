@@ -1,6 +1,6 @@
 /**
  * One chat pane per root folder of the workspace (requirement 85,
- * agent/records/notes/vscode-multi-root-design.md, section 3).
+ * 45923e43:agent/records/notes/vscode-multi-root-design.md, section 3).
  *
  *     root folder 1 ── Bridge 1 (calu ide in folder 1) ── ChatHost 1 ── ChatViewProvider 1 ──┐
  *     root folder 2 ── Bridge 2 (calu ide in folder 2) ── ChatHost 2 ── ChatViewProvider 2 ──┤

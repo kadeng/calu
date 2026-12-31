@@ -1,7 +1,7 @@
 """calu's core knows no coding harness by its tools, its inputs, its settings or its package.
 
 Each scanner reads the syntax trees of `src/calu` and reports the places that break one rule
-of `agent/records/notes/harness-abstraction-design.md` (sections 2 and 8):
+of `45923e43:agent/records/notes/harness-abstraction-design.md` (sections 2 and 8):
 
     imports       an adapter or its SDK is imported outside the adapters
     tool names    a string is exactly the name of one of Claude Code's tools

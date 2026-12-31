@@ -410,8 +410,9 @@ def test_the_stored_record_keeps_the_stop_with_server_setting() -> None:
 
 
 def test_the_docker_names_come_from_one_place_and_a_variable_selects_a_second_set() -> None:
-    """dev-containers-design.md section 3: the network `calu`, the alias `calu-db`. A second,
-    throwaway database beside the real one gets names derived from its project."""
+    """45923e43:agent/records/notes/dev-containers-design.md section 3: the network `calu`, the
+    alias `calu-db`. A second, throwaway database beside the real one gets names derived from its
+    project."""
     assert local.names({}) == local.DockerNames(
         project="calu-db", network="calu", alias="calu-db", volume="calu-db_data"
     )

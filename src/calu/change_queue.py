@@ -1,6 +1,7 @@
 """When changed files are reviewed: some time after the last write, one review at a time.
 
-Design: `agent/records/notes/change-review-design.md`, section 7. The queue holds no list of
+Design:
+`45923e43:agent/records/notes/change-review-design.md`, section 7. The queue holds no list of
 files. Which files changed is computed by the review itself, from the working tree and the
 verified contents the honesty state keeps, every time it runs. So nothing is lost when the
 process ends: the next review finds the same files again. This module keeps three things:

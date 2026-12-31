@@ -1,7 +1,10 @@
-"""What a running session writes to the database (agent/records/PLAN.md §7, REQUIREMENTS 11).
+"""What a running session writes to the database.
+
+Design: 45923e43:agent/records/PLAN.md §7, REQUIREMENTS 11.
 
     calu run ──► SessionStore.start          sessions row, state "starting"
-                 set_state                   every state change (agent/records/PLAN.md §3.1)
+                 set_state                   every state change
+                 (45923e43:agent/records/PLAN.md §3.1)
                  add_step  ─► decide_step ─► finish_step        one row per tool call
                  add_checker_run             one row per checker model call
                  open_escalation ─► escalation ─► close_escalation
@@ -516,7 +519,7 @@ class SessionStore(Protocol):
         ...
 
     async def add_client_token(self, token_sha256: str, address: str) -> int:
-        """Record the hash of a client token of this session (agent/records/PLAN.md §5).
+        """Record the hash of a client token of this session (45923e43:agent/records/PLAN.md §5).
 
         The token itself is never stored: a client sends it, and the session compares the hash.
 

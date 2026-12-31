@@ -1,4 +1,4 @@
-"""Command line entry point `calu` (agent/records/PLAN.md §8).
+"""Command line entry point `calu` (45923e43:agent/records/PLAN.md §8).
 
     calu db up                     start the local PostgreSQL (Docker) by hand; commands that
                                    need it start it themselves
@@ -2659,7 +2659,7 @@ def cmd_container(
     use only Docker, ask nothing and are `_container_step` (`calu.container_tools`):
     `status`, `create`, `add-user`, `install` and `serve`.
 
-    `join NAME` does steps 1 to 7 of `agent/records/notes/dev-containers-design.md`,
+    `join NAME` does steps 1 to 7 of `45923e43:agent/records/notes/dev-containers-design.md`,
     section 5.2 (`calu.containers`):
 
     1. starts the local database on its network, as `calu db up` (asks the user password);

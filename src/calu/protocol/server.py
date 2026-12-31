@@ -437,7 +437,7 @@ class SessionServer:
         """Accept clients until `shutdown` is set or the caller is cancelled.
 
         With `socket_path` the server binds a **Unix socket** instead of a TCP port
-        (agent/records/PLAN.md §6). The file system then decides who may connect, where a
+        (45923e43:agent/records/PLAN.md §6). The file system then decides who may connect, where a
         loopback port lets every process on the machine reach the server. The directory is
         created with mode 0700 and the socket itself with 0600, so only this user can reach it.
         A stale socket from a process that died is replaced; a socket that a process still

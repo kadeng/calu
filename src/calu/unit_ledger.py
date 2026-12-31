@@ -1,6 +1,6 @@
 """The ledger of the per-unit honesty review: what is known about the units of unsettled files.
 
-Design: `agent/records/notes/unit-graph-design.md`, sections 2 and 3. A file's settled
+Design: `45923e43:agent/records/notes/unit-graph-design.md`, sections 2 and 3. A file's settled
 content is the last one at which every unit of it was honest and the code that uses each
 unit had been judged against it (`calu.honesty.HonestyState.settled`). For a file that
 differs from its settled content, this ledger keeps two facts per unit, by the unit's own

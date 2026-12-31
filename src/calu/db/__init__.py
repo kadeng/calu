@@ -1,6 +1,6 @@
 """PostgreSQL access: connections, migrations, notifications, local Docker.
 
-See agent/records/PLAN.md §7, D13.
+See 45923e43:agent/records/PLAN.md §7, D13.
 """
 
 from calu.db.connection import (

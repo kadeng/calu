@@ -74,7 +74,7 @@ first message `Reply ready.`. Start the real backend and run the Haiku check fir
 ## OS4. Two editor windows on one folder: no ping-pong (AO11)
 
 - **Kind:** UI scripted. **Priority:** P1. **Minutes:** 20.
-- **Why:** review finding S1 of `review-honesty-scope.md`: an automatic resume could stop
+- **Why:** review finding S1 of `45923e43:agent/records/notes/review-honesty-scope.md`: an automatic resume could stop
   the session a person had just started. The bridge now refuses that reattach
   (`calu.ide.bridge`, `_directory_taken`). When the reattach is refused, the editor
   attaches the session that runs in the directory (`chatHost.connectWorkspace`). The chat
@@ -110,7 +110,7 @@ first message `Reply ready.`. Start the real backend and run the Haiku check fir
   - Known from the run of 2026-12-06: D2, the stop line tells the person to type
     `/start <id>` in a client; in VSCode that line is sent as a chat message and fails
     ("no Claude session is running"). Do not count that against OS4; see
-    agent/ui-test/results-ui-scripted.md.
+    45923e43:agent/ui-test/results-ui-scripted.md.
 - **Pass:** all of the above.
 - **Fail:** the two sessions stop each other in turns. A window resumes its session
   without a click. A reload starts or resumes a session.

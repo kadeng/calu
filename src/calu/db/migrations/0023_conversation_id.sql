@@ -1,5 +1,5 @@
 -- `claude_session_id` becomes `conversation_id`: the column holds the conversation's id of
--- every coding harness, not only Claude Code's (agent/records/notes/conversation-id-rename.md).
+-- every coding harness, not only Claude Code's (45923e43:agent/records/notes/conversation-id-rename.md).
 --
 -- A renamed column keeps its values, constraints and grants, and the index keeps its rows. The
 -- body of a function is stored as text, so each function that names the column is made anew.

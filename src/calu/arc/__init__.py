@@ -3,7 +3,7 @@
 The main agents of Claude Code conversations and people exchange short lines of text in
 named channels. A person joins a conversation into a channel. No process talks to another
 directly: the database stores and relays the lines. The design is
-`agent/records/notes/arc-design.md`.
+`agent/records/notes/features-architecture.md`.
 
     model.py      names, limits and the shapes of channel, member and message; no I/O
     commands.py   the `/arc` lines of agents and people and the clients' IRC commands, parsed

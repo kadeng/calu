@@ -20,7 +20,7 @@ environment that has the package, not in calu's:
     uv run --no-project --with agent-client-protocol python scripts/manual/acp_host.py \\
         CALU_PYTHON ADDRESS TOKEN WORKSPACE
 
-Results are recorded in `agent/records/notes/spike-results.md`.
+Results are recorded in `45923e43:agent/records/notes/spike-results.md`.
 """
 
 import asyncio

@@ -21,7 +21,7 @@
 # The pinned document is the complete one calu writes (every key of
 # `calu.config.SandboxConfig.settings`), so each pinned case also shows that the CLI accepts it.
 #
-# Measured 2026-11-12, CLI 2.1.319: see agent/records/notes/spike-results.md, "Can a settings file widen the pinned
+# Measured 2026-11-12, CLI 2.1.319: see 45923e43:agent/records/notes/spike-results.md, "Can a settings file widen the pinned
 # sandbox?". calu does not rely on the measurement alone. While
 # `claude.sandbox.fail_if_unavailable` is set and a loaded settings file holds such an entry,
 # a session does not start and a Bash step waits for a human

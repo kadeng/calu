@@ -44,7 +44,7 @@ stop entry. Use `calu attach --plain` and
 `/shutdown` in the session's directory (`00-common.md`, "Stopping a session").
 
 Choosing a reporting level starts no turn since 2026-12-25 (D370; it did before, finding D6 of
-agent/ui-test/results-ui-scripted.md). The agent hears of it with its next tool call.
+45923e43:agent/ui-test/results-ui-scripted.md). The agent hears of it with its next tool call.
 
 ---
 
@@ -182,7 +182,7 @@ agent/ui-test/results-ui-scripted.md). The agent hears of it with its next tool 
   from a shell as in CS2 step 2. Fork with the Fork button of a row in the pane's picker.
 - **Expect:** as CS1 and CS2. No message "the chat pane may not ask …".
 - Known from the run of 2026-12-06: D8, the pane's session picker shows "$(add) New
-  session…" with the codicon as text; see agent/ui-test/results-ui-scripted.md.
+  session…" with the codicon as text; see 45923e43:agent/ui-test/results-ui-scripted.md.
 - **Pass / Fail:** as CS1 and CS2; a refused request is a fail.
 - **Clean up:** stop `calu web` and the sessions.
 
@@ -258,5 +258,5 @@ agent/ui-test/results-ui-scripted.md). The agent hears of it with its next tool 
   tell that the session did not change.
 - Known from the run of 2026-12-06: D3, the box asks "Change honesty.mode from enforce to
   track?", the global stored mode becomes `track`, and nothing tells the person that the
-  session kept enforce; see agent/ui-test/results-ui-scripted.md.
+  session kept enforce; see 45923e43:agent/ui-test/results-ui-scripted.md.
 - **Clean up:** `calu config unset honesty.mode`; stop the session.

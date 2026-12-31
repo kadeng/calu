@@ -1,6 +1,6 @@
 """The word search per checkout, the lookup of language servers and their readiness.
 
-The design is `agent/records/notes/honesty-per-checkout-design.md`, Part B. Of requirement
+The design is `45923e43:agent/records/notes/honesty-per-checkout-design.md`, Part B. Of requirement
 109 these rules are tested here:
 
 - The code that uses a changed unit is looked for in the unit's own checkout only.
@@ -181,7 +181,7 @@ async def test_the_users_of_a_changed_unit_come_from_its_own_checkout_only(
 async def test_the_word_search_of_a_checkout_asks_git_about_no_listed_file(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The test covers B4 of `review-honesty-per-checkout.md`.
+    """The test covers B4 of `45923e43:agent/records/notes/review-honesty-per-checkout.md`.
 
     The session's word search takes its files from git's list of files git does not ignore.
     So with `honesty.exclude_ignored` on, it asks git about none of them and runs no

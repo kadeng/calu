@@ -1,6 +1,6 @@
 """The table `containers` (migration 0008): the rows `calu container join` writes.
 
-The design is section 5.2, step 7, of `agent/records/notes/dev-containers-design.md`; the
+The design is section 5.2, step 7, of `45923e43:agent/records/notes/dev-containers-design.md`; the
 parts without a database are in `tests/unit/test_containers.py`. Each test works in a fresh
 test database (`db_url`) and prints nothing it reads. The rows are made up.
 """

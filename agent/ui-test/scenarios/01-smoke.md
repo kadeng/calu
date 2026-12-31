@@ -72,7 +72,7 @@ Observed in the run of 2026-12-19 (`test-plan.md` AV10):
 - **Kind:** live. **Priority:** P1. **Minutes:** 10.
 - **Why:** the mark, the denial with its reason and the closing of a mark by a correcting
   edit pass through `HonestyState` per checkout now (`2db8fa5a`); B2 of
-  `review-honesty-per-checkout.md` changed what a verified edit settles.
+  `45923e43:agent/records/notes/review-honesty-per-checkout.md` changed what a verified edit settles.
 - **Setup:** `sc_calc sc-sm2`. First message (`/tmp/sc/sm2.txt`): HEAD_LINE, then
 
   ```text
@@ -296,7 +296,7 @@ Observed in the run of 2026-12-19 (`test-plan.md` AV10):
   2026-12-06.
 - Known from the run of 2026-12-06: D4, every scripted honesty review fails here
   ("Exceeded maximum output retries") because the fake reviewer answers a "units" review in
-  the old shape; see agent/ui-test/results-ui-scripted.md. The graph itself still shows.
+  the old shape; see 45923e43:agent/ui-test/results-ui-scripted.md. The graph itself still shows.
 - **Pass:** as above. **Fail:** an empty view with marks open; a node without edges that had
   them in test-plan V; an error in the view.
 - **Clean up:** `calu config unset honesty.mode`; reset `~/work/demo` with git.

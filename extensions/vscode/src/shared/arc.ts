@@ -1,5 +1,6 @@
 /**
- * The ARC view's data and messages, without `vscode` (agent/records/notes/arc-design.md, 6.4).
+ * The ARC view's data and messages, without `vscode`
+ * (45923e43:agent/records/notes/arc-design.md, 6.4).
  *
  * ARC is calu's agent relay chat: channels in calu's database in which the main agents of
  * sessions and people exchange short lines. The view shows what the bridge's

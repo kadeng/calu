@@ -123,7 +123,7 @@ closed" of `StepGate` is the one place that turns an error into a decision:
       not finish in the time it had                   `StepGate.decide_again` -> `failed`,
                                                       `undecided`
 
-The second check (D276, agent/records/notes/locking.md section 9): with locking on, another
+The second check (D276, 45923e43:agent/records/notes/locking.md section 9): with locking on, another
 call can end in a command's worktree after the command's check began. The session then asks
 for the decision again once the command holds its locks (`decide_again`). It is the same
 decision as the first, with two differences: the step does not wait behind an open escalation,

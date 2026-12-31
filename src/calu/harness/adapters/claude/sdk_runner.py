@@ -19,7 +19,7 @@ The SDK runs Claude Code headless (stream-json over stdin/stdout). This runner
 - calls the event sink for every event and never stops the stream because the sink raised;
   every turn Claude Code ends is reported with a `turn.result` (`_forward`, `_emit`).
 
-Verified behaviour of these mechanisms: `agent/records/notes/spike-results.md`.
+Verified behaviour of these mechanisms: `45923e43:agent/records/notes/spike-results.md`.
 """
 
 import json
@@ -151,7 +151,8 @@ approved call there for the user's pause, a spectator's hold and the locks, and 
 waits by `SdkRunner.gate_budget_s` less a margin, so that the hook answers before the timeout.
 The wait for a human's decision about the step is not in this hook but in `can_use_tool`.
 A hook that hangs anyway stops the step: the in-process hook of the SDK fails closed, and
-Claude retries the call once per timeout (verified in `agent/records/notes/spike-results.md`,
+Claude retries the call once per timeout (verified in
+`45923e43:agent/records/notes/spike-results.md`,
 "Hook timeouts"), which is why this is 15 minutes and not hours."""
 MAX_RESULT_CHARS = 4_000
 SUBAGENT_RESULT_CHARS = 240_000
@@ -340,7 +341,8 @@ def tool_result_text(content: Any, limit: int = MAX_RESULT_CHARS) -> str:
 def launched_in_background(details: Any) -> bool | None:
     """Read from an Agent call's tool result whether Claude Code ran the subagent in the background.
 
-    Measured with CLI 2.1.319 (agent/records/notes/spike-results.md, 2026-11-25): a background
+    Measured with CLI 2.1.319
+    (45923e43:agent/records/notes/spike-results.md, 2026-11-25): a background
     launch returns at once
     with status "async_launched" (and `isAsync` true); a subagent that ran in the foreground
     returns its result with status "completed".
@@ -1234,7 +1236,7 @@ class SdkRunner:
             First it corrects the subagent's `AgentInfo.background` with what the tool result
             reports (`launched_in_background`): this hook runs before the subagent's SubagentStop
             when the subagent runs in the background (measured,
-            agent/records/notes/spike-results.md 2026-11-25).
+            45923e43:agent/records/notes/spike-results.md 2026-11-25).
             A background launch has no result yet and is not reviewed here. Neither is a result
             that SubagentStop reviewed already: a subagent that was guessed to run in the
             background but ran in the foreground (`runs_in_background`).

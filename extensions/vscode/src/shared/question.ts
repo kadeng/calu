@@ -1,6 +1,6 @@
 /**
  * Code questions ("Ask Claude About This"): the state of one question thread and the texts it
- * shows (no `vscode` import; agent/records/notes/code-question-design.md).
+ * shows (no `vscode` import; agent/records/notes/features-architecture.md).
  *
  *     ask(thread, "What does this do?") ──► askParams(thread, settings) ──► ide.question.ask
  *     ide.question.event {status | text} ──► onProgress(thread, event)

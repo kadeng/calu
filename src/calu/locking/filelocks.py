@@ -1,6 +1,8 @@
-"""The `RWLock` backend for the processes of one user on one machine (locking.md §8).
+"""The `RWLock` backend for the processes of one user on one machine.
 
-The design: agent/records/notes/locking.md, section 8.
+Design: 45923e43:agent/records/notes/locking.md §8.
+
+The design: 45923e43:agent/records/notes/locking.md, section 8.
 
 All locks of a space live in one JSON state file in the space's directory. A change of the
 state works like this:

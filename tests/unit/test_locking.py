@@ -1,4 +1,4 @@
-"""The locking component `calu.locking` (agent/records/notes/locking.md).
+"""The locking component `calu.locking` (agent/records/notes/locking-and-worktrees.md).
 
 Deterministic tests. The lock contract runs against both backends (the threads of one process,
 and the state file in a temporary directory, `tmp_path`); the scheme's tests use the thread

@@ -1,6 +1,6 @@
 """Temporary rules without a database: durations, the slash command's arguments, the prompt part.
 
-The design is `agent/records/notes/temporary-rules-design.md`; the database side is in
+The design is `agent/records/notes/features-architecture.md`; the database side is in
 `tests/db/test_temp_rules.py`.
 """
 

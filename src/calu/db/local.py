@@ -13,7 +13,7 @@ container's environment.
 has to run `calu db up` before `calu run`.
 
 The database is also on a Docker network of its own, `calu`, where it is called `calu-db` and
-listens on port 5432 (`agent/records/notes/dev-containers-design.md`, section 3). A dev
+listens on port 5432 (`45923e43:agent/records/notes/dev-containers-design.md`, section 3). A dev
 container that joins that network reaches it there (`calu container join`). calu creates the
 network itself (`ensure_network`), so that `calu db down` does not remove it while dev
 containers are connected to it. A database created before the network existed gets it at its

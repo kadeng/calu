@@ -1,7 +1,7 @@
 """Changing what steers the checkers: projects, configuration, checker definitions and rules.
 
 These are the operations behind `calu project`, `calu config`, `calu checker` and `calu rules`
-(agent/records/PLAN.md §8). They use the user login (`calu_admin`, D265), which no session
+(45923e43:agent/records/PLAN.md §8). They use the user login (`calu_admin`, D265), which no session
 hands to Claude: the agent cannot change the rules it is judged by. (Before D265 the role of a
 session could only read the configuration, D6, §5.)
 
@@ -47,7 +47,7 @@ from calu.setup import RuleRow as SetupRuleRow
 from calu.setup import parse_rule_file, recommended_rules
 
 NETWORK_POLICIES = ("none", "proxy", "full")
-"""Values of `projects.network_policy` (agent/records/PLAN.md §7)."""
+"""Values of `projects.network_policy` (45923e43:agent/records/PLAN.md §7)."""
 
 ROUTES = ("command", "edit", "subagent", "narrator", "changeset")
 """Values of `checker_types.route`."""

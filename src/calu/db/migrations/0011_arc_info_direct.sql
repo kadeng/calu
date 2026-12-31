@@ -1,4 +1,4 @@
--- ARC: information about members and direct messages (agent/records/notes/arc-design.md,
+-- ARC: information about members and direct messages (45923e43:agent/records/notes/arc-design.md,
 -- section 15; the owner, 2026-12-04).
 --
 --   arc_members.extra          a JSON object a member or a person attached to the membership,

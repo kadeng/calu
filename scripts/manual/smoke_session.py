@@ -31,7 +31,7 @@ Result on 2026-11-09 (CLI 2.1.319, haiku): `sudo -n ls /root` matched the deny r
 `calu_resolve_escalation(1, 'denied', ...)` it continued within a second and Claude reported the
 denial with the note. An allow-listed `ls` ran without a model call; a `Write` went to the edit
 checker. See "Verified by hand with the real CLI" in
-`agent/records/notes/handoff-until-2026-12-01.md`.
+`45923e43:agent/records/notes/handoff-until-2026-12-01.md`.
 """
 
 import argparse
@@ -278,7 +278,7 @@ parser.add_argument(
 parser.add_argument(
     "--socket",
     metavar="PATH",
-    help="serve the clients on a Unix socket at PATH (agent/records/PLAN.md §6)",
+    help="serve the clients on a Unix socket at PATH (45923e43:agent/records/PLAN.md §6)",
 )
 parser.add_argument("--timeout", type=float, default=240, help="how long the operator waits")
 parser.add_argument(

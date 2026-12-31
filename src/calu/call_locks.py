@@ -1,4 +1,4 @@
-"""The locks of one session's tool calls (agent/records/notes/locking.md, section 9).
+"""The locks of one session's tool calls (45923e43:agent/records/notes/locking.md, section 9).
 
 `CallLocks` connects a session to `calu.locking`. It decides which locks a tool call takes. It
 issues the call's ticket when its check begins. It takes the locks of an approved call in a
@@ -25,7 +25,8 @@ threads of this process ("process"), or a state file that the other Calu process
 share ("files"). A worktree is named by the resolved path of its root.
 
 A command's check runs before the command has its locks, so another call can write in its
-worktree in between. `CallLocks` lets the session notice that (locking.md, section 9):
+worktree in between. `CallLocks` lets the session notice that
+(45923e43:agent/records/notes/locking.md, section 9):
 
     check_begins    remembers the generations of the command's locks (`calu.locking.rwlock`)
     take            reads them again once the command holds its locks, and compares
@@ -746,7 +747,8 @@ def _give_back(held: Lease | Ticket, key: str, ran: bool = True) -> None:
 
     A lease counts as released even when the backend failed (`Lease.release`). The file
     backend removes such a forgotten entry with its process's next change of the state; the
-    other processes remove it when the process ends (agent/records/notes/locking.md, section 8).
+    other processes remove it when the process ends
+    (45923e43:agent/records/notes/locking.md, section 8).
 
     Args:
         held: The lease or ticket.

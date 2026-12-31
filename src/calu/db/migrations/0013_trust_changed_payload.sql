@@ -1,5 +1,5 @@
 -- The notification trust_changed names what changed and who changed it
--- (agent/records/notes/honesty-worktree-misattribution.md, sections 7 and 8, F8.3).
+-- (45923e43:agent/records/notes/honesty-worktree-misattribution.md, sections 7 and 8, F8.3).
 --
 -- The payload was {"table": <name>}. It is now a JSON object with these keys:
 --

@@ -1,12 +1,13 @@
 # Handoff
 
 Short-term memory for the next session (the owner, requirement 72): what was in flight, what to remember, the next steps. It
-is rewritten, never appended to, and it is no changelog. The text until 2026-12-25 is `notes/handoff-until-2026-12-25.md`.
+is rewritten, never appended to, and it is no changelog. Earlier handoffs live in git history.
 
 | What | Where |
 |---|---|
 | The owner's words | `REQUIREMENTS.md` |
-| Decisions, open questions (§11) | `PLAN.md` |
+| Decisions, open questions (§3) | `PLAN.md` |
+| Designs not built, known limits, dead ends, how to read a removed note | `notes/open-designs-and-limits.md` |
 | Test runs, designs, measurements | `notes/` (`test-plan.md` for every run) |
 | Rules for the work and this machine | `notes/working-here.md` |
 | Wishes and leftovers without a date | `notes/backlog.md` |

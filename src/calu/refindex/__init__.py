@@ -2,7 +2,7 @@
 
 Why calu needs it: when the documented behaviour of a unit changes, the code that uses the
 unit relied on the old description and has to be checked again for honesty
-(`agent/records/notes/honesty-dependencies-design.md`).
+(`agent/records/notes/honesty-architecture.md`).
 
 The implementations answer the same question through one interface, `ReferenceIndex`, so
 that one can be exchanged for another (the owner's requirement 52):

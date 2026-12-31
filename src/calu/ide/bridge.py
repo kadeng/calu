@@ -41,11 +41,11 @@
                                                                 ARC view, with the user login
 
 The method table, the error codes and the notifications are specified in
-`agent/records/notes/vscode-extension-spec.md` §2 and §6, those of the file requests in
-`agent/records/notes/jetbrains-sync-spec.md`, those of the code questions in
-`agent/records/notes/code-question-design.md`, those of the git requests in
-`agent/records/notes/android-review-design.md`. One session is attached at a time: an attach
-while one is attached detaches first. The bridge never asks on a terminal; a credential that
+`45923e43:agent/records/notes/vscode-extension-spec.md` §2 and §6, those of the file requests in
+`45923e43:agent/records/notes/jetbrains-sync-spec.md`, those of the code questions in
+`agent/records/notes/features-architecture.md`, those of the git requests in
+`45923e43:agent/records/notes/android-review-design.md`. One session is attached at a time: an
+attach while one is attached detaches first. The bridge never asks on a terminal; a credential that
 needs a password is the error `NEEDS_PASSWORD`, and the request is repeated with `password`.
 
 `Bridge` knows nothing about stdin and stdout: `serve` takes the two line callables, so the

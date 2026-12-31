@@ -106,7 +106,7 @@ async def review_write_set(session: Session, step: Step) -> str:
     decides about its write set: they are given back with its tool result. So no other
     call writes in the command's checkouts until the change stands or was undone, and the
     undo cannot overwrite another call's edit. Other sessions that share the locks then
-    wait, too (agent/records/notes/locking.md, section 9).
+    wait, too (45923e43:agent/records/notes/locking.md, section 9).
 
     Args:
         session: The session.
@@ -512,7 +512,7 @@ def checker_definitions(session: Session) -> CheckerListResult:
 
     A client shows them so that a human can see which instructions, which model and which
     version judged a step. Changing them needs other credentials than a session has
-    (agent/records/PLAN.md §6.2), so this is read-only.
+    (45923e43:agent/records/PLAN.md §6.2), so this is read-only.
 
     Args:
         session: The session.

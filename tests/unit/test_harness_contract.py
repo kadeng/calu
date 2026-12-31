@@ -1,4 +1,6 @@
-"""What every runner must do alike (T4, `harness-abstraction-design.md` sections 3.1 & 8).
+"""What every runner must do alike.
+
+Design: T4, `45923e43:agent/records/notes/harness-abstraction-design.md` sections 3.1 & 8.
 
 Runs contracts of `calu.harness.api.Runner` against the runners that can play a script: `fake`,
 `antigravity` with a scripted ACP server, `pydantic_ai` with a scripted model, inside calu and as

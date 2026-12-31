@@ -4,7 +4,7 @@ A session finds some changes of files only after they were written: when a shell
 ends, it compares the files of the command's checkouts with what they were when the
 command's check began. Several agents work at the same time, so the change need not be the
 command's. This module keeps what the session knows about its tool calls. From that it
-decides whose change a found change is (`agent/records/notes/checker-notes-attribution.md`,
+decides whose change a found change is (`45923e43:agent/records/notes/checker-notes-attribution.md`,
 section 7):
 
     rule  condition                                        the change is

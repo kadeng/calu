@@ -19,7 +19,7 @@
  *                                                   New session and the session list)
  *       else                      -> "no-session"    button: New session
  *
- * Remembered sessions (requirement 88, agent/records/notes/vscode-multi-root-design.md,
+ * Remembered sessions (requirement 88, 45923e43:agent/records/notes/vscode-multi-root-design.md,
  * "Remembered sessions"): a tab keeps the id of its last attached session until the user
  * detaches. When that session cannot be attached again, the chat asks with the
  * "reattach-failed" card instead of the plain "no-session" card.

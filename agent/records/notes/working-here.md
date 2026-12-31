@@ -49,7 +49,7 @@ about the machine were true on 2026-12-01. Check one before relying on it.
   - `scripts/db-tests.sh` waits by itself while another checkout runs it.
 - **Spikes** do not stay on `main` (requirement 55): the commit `0f3ccaeb` holds
   them (`git show 0f3ccaeb:spikes/NAME`; until 2026-12-22 the branch `archive/spikes`
-  pointed at it), their results are in `spike-results.md`.
+  pointed at it), their results are in `45923e43:agent/records/notes/spike-results.md`.
 
 ## Off limits
 
@@ -110,4 +110,4 @@ such a session:
   anything besides the commit is denied.
 - The changeset checker reads the commit. Its message names the changed sources and what
   was run; for a generated file it says what generated it.
-- The built pane bundle is larger than a review can judge (`open-questions.md`, Q26).
+- The built pane bundle is larger than a review can judge (`45923e43:agent/records/notes/open-questions.md`, Q26).

@@ -285,7 +285,7 @@ async def test_the_warnings_of_a_start_are_about_the_conversations_own_settings(
 async def test_a_rewind_before_a_turn_inherits_the_conversations_settings(
     tmp_path: Path,
 ) -> None:
-    """Scenario SG2 of agent/ui-test/scenarios/11-scripted-gaps.md.
+    """Scenario SG2 of 45923e43:agent/ui-test/scenarios/11-scripted-gaps.md.
 
     A rewind (`--fork-before-turn 2`) is a fork with a fork point. The conversation set
     `honesty.mode` "enforce" and `claude.effort` "high". The stored settings say "track"

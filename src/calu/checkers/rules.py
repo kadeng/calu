@@ -1,8 +1,8 @@
 """Allow and deny lists for commands, reads and writes.
 
 Six lists hold Python regular expressions. calu keeps them in the database (table `rules`,
-agent/records/PLAN.md §7); the session loads them into a `Rules` object and replaces them when the
-database announces a change (`config_changed`).
+45923e43:agent/records/PLAN.md §7); the session loads them into a `Rules` object and replaces them
+when the database announces a change (`config_changed`).
 
 | List            | Matched against                                 |
 |-----------------|-------------------------------------------------|

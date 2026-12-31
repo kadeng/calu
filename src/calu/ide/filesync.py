@@ -14,7 +14,8 @@
                                                               ChangeLog ─► ide.fs.changed
 
 The requests exist for an editor that works on a copy of the project and reaches the server over SSH
-only (`agent/records/notes/jetbrains-sync-spec.md`). A write of the editor is the user's own
+only
+(`45923e43:agent/records/notes/jetbrains-sync-spec.md`). A write of the editor is the user's own
 edit: no checker judges it. One lock serialises the writes and the scans of one bridge.
 Between the comparison with the base and the replacement, no other write of the bridge
 runs, and a scan never reports the bridge's own write a second time.

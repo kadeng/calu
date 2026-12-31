@@ -333,11 +333,13 @@ class ChangesConfig(ConfigModel):
 
 
 LockingBackend = Literal["files", "process"]
-"""Where the locks of `LockingConfig` live (agent/records/notes/locking.md, section 8)."""
+"""Where the locks of `LockingConfig` live (45923e43:agent/records/notes/locking.md, section 8)."""
 
 
 class LockingConfig(ConfigModel):
-    """Locks that keep edits away from running commands (agent/records/notes/locking.md).
+    """Locks that keep edits away from running commands.
+
+    Design: agent/records/notes/locking-and-worktrees.md.
 
     Off by default. On, a command waits until the edits running in its worktree have landed,
     edits in a worktree wait while a command runs there, and an edit outside the worktrees
@@ -907,7 +909,7 @@ class ArcConfig(ConfigModel):
     """ARC, agent relay chat: chat channels for agents and people (requirement 94).
 
     The main agents of sessions and people exchange short messages in named channels kept
-    in calu's database (agent/records/notes/arc-design.md). A person joins a session's
+    in calu's database (agent/records/notes/features-architecture.md). A person joins a session's
     conversation into a channel. No channel message carries the user's authority, a
     person's included.
     """
@@ -1066,7 +1068,7 @@ class BuiltInRulesConfig(ConfigModel):
     Each one makes a kind of step ask a person, whatever a checker would say. Switched off,
     such a step is judged like any other: by the lists, the checkers and Claude Code's auto
     mode. A temporary rule can then tell the checkers to allow it
-    (agent/records/notes/temporary-rules-design.md).
+    (agent/records/notes/features-architecture.md).
     """
 
     # The decisions of the built-in rules: agent/records/PLAN.md D160, D171, D251.
@@ -1278,7 +1280,7 @@ class Config(ConfigModel):
     pydantic_ai: PydanticAiConfig = Field(default_factory=PydanticAiConfig)
     """calu's own Pydantic AI coding harness: model, effort, bubblewrap sandbox, history limits."""
     # The decisions: clock D32, changes D31, traces D232, human_diffs D253 (agent/records/PLAN.md);
-    # locking: agent/records/notes/locking.md.
+    # locking: agent/records/notes/locking-and-worktrees.md.
     clock: ClockConfig = Field(default_factory=ClockConfig)
     """Watching the system clock for tampering."""
     changes: ChangesConfig = Field(default_factory=ChangesConfig)

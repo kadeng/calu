@@ -1,6 +1,6 @@
 # 08. Whose change is it: the attribution of checker notes
 
-Why this file: commit `34d728d9` and `agent/records/notes/checker-notes-attribution.md`,
+Why this file: commit `34d728d9` and `45923e43:agent/records/notes/checker-notes-attribution.md`,
 section 7. Before it, a subagent's edit was blamed on whatever command the lead ran at that
 moment. The rules now, for a change found after a command:
 

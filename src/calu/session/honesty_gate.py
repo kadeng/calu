@@ -359,8 +359,8 @@ def _watch_ignored(session: Session, step: Step) -> None:
 def _ignored_at_gate(session: Session, step: Step) -> list[str]:
     """Sort the git-ignored files a shell command names, before its checkers run.
 
-    For a worker thread. The rule is in agent/records/notes/cases/
-    honesty-mark-on-read-ignored-file.md, "The change":
+    For a worker thread. The rule is in
+    45923e43:agent/records/notes/cases/honesty-mark-on-read-ignored-file.md, "The change":
 
         the command writes the file          watched now (`HonestyState.watch`)
         (`calu.ignored_files.written_paths`)
@@ -512,7 +512,7 @@ async def _gate_honesty(session: Session, step: Step) -> HonestySnapshot | None:
         snapshot = await session.honesty_snapshot(scope)
         if pending and not snapshot.unreviewed.everything:
             # Named ignored files that are not reviewed count for this decision only
-            # (agent/records/notes/cases/honesty-mark-on-read-ignored-file.md). The
+            # (45923e43:agent/records/notes/cases/honesty-mark-on-read-ignored-file.md). The
             # clients got the state above without them.
             paths = tuple(sorted({*snapshot.unreviewed.paths, *pending}))
             snapshot = replace(snapshot, unreviewed=replace(snapshot.unreviewed, paths=paths))
@@ -804,7 +804,7 @@ async def _settle_moves(
 ) -> None:
     """Give the files a move of HEAD changed their earlier content as settled content.
 
-    This closes scenario S21 of `agent/records/notes/unit-graph-scenarios.md`.
+    This closes scenario S21 of `45923e43:agent/records/notes/unit-graph-scenarios.md`.
 
     A checkout is the unit of honesty, and its check never looks beyond it (requirement
     109). A merge, a pull or a checkout of another branch is the one moment
@@ -844,7 +844,7 @@ async def _settle_moves(
     `REFLOG_LIMIT` entries, the move counts too. A move counts whether a step of the
     session or a person in a terminal made it. With "edits" there are no settled contents.
     The code that only the receiving checkout has is then not judged again after a merge
-    (the recorded gap E3 of `unit-graph-scenarios.md`).
+    (the recorded gap E3 of `45923e43:agent/records/notes/unit-graph-scenarios.md`).
 
     Cost: one `git rev-parse`, one `git diff-tree` and the earlier blobs of the changed
     files, and one `git check-ignore` while `honesty.exclude_ignored` is on. When more
@@ -1082,7 +1082,7 @@ async def _log_withdrawn(session: Session, lost: Collection[str]) -> None:
 
     Another session, a person or an operator withdrew the trust; this session's files
     did not change. So Claude is not told, and no file is blamed on a command
-    (`agent/records/notes/honesty-worktree-misattribution.md`, F8.3). The file stays
+    (`45923e43:agent/records/notes/honesty-worktree-misattribution.md`, F8.3). The file stays
     unreviewed until the honesty review judges it. The caller holds `_honesty_lock`.
 
     Only files that the session hashed before are looked at
@@ -1328,7 +1328,7 @@ async def _mark_at_once(session: Session, step: Step, decided: Decided) -> None:
 async def _apply_honesty(session: Session, tool_use_id: str, ok: bool) -> None:
     """Apply or discard what a tool call changes in the honesty state.
 
-    The state is specified in `agent/records/notes/honesty-spec.md`, section 2.
+    The state is specified in `45923e43:agent/records/notes/honesty-spec.md`, section 2.
 
     For a call that succeeded, the record kept at the gate is applied
     (`_record_checked`). If the edit changed the signature or doc comment of
@@ -1709,7 +1709,7 @@ def _record_result(
 async def _certify(session: Session, pending: PendingHonesty) -> None:
     """Record the new HEAD as trusted after a commit made in a clean state.
 
-    The rule is specified in `agent/records/notes/honesty-spec.md`, section 5.
+    The rule is specified in `45923e43:agent/records/notes/honesty-spec.md`, section 5.
 
     The commit is certified only if HEAD moved since the gate decided and
     `HonestyState.certification` finds every entry of the new commit verified. The source

@@ -122,7 +122,10 @@ clipped "anti-slop overcorrection" cadence.
 ## Status and records
 
 Implementation in progress; see `agent/records/HANDOFF.md` for what is in flight and the
-next steps, and `agent/records/PLAN.md` §12 for the phases.
+next steps, and `agent/records/PLAN.md` §4 for the phases.
+
+Most design notes, reviews and run logs were removed on 2026-12-31. A path written
+`45923e43:<path>` names the text in that commit; `git show 45923e43:<path>` prints it.
 
 `agent/` holds what the coding agents write and maintain for themselves. Everything written for
 people stays outside it (README, guide, `docs/`, the extensions' READMEs). This file stays at
@@ -134,7 +137,7 @@ the top level, where every agent looks first.
 | `agent/records/REQUIREMENTS.md` | The owner's requirements, only as stated by the owner. Do not add derived requirements; those belong in `PLAN.md` |
 | `agent/records/PLAN.md` | Design, decisions and phases |
 | `agent/records/HANDOFF.md` | Short-term memory for the next session. Rewritten, never appended to |
-| `agent/records/notes/` | Specs, research, reports and the test plan (`test-plan.md`) |
+| `agent/records/notes/` | Architecture notes, designs not built and known limits (`open-designs-and-limits.md`), the backlog and the test plan (`test-plan.md`) |
 | `agent/records/notes/working-here.md` | The owner's rules for the work and what is off limits on this machine. Read it before you run anything outside the test suite |
 | `agent/ui-test/scenarios/` | Test scenarios that agents carry out |
 | `agent/traces/` | Session traces, when they are switched on |

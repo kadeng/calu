@@ -25,7 +25,7 @@ implemented by `calu.refindex.lsp.LspNavigator`). Only an answer of a ready serv
 that a place means another unit. Each rule and what it rests on:
 
 - **"log"** (basedpyright). Ready when a log message matches `ready_log`. Measured on
-  calu's code (`agent/records/notes/spike-results.md`).
+  calu's code (`45923e43:agent/records/notes/spike-results.md`).
 - **"tsserver"** (typescript-language-server, started with `useSyntaxServer` "never").
   Ready when `$/typescriptVersion` came and no work-done progress is open. Measured
   2026-12-05 with 5.3.0 and TypeScript 5.9.3, see below.

@@ -2,7 +2,8 @@
 
     calu web                # http://calu.localhost:8800/, signs in with the calu user password
 
-It is the herd client of agent/records/PLAN.md §6.2: it works on the database, so it sees the
+It is the herd client of
+45923e43:agent/records/PLAN.md §6.2: it works on the database, so it sees the
 sessions of every host without a process of its own on them, and it holds the user login, so
 it can also change what steers the checkers. For the live view of one session it is also a client
 of that session (D34). It mints a client token and connects to the address the session recorded.

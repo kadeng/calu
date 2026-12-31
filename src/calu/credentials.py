@@ -29,7 +29,7 @@ is empty (agent/records/PLAN.md D265).
 The name is the associated data of the encryption, so an entry copied under another name does
 not decrypt. Decrypted secrets are returned as `bytearray`, so callers can overwrite them with
 `wipe` once they are no longer needed. Python and the libraries used here may keep further
-copies in memory; agent/records/PLAN.md §5 explains why that is accepted.
+copies in memory; 45923e43:agent/records/PLAN.md §5 explains why that is accepted.
 """
 
 import base64

@@ -1,4 +1,4 @@
-"""Git worktrees in a session (PLAN.md D251, `agent/records/notes/worktree-design.md`).
+"""Git worktrees in a session (PLAN.md D251, `agent/records/notes/locking-and-worktrees.md`).
 
 The cases are numbered as in the design's test plan (U1-U14). Most run on a real temporary
 git repository; the session cases use the scripted fake runner, fake checker models and the
@@ -561,7 +561,7 @@ async def test_with_honesty_off_an_outside_worktrees_steps_pass_and_it_gets_no_d
 async def test_with_honesty_off_the_session_keeps_a_state_for_an_outside_worktree_it_used(
     repo: Path,
 ) -> None:
-    """Scenario SG8 of agent/ui-test/scenarios/11-scripted-gaps.md.
+    """Scenario SG8 of 45923e43:agent/ui-test/scenarios/11-scripted-gaps.md.
 
     `honesty.mode` is "off". A Write and a command run in a worktree outside the project.
     Both pass. After the run the session holds two honesty states: one for the main

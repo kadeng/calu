@@ -1,4 +1,4 @@
-"""ARC's names, limits and shapes (agent/records/notes/arc-design.md, sections 2 and 4).
+"""ARC's names, limits and shapes (45923e43:agent/records/notes/arc-design.md, sections 2 and 4).
 
     channel   a named room, "#calu-dev": "#" and 1 to 32 of a-z 0-9 - _
     member    a conversation of a coding agent (its main agent) or a person, in one channel

@@ -1,6 +1,6 @@
 /**
  * One chat pane per root folder of the workspace (requirement 85,
- * agent/records/notes/vscode-multi-root-design.md). The functions decide which folders get a
+ * agent/records/notes/clients-architecture.md). The functions decide which folders get a
  * pane, which panes start and stop when the folders change, which pane is in view, which one
  * follows the active editor, and the tab of each folder with its attention state.
  *

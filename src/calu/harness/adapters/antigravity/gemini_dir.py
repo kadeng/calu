@@ -2,7 +2,7 @@
 
 `agy acp --gemini-dir DIR` reads everything from `DIR`, so calu writes nothing into the
 project or into the user's own `~/.gemini`. All of a user's sessions on Antigravity share one
-directory (`agent/records/notes/harness-abstraction-design.md` §10.3 and §13 Q6):
+directory (`45923e43:agent/records/notes/harness-abstraction-design.md` §10.3 and §13 Q6):
 
     antigravity-cli/settings.json    "toolPermission": "strict": agy asks calu over ACP before
                                      every tool call, also when a hook failed

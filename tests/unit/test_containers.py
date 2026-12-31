@@ -1,4 +1,6 @@
-"""`calu container join` and `list` without Docker (dev-containers-design.md, section 5.2).
+"""`calu container join` and `list` without Docker.
+
+Design: 45923e43:agent/records/notes/dev-containers-design.md, section 5.2.
 
 Every command goes to a fake runner that records the argument lists and the standard input
 and answers from a scripted container; no docker, no network and no database is used.

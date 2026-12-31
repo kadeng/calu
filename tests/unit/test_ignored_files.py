@@ -117,7 +117,8 @@ def test_written_paths_finds_the_file_through_cd(tmp_path: Path) -> None:
 
 
 def test_known_limit_a_source_of_cp_counts_as_written(tmp_path: Path) -> None:
-    """A known limit (case note honesty-mark-on-read-ignored-file.md, review by the lead):
+    """A known limit (case note
+    45923e43:agent/records/notes/cases/honesty-mark-on-read-ignored-file.md, review by the lead):
     the shell parser counts every path argument of `cp` as written, the source too. So
     `cp build/tool.py /tmp/` names `build/tool.py` as written although it only reads it.
     A fix belongs in the parser; this test changes when the parser tells sources apart."""

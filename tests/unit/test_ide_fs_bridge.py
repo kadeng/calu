@@ -1,6 +1,7 @@
 """The file requests of `calu ide` through the in-memory editor: no stdio, no database.
 
-The contract is `agent/records/notes/jetbrains-sync-spec.md`. The session, where one is attached, is
+The contract is
+`45923e43:agent/records/notes/jetbrains-sync-spec.md`. The session, where one is attached, is
 a served fake session (`tests.unit.test_protocol_server.served`).
 """
 

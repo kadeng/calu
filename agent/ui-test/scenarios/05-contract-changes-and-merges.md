@@ -6,7 +6,7 @@ Why this file: three changes meet here.
   (rule 4). Before, a contract changed in a worktree marked the main checkout's callers
   (test-plan AF6).
 - `60ff2d5a`, B1: a contract change in a worktree outside the project got no users at all.
-- `80691885`, scenario S21 of `unit-graph-scenarios.md`: after a merge, a pull or a checkout
+- `80691885`, scenario S21 of `45923e43:agent/records/notes/unit-graph-scenarios.md`: after a merge, a pull or a checkout
   of another branch, code of the receiving checkout that uses a changed contract is judged
   again. A plain commit starts nothing.
 
@@ -265,7 +265,7 @@ sc_store_only() {  # $1 name: store.py alone, committed and trusted
 ## CM9. With `honesty.judging` "edits" the merge gap stays (record)
 
 - **Kind:** live. **Priority:** P3. **Minutes:** 10.
-- **Why:** documented limit (E3 of `units-review-soundness.md`; DOCUMENTATION "Known gaps").
+- **Why:** documented limit (E3 of `45923e43:agent/records/notes/units-review-soundness.md`; DOCUMENTATION "Known gaps").
   The run shows that the documentation tells the truth, and what a person on "edits" gets.
 - **Setup:** as CM4 with the name `sc-cm9`, then
   `calu config set --project sc-cm9 honesty.judging edits`.

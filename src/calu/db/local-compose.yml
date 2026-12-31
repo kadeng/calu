@@ -32,7 +32,7 @@ services:
     ports:
       - "127.0.0.1:${CALU_DB_PORT:-5433}:5432"
     # The network dev containers join (`calu container join`), where the database is
-    # `calu-db:5432` (agent/records/notes/dev-containers-design.md, section 3). A container
+    # `calu-db:5432` (45923e43:agent/records/notes/dev-containers-design.md, section 3). A container
     # created before this entry existed is created again at the next `calu db up`; its files
     # stay where they are.
     networks:

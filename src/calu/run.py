@@ -297,8 +297,9 @@ class RunOptions:
     """Coding harness adapter name; None uses `config.harness`."""
     interactive: bool = True
     socket_path: Path | None = None
-    """Serve a Unix socket at this path instead of a TCP port (agent/records/PLAN.md §6): the file
-    system then decides who may connect, and `sessions.address` records it as `unix:<path>` (D29).
+    """Serve a Unix socket at this path instead of a TCP port (45923e43:agent/records/PLAN.md §6):
+    the file system then decides who may connect, and `sessions.address` records it as `unix:<path>`
+    (D29).
     """
     host: str = "127.0.0.1"
     """Interface the protocol server binds; the default accepts only local clients."""

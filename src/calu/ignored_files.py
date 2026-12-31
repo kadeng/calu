@@ -12,7 +12,7 @@ This module gives the session three answers: whether git ignores a file (`is_ign
 appeal of a mark also asks it, requirement 87), which named files git ignores
 (`ignored_named`), and which paths the command writes (`written_paths`). Which of the named
 files the session watches, and when, is the session's choice
-(agent/records/notes/cases/honesty-mark-on-read-ignored-file.md, "The change"):
+(45923e43:agent/records/notes/cases/honesty-mark-on-read-ignored-file.md, "The change"):
 
     the command                      the session
     writes the file                  watches it at the gate

@@ -1,4 +1,4 @@
--- Dev containers that joined the local database's network (agent/records/notes/dev-containers-design.md,
+-- Dev containers that joined the local database's network (45923e43:agent/records/notes/dev-containers-design.md,
 -- section 5.2, step 7).
 --
 -- One row per container and host: `calu container join NAME` on the host writes it, and

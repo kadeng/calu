@@ -1,4 +1,6 @@
-"""What `/info <nick>` tells about a member of an ARC channel (arc-design.md, section 15).
+"""What `/info <nick>` tells about a member of an ARC channel.
+
+Design: 45923e43:agent/records/notes/arc-design.md, section 15.
 
 Everything but `extra` is read at the moment of asking: from the member's row and, for an
 agent, from the newest run of its conversation in the table `sessions`. So it is never

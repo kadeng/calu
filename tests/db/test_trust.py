@@ -656,7 +656,7 @@ async def test_trust_trusted_and_untrust_on_the_command_line(project, capsys) ->
 async def test_trust_inside_a_worktree_certifies_that_worktrees_head(
     project, capsys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Scenario SG1 of agent/ui-test/scenarios/11-scripted-gaps.md.
+    """Scenario SG1 of 45923e43:agent/ui-test/scenarios/11-scripted-gaps.md.
 
     The main checkout is at commit A. A worktree beside it is at commit B, a child of A. No
     commit is trusted. `calu honesty trust HEAD` runs with the worktree as the working

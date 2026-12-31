@@ -568,7 +568,8 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
 
 /*
  * In VSCode the view `calu.chat` holds a shell (`webview/shell.ts`) with one frame per root
- * folder, each running the chat script (requirement 85, agent/records/notes/vscode-multi-root-design.md,
+ * folder, each running the chat script (requirement 85,
+ * 45923e43:agent/records/notes/vscode-multi-root-design.md,
  * section 3). The chat's own messages travel inside `pane` messages, tagged with the folder's
  * pane key; the rest is the shell's.
  *

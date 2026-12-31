@@ -13,7 +13,7 @@ variables of `pane/theme.css` are defined in the pane: a new `--vscode-*` variab
 `media/chat.css` needs a value there too, and `npm run build:pane` after any change.
 
 In VSCode the chat runs in a frame of a shell (`webview/shell.ts`, `media/shell.css`; requirement
-85, `agent/records/notes/vscode-multi-root-design.md`): the view `calu.chat` holds one frame per
+85, `agent/records/notes/clients-architecture.md`): the view `calu.chat` holds one frame per
 root folder, stacked, and with two or more folders a tab strip below them. The shell fetches
 `dist/webview.js` and `media/chat.css` as text and puts them into each frame as an inline script
 and style with the page's nonce. Like the pane, it defines `acquireVsCodeApi` in the frame with

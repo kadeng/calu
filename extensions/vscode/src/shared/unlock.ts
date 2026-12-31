@@ -1,6 +1,6 @@
 /**
  * This module decides the "one password, asked once" flow
- * (agent/records/notes/vscode-extension-spec.md, section 8). calu has one login for everything an editor does, the "user" login, protected by
+ * (45923e43:agent/records/notes/vscode-extension-spec.md, section 8). calu has one login for everything an editor does, the "user" login, protected by
  * the calu user password (D265). Pure: no `vscode` import, no DOM, no I/O. `host/bridgeCore.ts`
  * connects these functions to the prompt, to the password store and to the bridge request
  * `ide.unlock`.

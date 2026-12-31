@@ -4,7 +4,7 @@ The contract of a function, method or class is its name, its signature and its d
 Code that uses the unit was judged honest against that contract. When an edit changes it,
 the code that uses the unit may no longer say what it does, or may say it again. This module
 finds that code (the owner's requirement 50, PLAN D294,
-`agent/records/notes/honesty-dependencies-design.md`, section 3).
+`45923e43:agent/records/notes/honesty-dependencies-design.md`, section 3).
 
 The mechanism does not depend on a language (the owner's requirement 58). This module looks
 for the users with a reference index (`calu.refindex`: a word search, and a model that reads

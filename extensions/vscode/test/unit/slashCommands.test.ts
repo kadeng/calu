@@ -345,7 +345,7 @@ describe('the honesty commands of calu attach', () => {
     expect(resolveSlash('/trust', null).kind).toBe('error');
   });
 
-  // Scenario SG7 of agent/ui-test/scenarios/11-scripted-gaps.md.
+  // Scenario SG7 of 45923e43:agent/ui-test/scenarios/11-scripted-gaps.md.
   it('/trust of an outside worktree goes by its path; a path with a space is refused', () => {
     // The command calu's reason offers for a worktree outside the project.
     expect(resolveSlash('/trust /tmp/x/out HEAD', 's1')).toEqual({

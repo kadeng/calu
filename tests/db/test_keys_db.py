@@ -1,6 +1,7 @@
 """Checker keys in the database: the table `secrets`, its rows and their audit entries.
 
-The design is section 14 of `agent/records/notes/dev-containers-design.md`; the parts without
+The design is section 14 of
+`45923e43:agent/records/notes/dev-containers-design.md`; the parts without
 a database are in `tests/unit/test_keys.py`. Every key here is made up. Each test works in a
 fresh test database (`db_url`) and prints nothing it reads.
 """

@@ -1,5 +1,5 @@
 """Worktree spike, part 2: what calu's path rules, the checkers' read tools and the honesty state
-make of paths in worktrees (agent/records/notes/spike-results.md, "Worktrees, 2026-11-20").
+make of paths in worktrees (45923e43:agent/records/notes/spike-results.md, "Worktrees, 2026-11-20").
 
 Runs inside `calu-uitest` with the installed calu, after `worktrees.sh setup` and
 `plain` created the project ~/work/wt with two Claude Code worktrees below

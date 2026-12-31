@@ -4,7 +4,8 @@ Verifies:
 1. Every Claude Code tool (known, documented, MCP, and unknown) decodes to the expected
    `ToolCall` kind, payload, paths, flags, and unsupervised classification.
 2. `FileChange.result` matches `oracle_expected_edit` across well-formed and malformed edits,
-   and pins each of the seven documented rows of `harness-abstraction-design.md` section 4.2
+   and pins each of the seven documented rows of
+   `45923e43:agent/records/notes/harness-abstraction-design.md` section 4.2
    against `oracle_edited_contents`.
 3. `ToolVocabulary` helper methods (`whole_file`, `describe`, `known_tools`, `unknown_tools`,
    `workspace_relative_input`, `relay_instruction`, `isolation_note`) and `Step.call`.

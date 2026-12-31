@@ -1,4 +1,4 @@
--- Checker keys through the database (agent/records/notes/dev-containers-design.md, section 14).
+-- Checker keys through the database (45923e43:agent/records/notes/dev-containers-design.md, section 14).
 --
 -- One row per provider key (`ANTHROPIC_API_KEY` and the names of `calu.config.PROVIDER_KEYS`;
 -- `calu.keys` checks the name). `entry` is what an entry of the credential store holds: the

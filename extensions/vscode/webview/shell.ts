@@ -1,6 +1,6 @@
 /**
  * This module is the shell of the view `calu.chat` (requirement 85,
- * agent/records/notes/vscode-multi-root-design.md, sections 2b and 3). The shell has one frame per root folder, each running its own copy of the chat
+ * 45923e43:agent/records/notes/vscode-multi-root-design.md, sections 2b and 3). The shell has one frame per root folder, each running its own copy of the chat
  * script (`webview/main.ts`), and the tab strip below them.
  *
  *     start:  fetch dist/webview.js and media/chat.css once; post shellReady

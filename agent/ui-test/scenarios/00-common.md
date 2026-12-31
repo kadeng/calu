@@ -4,7 +4,7 @@ Every scenario file refers to this one. Read `README.md` first: it holds the saf
 
 The shell functions `sc_*` and the fixtures below were written before any run. The run of
 the "UI scripted" scenarios on 2026-12-06 corrected some of them. The corrections are in
-`agent/ui-test/results-ui-scripted.md`. The live helpers
+`45923e43:agent/ui-test/results-ui-scripted.md`. The live helpers
 `sc_start` to `sc_end` are still unrun with a real backend. Their pattern is taken from
 existing scripts (`scripts/manual/worktrees_l.sh`, `uitest/setup-real.sh`). Fix a line that
 fails and say so in the run's record.
@@ -51,7 +51,7 @@ scenario of `uitest/fake_server.py` plays a git worktree (confirmed on 2026-12-0
 
 Known from the run of 2026-12-06: D4, the fake reviewer answers a "units" honesty review in
 the old file-batch shape, so every scripted review fails while `honesty.judging` is "units";
-see agent/ui-test/results-ui-scripted.md.
+see 45923e43:agent/ui-test/results-ui-scripted.md.
 
 A session that calu stopped takes no slot in `calu serve` (D1 of 2026-12-06, fixed). The
 limit of `--max-sessions` (10) counts the running sessions of all executors that share the

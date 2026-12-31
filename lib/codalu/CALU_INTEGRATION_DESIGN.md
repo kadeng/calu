@@ -286,8 +286,8 @@ index; its client stays as the type oracle's transport.
 | The fast stage wiring: `_navigator_for`, `_server_for`, `_warm_servers`, `_warn_unconfined` as used for references, the session fields `_navigators*` | `src/calu/session/dependents.py`, `core.py` | Replaced by the Codalu service (section 6.1). |
 | `honesty.warm_language_servers`, `honesty.dependents_navigator`, `honesty.dependents_navigator_auto` | `src/calu/config.py` | They configure the removed stage. |
 | `CbmIndex` | `src/calu/refindex/cbm.py`, its test and fake | Already unused in production. |
-| Python-only contract parsing at the gate for command changes: `_follow_command_changes` | `session/dependents.py` | `changes(old, new)` reports changed contracts for every language Codalu parses. `change-review-design.md` section 10 already slated it to go. |
-| The plan D343 / requirement 112 implementation route (`code-index-design.md`, branch `feature/code-index`) | records, branch | Codalu answers the same questions faster and with before/after. The requirement itself stands; Codalu is how we meet it. |
+| Python-only contract parsing at the gate for command changes: `_follow_command_changes` | `session/dependents.py` | `changes(old, new)` reports changed contracts for every language Codalu parses. `45923e43:agent/records/notes/change-review-design.md` section 10 already slated it to go. |
+| The plan D343 / requirement 112 implementation route (`45923e43:agent/records/notes/code-index-design.md`, branch `feature/code-index`) | records, branch | Codalu answers the same questions faster and with before/after. The requirement itself stands; Codalu is how we meet it. |
 
 ### 4.2 Kept
 
@@ -1195,7 +1195,7 @@ Needed only for phase 6:
   large project needs a limit; the service should close the worker of a checkout that's
   been idle.
 - **Soundness reviews of Codalu aren't closed.** Two earlier reviews
-  (`agent/records/notes/codalu-neon-review.md` and its follow-ups) found heuristics used as
+  (`45923e43:agent/records/notes/codalu-neon-review.md` and its follow-ups) found heuristics used as
   proof for `ruled_out`. Codalu's TODO lists fixes; this plan trusts none of them without
   shadow data.
 
@@ -1345,7 +1345,7 @@ Enforce mode has two parts. `codalu_link._enforced` answers for a changed contra
 as before when it returns nothing. `codalu_link._rebound` answers for a name that means
 another unit although no contract changed; the review asks it before a file settles
 (the second diagram). Since 2026-12-22 it is called `_name_changes` and also finds the units
-that only moved (`agent/records/notes/unit-graph-design.md`, section 2).
+that only moved (`45923e43:agent/records/notes/unit-graph-design.md`, section 2).
 
 ```
   a contract change Calu holds (from the gate, the edit checker or the review)

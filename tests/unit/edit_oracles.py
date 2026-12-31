@@ -1,6 +1,7 @@
 """Oracle copies of calu's two pre-abstraction edit-prediction functions (commit 22701d1d).
 
-Design reference: `agent/records/notes/harness-abstraction-design.md`, sections 4.2 and 8 (T6).
+Design reference:
+`45923e43:agent/records/notes/harness-abstraction-design.md`, sections 4.2 and 8 (T6).
 Before the harness abstraction merged edit prediction into `FileChange.result`, two separate
 functions computed the file text after an `Edit`, `Write` or `MultiEdit`:
 

@@ -621,7 +621,7 @@ async def test_trust_in_a_worktree_completes_its_name_and_names_the_checkout() -
 
 
 async def test_trust_of_an_outside_worktree_by_its_path_and_a_path_with_a_space() -> None:
-    """Scenario SG7 of agent/ui-test/scenarios/11-scripted-gaps.md: the full-screen client.
+    """Scenario SG7 of 45923e43:agent/ui-test/scenarios/11-scripted-gaps.md: the full-screen client.
 
     calu's reason offers `/trust /tmp/x/out HEAD` for a worktree outside the project.
     After a yes the client sends that worktree and `HEAD`. For a path with a space the

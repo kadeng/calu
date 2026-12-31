@@ -1,6 +1,6 @@
 """`AntigravityRunner`: supervises an Antigravity CLI session over ACP and calu's hooks.
 
-Architecture (`agent/records/notes/harness-abstraction-design.md` §10.3):
+Architecture (`45923e43:agent/records/notes/harness-abstraction-design.md` §10.3):
 
     agy acp ── stdio, JSON-RPC ──► Peer ──► one queue ──► events for the session, in order
        └── a hook command per tool call and model call ──► HookServer ──► the gate, the notes

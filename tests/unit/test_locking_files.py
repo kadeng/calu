@@ -1,4 +1,6 @@
-"""The file backend of `calu.locking` across real processes (agent/records/notes/locking.md §8).
+"""The file backend of `calu.locking` across real processes.
+
+Design: 45923e43:agent/records/notes/locking.md §8.
 
 The tests marked `slow` start Python processes (multiprocessing, "spawn"; each imports calu,
 about a second) that share a lock directory below `tmp_path`. The processes write marker and

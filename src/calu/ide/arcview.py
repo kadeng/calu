@@ -1,4 +1,6 @@
-"""ARC for an editor: the requests `ide.arc.*` of `calu ide` (arc-design.md, section 6.4).
+"""ARC for an editor: the requests `ide.arc.*` of `calu ide`.
+
+Design: 45923e43:agent/records/notes/arc-design.md, section 6.4.
 
 The editor's ARC view has no database access of its own; the bridge holds the login
 (`calu.ide.access.Access`) and answers for it:

@@ -1,6 +1,6 @@
 """Edge cases of the search for code to judge again (`calu.dependents`), one small project each.
 
-The cases are those of `agent/records/notes/honesty-edge-cases.md`: a chain of calls, names
+The cases are those of `45923e43:agent/records/notes/honesty-edge-cases.md`: a chain of calls, names
 given by imports and assignments, functions passed on, functors, decorators, constructors,
 code that runs at import. Each case writes a few files into `tmp_path`, changes the contract
 of one unit and asks the word search which units use it. No model is called.

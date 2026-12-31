@@ -1092,7 +1092,7 @@ def test_without_the_sandbox_nothing_of_calu_or_claude_code_asks_for_bubblewrap(
     and neither bwrap nor socat on PATH, calu passes `enabled: false` and has no check of its
     own that refuses. The test does not run Claude Code. Claude Code itself starts in this
     case, with `enabled: false, failIfUnavailable: true`. This was measured (CLI 2.1.319,
-    agent/records/notes/spike-results.md, which cites this test by its name)."""
+    45923e43:agent/records/notes/spike-results.md, which cites this test by its name)."""
     monkeypatch.setattr(preflight.shutil, "which", lambda name: None)
     off = Config.model_validate({"claude": {"sandbox": {"enabled": False}}})
     assert off.claude.sandbox.settings()["sandbox"]["enabled"] is False

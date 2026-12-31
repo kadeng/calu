@@ -1,4 +1,4 @@
-"""ARC's command lines, parsed (agent/records/notes/arc-design.md, sections 5.2, 6.1, 6.2).
+"""ARC's command lines, parsed (45923e43:agent/records/notes/arc-design.md, sections 5.2, 6.1, 6.2).
 
 Three grammars, all without I/O:
 

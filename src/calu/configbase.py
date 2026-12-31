@@ -217,10 +217,10 @@ behaviour, and `calu project network --name <p> --network <policy>` changes it l
 """
 
 NetworkPolicy = Literal["none", "proxy", "full"]
-"""What a project's commands may reach (`projects.network_policy`, agent/records/PLAN.md §7 and
-D39).
+"""What a project's commands may reach (`projects.network_policy`, 45923e43:agent/records/PLAN.md §7
+and D39).
 
-Measured with the real CLI (`agent/records/notes/spike-results.md`, "The sandbox's network
+Measured with the real CLI (`45923e43:agent/records/notes/spike-results.md`, "The sandbox's network
 policy"): the sandbox
 runs a filtering HTTP proxy and exports it as `HTTPS_PROXY`, and raw TCP is blocked whatever the
 policy says. So the three policies are expressed through the proxy's allow list:

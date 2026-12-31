@@ -38,7 +38,8 @@ from calu.credentials import CredentialError, CredentialStore
 from calu.harness import registry as harness_registry
 
 SANDBOX_TOOLS = ("bwrap", "socat")
-"""Programs that Claude Code's Linux sandbox needs (`agent/records/notes/spike-results.md`, Q1a)."""
+"""Programs that Claude Code's Linux sandbox needs (Q1a of
+`45923e43:agent/records/notes/spike-results.md`)."""
 
 SANDBOX_ENTRY_REMEDY = (
     "Remove them from the file and put what the session needs into calu's configuration "

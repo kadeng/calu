@@ -438,7 +438,7 @@ async def test_an_undo_with_git_is_noticed(repo: Path) -> None:
     with `git checkout`. The file holds again what `use` was judged against before, so `use`
     is judged again and its mark closes. While the honesty checker judged an edit before its
     write, calu kept no content to compare with: the mark stayed, and a review did not close
-    it (finding 6 of `agent/records/notes/honesty-review-2026-12-22.md`)."""
+    it (finding 6 of `45923e43:agent/records/notes/honesty-review-2026-12-22.md`)."""
     with_user(repo)
     held = (repo / "src/parser.py").read_text(encoding="utf-8")
 

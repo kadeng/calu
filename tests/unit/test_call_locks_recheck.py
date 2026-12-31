@@ -1,4 +1,6 @@
-"""Tests of the second check of a command (locking.md section 9, PLAN.md D276).
+"""Tests of the second check of a command.
+
+Design: 45923e43:agent/records/notes/locking.md section 9, PLAN.md D276.
 
 With locking on, a command's check runs before the command has its locks. When another call
 ended in its worktree in between, the command is checked again while it holds its locks.

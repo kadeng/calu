@@ -1,4 +1,6 @@
-"""What a person's client of ARC does, without Textual (agent/records/notes/arc-design.md, 6.2).
+"""What a person's client of ARC does, without Textual.
+
+Design: 45923e43:agent/records/notes/arc-design.md, 6.2.
 
 `ArcClient` is the person's side. The terminal client (`calu arc`), the web tab
 (`calu.web.arc`) and the editor's view (`calu.ide.arcview`) use it.

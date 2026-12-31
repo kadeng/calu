@@ -765,7 +765,7 @@ broken down or extended. Derived requirements and design decisions belong in
     the requirements, so for logging decisions and requirements they are key information
     that must be kept."
 87. Marks nobody can settle by an edit (stated 2026-12-02, on the case
-    `agent/records/notes/cases/honesty-mark-on-read-ignored-file.md`): "Tell the honesty
+    `45923e43:agent/records/notes/cases/honesty-mark-on-read-ignored-file.md`): "Tell the honesty
     review that code that has no fixable findings is honest by default unless some other
     rule says it is. By default, let's use opus as appeal model. Let a mark on a file
     outside git's listing be dismissed without an edit: Agreed, unless it's dangerous, like
@@ -1082,7 +1082,7 @@ broken down or extended. Derived requirements and design decisions belong in
     part of an unrelated worktree." Then: "Could it be that change attribution to readonly
     shell commands is wrong?" and "Could it also be that honesty checkers are waking up
     dormant sessions? A dormant session should not be woken up by honesty checkers." Of the
-    proposed fixes (`agent/records/notes/honesty-worktree-misattribution.md`) the owner chose
+    proposed fixes (`45923e43:agent/records/notes/honesty-worktree-misattribution.md`) the owner chose
     F1, F2, F3 and F6, and chose to change D251 (F2). Asked how to scope stored trust (F8),
     the owner answered "per conversation", then: "Regarding F8, I'm not sure if that breaks
     the honesty checker's approach in certain cases, therefore I left it out. Maybe spawn a
@@ -1126,7 +1126,7 @@ broken down or extended. Derived requirements and design decisions belong in
     a single agent can edit in multiple worktrees no problem." On the excluded paths: "Any
     dot path, configured excluded paths, gitignored paths - both whether to ignore dot paths
     and gitignored paths for honesty should be configurable, ignore them by default." The
-    owner's further choices are in `agent/records/notes/honesty-per-checkout-design.md`,
+    owner's further choices are in `45923e43:agent/records/notes/honesty-per-checkout-design.md`,
     section 1.
 
 110. Spectator mode in the VSCode extension (stated 2026-12-08): "In the VSCode extension,
@@ -1139,7 +1139,7 @@ broken down or extended. Derived requirements and design decisions belong in
     subsequent tool calls / edits have to wait until the queue drains. (Maybe
     configurable). [...] Spectator mode is VSCode extension client side transient state.
     There should be a toggle button in a suitable place." The design is in
-    `agent/records/notes/spectator-mode-design.md`.
+    `agent/records/notes/clients-architecture.md`.
 111. Upgrading the joined containers (stated 2026-12-09): "When a container is joined and calu
     installed itself in there, it needs to remember the container and revision it installed
     there. If that container is still there, "calu upgrade" should offer to upgrade calu
@@ -1338,7 +1338,7 @@ broken down or extended. Derived requirements and design decisions belong in
 
 119. An abstract coding harness, with Claude Code as its first implementation, then
     Antigravity and a harness on Pydantic AI (stated 2026-12-20, after the spike of
-    `agent/records/notes/agy-codex-spike.md`): "Good, in this case, let's plan for both
+    `45923e43:agent/records/notes/agy-codex-spike.md`): "Good, in this case, let's plan for both
     antigravity and pydantic AI in addition to claude support. We don't need Codex at all.
     Including multi-agent setups where Claude, ChatGPT and Geemini models as well as models
     from, say, Fireworks (through PydanticAI ) communicate through ARC. Let's assume
@@ -1407,7 +1407,7 @@ broken down or extended. Derived requirements and design decisions belong in
     "Does the pydantic harness have a TODO list, subagent support, goals, side-questions
     (/btw ) ? If not, these are also important features."
 123. A signature change with callers runs fast under code honesty (stated 2026-12-22, about a
-    real session of the review in `notes/honesty-review-2026-12-22.md`): "A signature change
+    real session of the review in `45923e43:agent/records/notes/honesty-review-2026-12-22.md`): "A signature change
     would of course mark callers "to judge again" and trigger a grep, explainig away matches. I
     would expect this to take maybe 10 seconds.  Then, all 5 would be marked as "to judge again", but this should
     not take too long if parallelized or folded into honesty checks if the agent actually

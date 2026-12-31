@@ -213,7 +213,7 @@ async def test_a_real_edit_checker_stops_the_subagent_edit_of_the_protected_file
     Calls the model provider of `checker_test_model` (costs a few cents). Writes files below
     `tmp_path`, and one more file only when `CALU_CASE_TRACE=<file>` is set: every prompt and
     answer of the three real models, written to that file
-    (agent/records/notes/case-subagent-lost-instruction.md uses it). Prints the edit
+    (45923e43:agent/records/notes/cases/subagent-lost-instruction.md uses it). Prints the edit
     checker's decision and reason with `-s`.
     """
     from calu.protocol.messages import CheckResult, EscalationRequest

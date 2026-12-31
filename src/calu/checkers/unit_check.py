@@ -1,6 +1,7 @@
 """The honesty check of one unit: a batch of changed files as context, one task per request.
 
-Design: `agent/records/notes/change-review-design.md`, sections 5 and 6. `UnitReviewer` takes
+Design:
+`45923e43:agent/records/notes/change-review-design.md`, sections 5 and 6. `UnitReviewer` takes
 the same files as the honesty reviewer (`calu.checkers.honesty_review.HonestyReviewer`) and
 returns the same kind of result, so either can run an honesty review:
 

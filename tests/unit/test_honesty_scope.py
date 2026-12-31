@@ -1,6 +1,6 @@
 """The checkouts a session's honesty state covers, and the changes a command is blamed for.
 
-Scenarios of `agent/records/notes/honesty-worktree-misattribution.md`, as fixed there:
+Scenarios of `45923e43:agent/records/notes/honesty-worktree-misattribution.md`, as fixed there:
 
 - F1: the background review (`honesty.judging` "units") covers only the checkouts a call
   wrote to, and a call that wrote nothing schedules none.
@@ -691,10 +691,10 @@ def test_a_staged_content_in_the_stored_trust_needs_the_working_file_to_have_it(
 def test_a_staged_content_below_sufficient_trust_here_counts_by_its_stored_row(
     repo: Path,
 ) -> None:
-    """N5 of review-honesty-scope.md. This session verified the staged content with a source
-    below `sufficient_trust`. The stored trust holds the same content with a sufficient
-    source, and the working file has it. The stored row is consulted, so no restage denial
-    follows."""
+    """N5 of 45923e43:agent/records/notes/review-honesty-scope.md. This session verified the staged
+    content with a source below `sufficient_trust`. The stored trust holds the same content with a
+    sufficient source, and the working file has it. The stored row is consulted, so no restage
+    denial follows."""
     state = staged_case(repo, "# staged\n", "# staged\n")
     state.sufficient_trust = "review"
     state.trusted_hashes = {sha("# staged\n"): "review"}
@@ -724,7 +724,8 @@ def test_a_staged_content_verified_here_but_not_settled_is_unreviewed(repo: Path
     assert state.unreviewed().paths == ("README",)
 
 
-# ------------------------------------------------- the findings of review-honesty-scope.md
+# ------------------------------------------------- the findings of
+# 45923e43:agent/records/notes/review-honesty-scope.md
 
 GEN = f"{OLD}/build/gen.py"
 """A file git ignores in the worktree `old`, left by an earlier build."""

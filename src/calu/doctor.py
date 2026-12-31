@@ -1045,7 +1045,8 @@ def sandbox_posture(workspace: Path) -> dict[str, Any] | None:
     posture. It reads the settings files of the current directory, so it is run **in** the
     workspace.
 
-    What it does **not** tell (measured, `agent/records/notes/spike-results.md`): whether the
+    What it does **not** tell (measured,
+    `45923e43:agent/records/notes/spike-results.md`): whether the
     kernel will actually let bubblewrap create the namespaces. Inside a default Docker
     container, where `bwrap --unshare-user` fails, it still reports the sandbox as enabled
     with no reason against it.
@@ -1091,8 +1092,8 @@ def posture_findings(workspace: Path) -> list[Finding]:
 
     The posture is about the **project's** settings, not calu's: calu asks for the sandbox with
     its own `--settings` when it starts a session. Measured consequences
-    (`agent/records/notes/spike-results.md`): the CLI names a missing dependency only when the
-    project's settings switch the sandbox on. So silence there means nothing. `calu doctor`'s
+    (`45923e43:agent/records/notes/spike-results.md`): the CLI names a missing dependency only when
+    the project's settings switch the sandbox on. So silence there means nothing. `calu doctor`'s
     own `bwrap`/`socat` checks are the honest answer to "are the tools here". What the posture
     adds that nothing else sees is a **managed settings policy that locks it**, which would
     override what calu asks for.

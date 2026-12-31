@@ -204,7 +204,7 @@ def _used_checkouts(session: Session) -> list[Checkout]:
     """List the checkouts of the session's honesty scope.
 
     The scope holds the main checkout, and every worktree the session touched
-    (`agent/records/notes/honesty-worktree-misattribution.md`, F2):
+    (`45923e43:agent/records/notes/honesty-worktree-misattribution.md`, F2):
 
     - A step worked there. The worktree holds the step's working directory, a `cd`
       target, a path the command runs (`calu.checkouts.run_paths`), or an edited file

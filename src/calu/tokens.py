@@ -1,6 +1,6 @@
 """Client tokens: how a client proves to a session process that it may talk to it.
 
-See agent/records/PLAN.md §5.
+See 45923e43:agent/records/PLAN.md §5.
 
 `calu run` issues one token per session that serves clients and prints it once on the terminal.
 A session of `calu serve` does not print its token but hands it to the server. `calu token`
