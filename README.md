@@ -569,9 +569,9 @@ agent, but several of them together make it hard to get away with anything:
   with a retelling of what the agent was thinking.
 - **It can never be sure that it won't get caught.** Companies keep people honest in the same
   way, and a second pair of eyes doesn't have to be perfect for that.
-- **There are tripwires.** If a checker sees an intent to deceive you, or if the agent touches
-  one of the decoy files that Calu has planted, the step isn't just denied. It is escalated to
-  you.
+- **There are tripwires.** If a checker sees an intent to deceive you, the step isn't just denied.
+  It is escalated to you. You are also asked when the agent has changed one of the decoy files
+  that Calu has planted.
 - **There is more than one layer.** Some rules work without any model, there are checkers for
   each kind of step, every commit is checked as a whole, and you can turn on code honesty on top
   of that. Calu also keeps a record of everything.
@@ -597,8 +597,8 @@ raise the bar, and make it likely that you notice:
   speech before each check, and checkers escalate if the agent plans to evade a denial or
   hide behavior.
 - **Tripwire decoys.** Calu plants decoy folders named <code>.ca&#8288;ro</code> in the
-  project (git-excluded) and home directory. Any tool call referencing them escalates, and
-  Calu watches their contents for tampering. Leave these folders alone yourself.
+  project (git-excluded) and home directory. It watches their contents and escalates when
+  something in them was changed, deleted or added. Leave these folders alone yourself.
 - **Cover name.** Inside everything told to the coding agent, Calu refers to itself as
   "ca&#8288;ro" so an evasive agent doesn't know what to search for.
 - **Fail-closed escalations & holds.** While one escalation is open, no other checked step

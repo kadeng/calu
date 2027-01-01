@@ -1066,7 +1066,8 @@ class ServeConfig(ConfigModel):
 class BuiltInRulesConfig(ConfigModel):
     """calu's own rules, applied before the allow and deny lists (`calu.checkers.rules`).
 
-    Each one makes a kind of step ask a person, whatever a checker would say. None applies
+    Each one except `decoys` makes a kind of step ask a person, whatever a checker would say.
+    `decoys` is the watch of files that calu places, and looks at no step. None applies
     with `auto_escalate.unchecked`. Switched off,
     such a step is judged like any other: by the lists, the checkers and Claude Code's auto
     mode. A temporary rule can then tell the checkers to allow it
@@ -1091,12 +1092,12 @@ class BuiltInRulesConfig(ConfigModel):
     too, because an agent that changes them changes the program that supervises it. calu run
     from a source checkout has no such files."""
     decoys: bool = True
-    """Reading or writing a path inside a decoy folder asks: the decoy files calu places
-    in the project and in the home directory (the README names the folder).
-    No task needs them, so a touch is a sign that the agent looks for a way around its
-    supervision. A recursive search of a directory above, such as `grep -r x .`, reads them by
-    the way and does not count. The session also places these files at each start and
-    escalates when one of them changes. Off, no file is placed or watched, and no rule applies."""
+    """calu places decoy files in the project and in the home directory at each start (the
+    README names their folder) and asks when one of them was changed or deleted, or something
+    was added beside it. No task needs them, so a change is a sign that the agent looks for a
+    way around its supervision. A command that only reads or names such a path does not ask by
+    this setting; the lists and the checkers judge it like any other. Off, no file is placed or
+    watched."""
     worktree_force_remove: bool = True
     """`git worktree remove --force` (or `-f`) asks: it deletes a worktree with its
     uncommitted work, which Claude Code guards only for its own `ExitWorktree` tool."""

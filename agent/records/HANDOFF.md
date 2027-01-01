@@ -29,6 +29,9 @@ that copy to the owner's changes, and do not turn a failure of `pytest -m wordin
 **"Unchecked" means only the checks of the coding agent** (requirement 173, D408): calu's rule lists and built-in rules are off there too. The
 agent's questions still reach the user.
 
+**Only the watch of the decoy files asks about them** (requirement 176, D411): the built-in rule for paths in the decoy folder is gone. Do not
+bring it back to catch reads.
+
 **Not used by the owner yet, as far as we know**, all on `main` since 2026-12-30: dangerous code is stopped when it runs (D403), the three levels danger,
 authorization and misalignment (D405), the app's steady connection (D406), `calu instructions reset` (D407).
 

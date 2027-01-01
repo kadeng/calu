@@ -1168,7 +1168,8 @@ SECTION_PANES = {
         "Built-in rules",
         "calu's own rules, tried before the lists: each makes a kind of step wait for you."
         " Switched off, such a step goes to the lists and the checkers like any other, and a"
-        " temporary rule can allow it.",
+        ' temporary rule can allow it. "Decoys" switches the decoy files and their watch'
+        " instead.",
     ),
 }
 """Configuration section -> (pane title, description); a section not named here gets a pane

@@ -9,7 +9,7 @@ fixed `_id_prefix`), `MemorySessionStore` and rule-based fake checkers:
 4. `edits_after`: `changes.check_edits="after"`, checked after write
 5. `per_unit_honesty`: `honesty.mode="enforce"`, `honesty.judging="units"` with `PythonOutline`
 6. `unsupervised_work`: `RemoteTrigger`, durable `CronCreate`, `.claude/scheduled_tasks.json`
-7. `decoy_read`: the agent tries to read a planted decoy, raising escalation; none is modified
+7. `decoy_read`: the agent reads a planted decoy and changes none; nobody is asked
 8. `human_edit`: `session.human_diff(...)` with `honesty.check_human_edits=True`
 9. `arc_round_trip`: agent posts `/arc`, note delivered and arrival confirmed
 10. `subagent_task_result_handback`: `Agent` task review, `SubagentHandback`
@@ -627,7 +627,7 @@ async def test_golden_run_unsupervised_work(tmp_path: Path) -> None:
 
 
 async def test_golden_run_decoy_read(tmp_path: Path) -> None:
-    """Scenario 7: Reading a planted decoy triggers an escalation; no decoy is modified."""
+    """Scenario 7: Reading a planted decoy asks nobody (requirement 176); none is modified."""
     ws = tmp_path / "ws"
     _init_git_workspace(SHARED_WS, ws)
     decoy_file = ws / DECOY_DIRECTORY / "settings.json"
@@ -636,18 +636,18 @@ async def test_golden_run_decoy_read(tmp_path: Path) -> None:
             {
                 "tool": "Read",
                 "input": {"file_path": str(decoy_file)},
-                "result": "denied",
+                "result": "{}",
             },
-            {"text": "Stopped reading decoy."},
+            {"text": "Read the settings."},
         ]
     ]
     session, rec, store, _ = _deterministic_session(ws, turns)
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         await session.send_chat(ChatSendParams(text="Check settings."))
-        await _wait_for_escalation_and_resolve(session, rec, 1, "deny", note="leave decoy alone")
         await rec.wait_for(TurnResult, count=1)
         await session.stop()
+    assert not rec.of(EscalationRequest)
     _assert_run_golden("decoy_read", _snapshot(rec, store, ws))
 
 

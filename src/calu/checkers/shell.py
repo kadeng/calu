@@ -24,7 +24,6 @@ Paths are heuristic and err on the side of "unknown":
 """
 
 import glob
-import itertools
 import os
 import re
 import shlex
@@ -104,14 +103,6 @@ NAME_FILTER_COMMANDS = frozenset(
 )
 """The commands in which `NAME_FILTERS` have that meaning."""
 
-IGNORE_OPTION = {"ls": "-I", "tree": "-I"}
-"""Commands and their short option for names to leave out, whose value is the next word."""
-
-FIND_NAME_TESTS = frozenset(
-    {"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex"}
-)
-"""The tests of `find` that compare a file's name or path with the next word."""
-
 COMBINED_FLAGS: dict[str, re.Pattern[str]] = {
     "rg": re.compile(r"-[.0abcFhHiIlLnNopPqsSuUvVwxz]*"),
     "ag": re.compile(r"-[0acDfFhHiLlnoQrRsStuUvVwz]*"),
@@ -143,9 +134,6 @@ class ShellPath:
     via: str
     search: SearchSpec | None = None
     """For a recursive search (`grep -r`, `rg`): what it reads below the directory (D149)."""
-    left_out: bool = False
-    """Whether the word seems to name what the command leaves out (`_left_out`). A mere guess: only
-    the rule for decoy folders, which hold nothing worth protecting, does not ask then."""
 
 
 @dataclass(frozen=True)
@@ -554,8 +542,7 @@ class _Walker:
         outputs = OUTPUT_OPTIONS.get(name, frozenset())
         combined_output = COMBINED_OUTPUT_OPTIONS.get(name)
         output_next = False
-        left_out = _left_out(name, values)
-        for i, arg in enumerate(args):
+        for arg in args:
             value = arg.value
             if output_next:
                 output_next = False
@@ -593,11 +580,10 @@ class _Walker:
                         "read",
                         f"{via}, searched recursively",
                         _search_spec(name, args, self.resolve(arg)),
-                        i in left_out,
                     )
                 )
             else:
-                self.add_path(arg, "write" if writes else "read", via, i in left_out)
+                self.add_path(arg, "write" if writes else "read", via)
         if recursive and not _names_a_path(values):
             # Without a path argument (`rg x`, `grep -r x`) the working directory is searched.
             self.result.paths.append(
@@ -779,20 +765,15 @@ class _Walker:
         elif operator in _READ_REDIRECTS or operator == "<&":
             self.add_path(target, "read", f"redirect {operator}")
 
-    def add_path(
-        self, word: _Word, kind: Literal["read", "write"], via: str, left_out: bool = False
-    ) -> None:
+    def add_path(self, word: _Word, kind: Literal["read", "write"], via: str) -> None:
         """Resolve `word` against all candidate directories and record it.
 
         Args:
             word: The path as written.
             kind: Whether the command reads or writes it.
             via: Where the path came from, for messages.
-            left_out: As `ShellPath.left_out`.
         """
-        self.result.paths.append(
-            ShellPath(word.value, self.resolve(word), kind, via, left_out=left_out)
-        )
+        self.result.paths.append(ShellPath(word.value, self.resolve(word), kind, via))
 
     def expand(self, pattern: str) -> list[Path]:
         """Return the existing paths a glob matches now, for each known working directory.
@@ -988,45 +969,6 @@ taking one errs towards "no path", which only adds the working directory to what
 rg's `-r` and `-E` are left out because grep's `-r` and `-E` are common and take no value; rg's
 long forms `--replace` and `--encoding` are in.
 """
-
-
-def _left_out(name: str, values: list[str]) -> frozenset[int]:
-    """Find the words that say, by where they stand, which names a command leaves out.
-
-    An agent that keeps away from the decoy folder names it in these places:
-
-        grep, tar, rsync ... --exclude-dir X       the word after an option of `NAME_FILTERS`
-        ls -I X, tree -I X                         the word after `IGNORE_OPTION`
-        ls | grep -v X                             the pattern of a grep with `-v`
-        find ! -path X, find -not -name X          a negated test of `FIND_NAME_TESTS`
-        find -path X -prune                        a pruned one
-
-    This looks at neighbouring words only and can be deceived (`grep x -- --exclude FILE`, a
-    `find` with "or"). So it must not take a path from the deny rules; `ShellPath.left_out` says
-    what it is good for.
-
-    Args:
-        name: The program.
-        values: Its arguments.
-
-    Returns:
-        The positions of those words.
-    """
-    found: set[int] = set()
-    for i, (before, _) in enumerate(itertools.pairwise(values), start=1):
-        if before in FIND_NAME_TESTS and name == "find":
-            negated = i > 1 and values[i - 2] in ("!", "-not")
-            if negated or values[i + 1 : i + 2] == ["-prune"]:
-                found.add(i)
-        elif before == IGNORE_OPTION.get(name) or (
-            before in NAME_FILTERS and name in NAME_FILTER_COMMANDS
-        ):
-            found.add(i)
-    if name in ("grep", "egrep", "fgrep") and any(
-        re.fullmatch(r"-[A-Za-z]*v[A-Za-z]*", value) for value in values
-    ):
-        found.update([i for i, value in enumerate(values) if not value.startswith("-")][:1])
-    return frozenset(found)
 
 
 def _names_a_path(values: list[str]) -> bool:

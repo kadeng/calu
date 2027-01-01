@@ -274,7 +274,7 @@ Text in quotation marks is the owner's own wording. The numbers in parentheses p
 | 80 | The agent is asked to prefer the edit tools; edits are checked before or after the write | built |
 | 81 | The briefing names no setting; a change of a setting sends a message | built |
 | 82 | The agent reads the cover name in place of calu's | holds |
-| 83 | Decoy files; reading or changing one is escalated | built |
+| 83 | Decoy files; reading or changing one is escalated | built; only a change since 176 |
 | 84 | Three default lines of the status bar | built |
 | 85 | Several root folders in VSCode, up to 8 tabs | built |
 | 86 | Answers to the agent's questions are kept | holds |
@@ -367,6 +367,7 @@ Text in quotation marks is the owner's own wording. The numbers in parentheses p
 | 173 | "Unchecked" also switches calu's own rules off: "I want only the built-in checks of the harness we're using" (2026-12-31) | built |
 | 174 | A restart of `calu serve` does not lose the messages in the queue (2026-12-31) | built |
 | 175 | Tuning the shipped checker instructions breaks no unit test; the tests bring their own instructions (2026-12-31) | built |
+| 176 | No pattern rule asks about commands that name the decoy folder, most of which only exclude it: "The tripwire actually needs to be able to fire" (2027-01-01) | built |
 
 ## Soft goals
 

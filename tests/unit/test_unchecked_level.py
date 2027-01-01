@@ -14,7 +14,7 @@ import pytest
 from calu.checkers import Step
 from calu.checkers.policy import Route
 from calu.config import AutoEscalate, ChangesConfig, Config, HonestyConfig
-from calu.decoys import Decoys
+from calu.decoys import PROJECT_DECOY, Decoys
 from calu.gate import unchecked_reason
 from calu.harness.adapters.fake.harness import FakeHarness
 from calu.harness.adapters.fake.runner import FAKE_CAPABILITIES, FakeRunner, FakeScript
@@ -212,6 +212,35 @@ async def test_the_watch_of_the_decoys_asks_nobody_at_the_unchecked_level(
     await decoy_watch._check_decoys(session)
     await decoy_watch._decoys_not_placed(session, ["a problem"])
     assert len(asked) == (0 if unchecked else 2)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [f"rm {PROJECT_DECOY}", "python3 tidy.py"],
+    ids=["names-the-file", "does-not-name-it"],
+)
+async def test_a_command_that_changes_a_decoy_runs_and_sets_off_the_watch(
+    tmp_path: Path, command: str
+) -> None:
+    """Requirement 176: no rule stops the command, so the watch finds what it did. The only
+    question to the person is the one of the watch, and the file is then placed again."""
+    project = tmp_path / "project"
+    project.mkdir()
+    turn = [{"tool": "Bash", "input": {"command": command}, "writes": {PROJECT_DECOY: "{}"}}]
+    session, rec, _store = make_session(project, [turn])
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        (request,) = await rec.wait_for(EscalationRequest)
+        assert "A decoy file that calu placed was changed" in request.reason
+        assert rec.of(CheckResult)[0].decision == "PASS"
+        await session.decide_escalation(request.escalation_id, "allow", "")
+        assert session.decoys is not None
+        with anyio.fail_after(5):
+            while session.decoys.changed():
+                await anyio.sleep(0.01)
+        await session.stop()
+    assert len(rec.of(EscalationRequest)) == 1
 
 
 async def test_a_category_that_always_asks_still_asks(tmp_path: Path) -> None:

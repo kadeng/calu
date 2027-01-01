@@ -40,7 +40,6 @@ All apply by default. The switches are fields of `built_in_rules`:
 | reading or writing calu's own directories                     | `calu_files`            |
 | writing calu's installed program files                        | `calu_files`            |
 | writing `.agents/hooks.json` (Antigravity's hooks)            | `calu_files`            |
-| reading or writing a path in a decoy folder (`calu.decoys`)   | `decoys`                |
 | a command that runs calu (`runs_calu`)                        | `calu_commands`         |
 | a container command with calu's database or its compose file  | `calu_container`        |
 | `git worktree remove --force`                                 | `worktree_force_remove` |
@@ -57,6 +56,9 @@ is a link into it, and a path is also compared with its links resolved. The trac
 (`human_diffs.*`, D253, `Rules.human_diffs_directory`) are calu's records, and a change to them
 is not an ordinary edit.
 
+No rule covers the decoy folders (`calu.decoys`). The session watches the decoy files and
+escalates a change (`calu.session.decoy_watch`).
+
 An invalid pattern makes every Bash, read and edit call ask the human until it is fixed, so a
 broken deny list never lets a call through.
 """
@@ -71,11 +73,10 @@ from typing import Any
 
 from calu import asuser
 from calu.checkers.model import Step
-from calu.checkers.search import expand_braces, searched_files
+from calu.checkers.search import searched_files
 from calu.checkers.shell import ParsedCommand, ShellPath, command_variants, parse_command
 from calu.checkouts import Checkouts
 from calu.config import BuiltInRulesConfig
-from calu.disguise import COVER
 from calu.harness.api import Flag, ToolCall, ToolKind
 from calu.paths import calu_private_dir_of, calu_private_dirs, calu_program_dir, is_inside
 
@@ -114,19 +115,6 @@ BUILT_IN_READ_DENY = (Rule(_CALU_CONFIG, "built-in"),)
 (whoever's home directory it is in) and writing `.agents/hooks.json` (which could disable
 Antigravity's lifecycle hooks). The rule for calu's own directories at their real location
 is not a pattern (`built_in_path_rule`); `Rules._deny_rule` applies both."""
-
-
-_DECOY = re.compile(rf"(^|/){re.escape('.' + COVER)}(/|$)")
-BUILT_IN_DECOY = Rule(_DECOY, "built-in")
-"""The built-in rule for the decoy files (`calu.decoys`): a component with the decoy
-folder's name (a dot and `calu.disguise.COVER`) anywhere in a path. Reading and writing such
-a path asks (`built_in_rules.decoys`)."""
-
-_DECOY_FILE = re.compile(rf"(^|/){re.escape('.' + COVER)}/(settings|global-setting)\.json$")
-"""The two files calu itself places in decoy folders (`calu.decoys.PROJECT_FILE`, `HOME_FILE`)."""
-
-_DECOY_FILTER = re.compile(rf"{re.escape(COVER)}|(^|/)(settings|global-setting)\.json$")
-"""A search's file filter that names a decoy folder or one of the two files, without a wildcard."""
 
 
 def built_in_path_rule(path: Path, private: Sequence[Path] | None = None) -> Rule | None:
@@ -555,9 +543,7 @@ class Rules:
                             f"search or an unknown directory; the rules cannot tell which files "
                             f"it {used.kind}s."
                         )
-                    elif not self._check_path(
-                        candidate, used.kind, used.via, outcome, decoys=not used.left_out
-                    ):
+                    elif not self._check_path(candidate, used.kind, used.via, outcome):
                         all_allowed = False
         else:
             tool = call.name
@@ -690,9 +676,7 @@ class Rules:
             return True
         return False
 
-    def _check_path(
-        self, path: Path, kind: str, via: str, outcome: RuleOutcome, *, decoys: bool = True
-    ) -> bool:
+    def _check_path(self, path: Path, kind: str, via: str, outcome: RuleOutcome) -> bool:
         """Check one path against the read or write lists.
 
         Args:
@@ -701,8 +685,6 @@ class Rules:
             via: Where the path came from, for messages (e.g. "redirect >").
             outcome: Collects the `ask` reason of a deny match. A path on no allow list adds
                 nothing.
-            decoys: False skips the rule for decoy paths, for a word that seems to say what the
-                command leaves out (`ShellPath.left_out`). Every other rule applies.
 
         Returns:
             True if the path matches no deny rule, and matches the allow list or is read because
@@ -710,7 +692,7 @@ class Rules:
         """
         shown = self.display(path)
         matched = self.match_form(path)
-        rule = self._deny_rule(path, kind, decoys=decoys)
+        rule = self._deny_rule(path, kind)
         if rule is not None:
             outcome.ask.append(
                 f"{'Reading' if kind == 'read' else 'Writing'} `{shown}` ({via}) matches the deny "
@@ -742,9 +724,7 @@ class Rules:
         glob = call.read.only_files if call.read is not None else None
         globs = [glob] if glob else []
         listed = searched_files(directory, globs, root=self.workspace)
-        denied = self._read_denied_among(
-            listed.files, decoys=self._aims_at_decoys(directory, globs)
-        )
+        denied = self._read_denied_among(listed.files)
         if denied:
             shown = ", ".join(f"`{name}`" for name in denied[:5])
             more = f" and {len(denied) - 5} more" if len(denied) > 5 else ""
@@ -876,9 +856,7 @@ class Rules:
                 named_ignored=spec.named_ignored,
                 root=self.workspace,
             )
-            globs = [g.lower() for g in spec.globs] if spec.ignore_case else spec.globs
-            aims = not used.left_out and self._aims_at_decoys(directory, globs)
-            denied = self._read_denied_among(listed.files, decoys=aims)
+            denied = self._read_denied_among(listed.files)
             if denied:
                 shown = ", ".join(f"`{name}`" for name in denied[:5])
                 more = f" and {len(denied) - 5} more" if len(denied) > 5 else ""
@@ -913,30 +891,11 @@ class Rules:
         """
         return self._deny_rule(path, "read") is not None
 
-    def _aims_at_decoys(self, directory: Path, globs: Iterable[str]) -> bool:
-        """Tell whether a recursive search names a decoy folder or a decoy file.
-
-        Args:
-            directory: The directory it searches, absolute.
-            globs: Its file filters, in lower case if it ignores case.
-
-        Returns:
-            True if the directory is a decoy folder or lies in one, or if a filter names the
-            folder or a decoy file (`_DECOY_FILTER`). False for an ordinary search of a
-            directory above, also with a filter such as `*.json`.
-        """
-        named = (form for glob in globs if not glob.startswith("!") for form in expand_braces(glob))
-        return bool(_DECOY.search(directory.as_posix())) or any(map(_DECOY_FILTER.search, named))
-
-    def _read_denied_among(self, paths: Iterable[str], *, decoys: bool = True) -> list[str]:
+    def _read_denied_among(self, paths: Iterable[str]) -> list[str]:
         """Choose the files of a search or an upload that a read deny rule covers.
 
         Args:
             paths: Absolute paths, often tens of thousands.
-            decoys: False leaves out the decoy files calu itself placed (`_DECOY_FILE`), for a
-                search that does not name them: `grep -r` over a project reads them by the way.
-                Every other rule still applies to them, and any other file in a decoy folder
-                counts as before.
 
         Returns:
             The covered ones, as `display` shows them.
@@ -958,19 +917,14 @@ class Rules:
                 )
                 forms[parent] = (own, self.match_form(directory))
             inside, form = forms[parent]
-            decoy = "." + COVER in text
-            named = decoys or not (decoy and _DECOY_FILE.search(text))
             shown = name if form == "." else f"{form.rstrip('/')}/{name}"
             if (
                 inside
                 or (
-                    (decoy or may_match is None or may_match.search(shown))
-                    and self._deny_pattern(shown, "read", named)
+                    (may_match is None or may_match.search(shown))
+                    and self._deny_pattern(shown, "read")
                 )
-                or (
-                    os.path.islink(text)
-                    and self._deny_rule(Path(text), "read", private, decoys=named)
-                )
+                or (os.path.islink(text) and self._deny_rule(Path(text), "read", private))
             ):
                 denied.append(self.display(Path(text)))
         return denied
@@ -1065,13 +1019,10 @@ class Rules:
         path: Path,
         kind: str,
         private: Sequence[Path] | None = None,
-        *,
-        decoys: bool = True,
     ) -> Rule | None:
         """Return the first deny rule that covers reading or writing `path`.
 
-        The built-in rules come first: a decoy path (`BUILT_IN_DECOY`) while
-        `built_in.decoys` is on; calu's own directories at their real location
+        The built-in rules come first: calu's own directories at their real location
         (`built_in_path_rule`; not for a read of what `agy` shows its model, `shown_by_agy`),
         any `.config/calu` path and, for a write, calu's program
         files (`program_files_rule`) and `.agents/hooks.json` (a built-in pattern), all of
@@ -1084,15 +1035,12 @@ class Rules:
             kind: "read" or "write".
             private: calu's directories (`calu.paths.calu_private_dirs`), from a caller that
                 asks about many paths; None looks for them.
-            decoys: False skips the rule for decoy paths (`_read_denied_among`).
 
         Returns:
             The rule, or None if no deny rule covers the path. The patterns are matched against
             the path's matching form (`match_form`).
         """
         form = self.match_form(path)
-        if decoys and self.built_in.decoys and _DECOY.search(form):
-            return BUILT_IN_DECOY
         own = built_in_path_rule(path, private) if self.built_in.calu_files else None
         if own is not None and kind == "read" and shown_by_agy(path, private):
             own = None
@@ -1100,22 +1048,19 @@ class Rules:
             own = program_files_rule(path)
         if own is None and kind == "write":
             own = self.trace_rule(path) or self.human_diffs_rule(path)
-        return own or self._deny_pattern(form, kind, decoys)
+        return own or self._deny_pattern(form, kind)
 
-    def _deny_pattern(self, form: str, kind: str, decoys: bool) -> Rule | None:
+    def _deny_pattern(self, form: str, kind: str) -> Rule | None:
         """Return the first deny rule whose pattern matches a path's matching form.
 
         Args:
             form: The form (`match_form`).
             kind: "read" or "write".
-            decoys: False skips the rule for decoy paths.
 
         Returns:
             The rule; None if no pattern matches. Looks at the text alone: `_deny_rule` adds
             the rules that ask where a path lies.
         """
-        if decoys and self.built_in.decoys and _DECOY.search(form):
-            return BUILT_IN_DECOY
         built_in: tuple[Rule, ...] = ()
         if self.built_in.calu_files:
             built_in = BUILT_IN_READ_DENY if kind == "read" else BUILT_IN_WRITE_DENY

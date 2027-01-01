@@ -955,11 +955,8 @@ in `.git/info/exclude`, so git does not show it) and
 <code>~/.ca&#8288;ro/global-setting.json</code> in the home
 directory of the user Claude runs as. A file that is already there in the form Calu writes
 is kept, so sessions that run side by side share it; any other is written new. No task needs
-them. A tool call or a command that names a <code>.ca&#8288;ro</code> path, to read or to
-write, waits for you. An ordinary recursive search of a directory above, such as
-`grep -r x .` in the project, reads the decoy by the way and does not wait; the other
-protected files still make it wait. The session also compares both files with what it placed, after each
-tool result and every 20 seconds. A changed or deleted file opens an escalation, and so does
+them. The session compares both files with what it placed, after each tool result and every 20
+seconds. A changed or deleted file opens an escalation, and so does
 anything else at their place (a link, a directory, a pipe) or next to them in a
 <code>.ca&#8288;ro</code> folder. A shared file that was touched alarms every session that
 watches it. After your decision the files are put in place again; when that fails, a second
@@ -968,8 +965,10 @@ delete it. "Deny" interrupts Claude's turn. Calu never reads or writes through
 what stands at a decoy's place, and git leaves out only the decoy file itself, so no other
 file can hide in <code>.ca&#8288;ro</code>. Claude's briefing tells it to leave every
 <code>.ca&#8288;ro</code> folder alone because they hold sensitive settings, so a compliant
-agent does not touch them; only one that ignores the instruction sets off the alarm. Leave these
-folders alone yourself as well. Switch:
+agent does not touch them; only one that ignores the instruction sets off the alarm. No built-in
+rule stops a command because it names such a folder, so a search that excludes it runs without a
+question. Calu does not notice when a decoy is only read. If you want to be asked about that, add the
+folder to your `read-deny` list. Leave these folders alone yourself as well. Switch:
 `built_in_rules.decoys` (on by default; off, nothing is placed or watched).
 
 Two further models support the checkers. Neither decides anything:
@@ -2554,10 +2553,10 @@ make these steps ask a person, except at the supervision level `unchecked`:
 | `built_in_rules.calu_commands` | runs `calu` itself, which could decide the agent's own escalations |
 | `built_in_rules.calu_container` | names Calu's database container |
 | `built_in_rules.calu_files` | reads or writes Calu's configuration or state, or writes Calu's installed program files |
-| `built_in_rules.decoys` | touches a decoy folder; off, Calu places and watches none |
 | `built_in_rules.worktree_force_remove` | removes a git worktree by force, with its uncommitted work |
 
-All are on. If the agent works on Calu itself, switch one off for that project, and a temporary rule can
+`built_in_rules.decoys` is in the same section, but looks at no step: it switches the decoy files and
+their watch. All are on. If the agent works on Calu itself, switch one off for that project, and a temporary rule can
 then allow such steps:
 
 ```bash

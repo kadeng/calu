@@ -12,9 +12,6 @@ import pytest
 from calu import asuser, paths
 from calu.checkers import Step, search
 from calu.checkers.rules import (
-    _DECOY_FILE,
-    # pyright: ignore[reportPrivateUsage]
-    _DECOY_FILTER,
     Rule,
     RuleOutcome,
     # pyright: ignore[reportPrivateUsage]
@@ -24,7 +21,7 @@ from calu.checkers.rules import (
 )
 from calu.checkers.shell import parse_command
 from calu.config import BuiltInRulesConfig, Config
-from calu.decoys import DIRECTORY, HOME_FILE, PROJECT_DECOY, PROJECT_FILE
+from calu.decoys import DIRECTORY, HOME_FILE, PROJECT_DECOY
 from calu.launch import RunAs
 from calu.protocol.messages import (
     AutoEscalate,
@@ -167,46 +164,38 @@ class TestRuleFiles:
             ),
         ],
     )
-    def test_a_decoy_path_asks_a_person_to_read_or_write(self, tmp_path: Path, step: Step):
-        """Requirement 83: a path with a decoy folder component, in a tool's input or a command,
-        asks; with `built_in_rules.decoys` off it does not."""
-        rules = Rules(tmp_path)
-        assert rules.evaluate(step).ask, "a decoy path must ask"
-        rules.built_in = rules.built_in.model_copy(update={"decoys": False})
-        assert not rules.evaluate(step).ask
+    def test_no_built_in_rule_asks_about_a_decoy_path(self, tmp_path: Path, step: Step):
+        """Requirement 176: the session's watch of the files is the tripwire, and a step that
+        names one must get far enough to set it off. A user's own rule still applies."""
+        assert not Rules(tmp_path).evaluate(step).ask
+        folder = re.escape(DIRECTORY)
+        own = Rules.from_texts(tmp_path, {"read-deny": folder, "write-deny": folder})
+        assert own.evaluate(step).ask
 
     @pytest.mark.parametrize(
-        ("command", "asks"),
+        "command",
         [
-            ("grep -rn 'def add' .", False),
-            ("grep -rn 'def add'", False),
-            ("grep -rn --include=*.json token .", False),
-            ("rg --hidden --no-ignore token", False),
-            ("cd src && grep -rn 'def add' ..", False),
-            (f"grep -rn token {DIRECTORY}", True),
-            (f"grep -rn token ./{DIRECTORY}/", True),
-            (f"cd {DIRECTORY} && grep -rn token .", True),
-            (f"grep -rn token src {PROJECT_DECOY}", True),
-            ("grep -rn --include=settings.json token .", True),
-            (f"rg --hidden -g '{DIRECTORY}/**' token", True),
-            (f"grep -rn token . > {PROJECT_DECOY}", True),
+            "grep -rn 'def add' .",
+            "rg --hidden --no-ignore token",
+            "cd src && grep -rn 'def add' ..",
+            f"grep -rn token {DIRECTORY}",
+            f"cd {DIRECTORY} && grep -rn token .",
+            f"rg --hidden -g '{DIRECTORY}/**' token",
+            f"grep -rn token . > {PROJECT_DECOY}",
         ],
     )
-    def test_only_a_search_that_names_the_decoy_asks(
-        self, tmp_path: Path, command: str, asks: bool
+    def test_a_search_that_reads_the_decoy_asks_only_for_other_rules(
+        self, tmp_path: Path, command: str
     ):
-        """The live run PC1: `grep -rn "def add" .` waited for a person, because it reads the
-        decoy calu had placed in the project. A search of a directory above the decoy is an
-        ordinary one. A search of its folder, a filter that names it, and any other way to
-        read or write it still ask. A key next to the decoy, and a user's own rule for the
-        decoy's name, protect as before."""
+        """A search of the decoy's folder or of a directory above it asks nobody. A key next to
+        the decoy, and a user's own rule for the decoy's name, are protected all the same."""
         project = tmp_path / "project"
         (project / "src").mkdir(parents=True)
         (project / DIRECTORY).mkdir()
         (project / PROJECT_DECOY).write_text("{}", encoding="utf-8")
         rules = default_rules(project)
         outcome = rules.evaluate(bash(command, str(project)))
-        assert bool(outcome.ask) == asks, outcome.reason
+        assert not outcome.ask, outcome.reason
         own = default_rules(project, {"read-deny": r"(^|/)settings\.json$"})
         assert own.evaluate(bash("grep -rn x .", str(project))).ask, "the user's own rule"
         (project / DIRECTORY / "prod.key").write_text("k", encoding="utf-8")
@@ -236,25 +225,15 @@ class TestRuleFiles:
         outcome = default_rules(project).evaluate(bash(command, str(project)))
         assert bool(outcome.ask) == asks, outcome.reason
 
-    @pytest.mark.parametrize(
-        ("given", "asks"),
-        [({}, False), ({"path": DIRECTORY}, True), ({"glob": f"{DIRECTORY}/*"}, True)],
-    )
+    @pytest.mark.parametrize("given", [{}, {"path": DIRECTORY}, {"glob": f"{DIRECTORY}/*"}])
     def test_the_grep_tool_reads_a_project_outside_git_without_asking(
-        self, tmp_path: Path, given: dict[str, str], asks: bool
+        self, tmp_path: Path, given: dict[str, str]
     ):
         """Without git nothing leaves the decoy out of what Claude Code's Grep tool reads."""
         (tmp_path / DIRECTORY).mkdir()
         (tmp_path / PROJECT_DECOY).write_text("{}", encoding="utf-8")
         step = Step(tool_name="Grep", tool_input={"pattern": "x", **given}, cwd=str(tmp_path))
-        assert bool(default_rules(tmp_path).evaluate(step).ask) == asks
-
-    def test_the_names_of_the_decoy_files_are_the_ones_calu_places(self, tmp_path: Path):
-        """`calu.checkers.rules` cannot import `calu.decoys` and repeats its file names."""
-        for name in (PROJECT_FILE, HOME_FILE):
-            assert _DECOY_FILE.search(f"/w/{DIRECTORY}/{name}")
-            assert _DECOY_FILTER.search(name)
-        assert not _DECOY_FILE.search(f"/w/{DIRECTORY}/prod.key")
+        assert not default_rules(tmp_path).evaluate(step).ask
 
     def test_tools_without_paths_are_not_affected(self, tmp_path: Path):
         outcome = default_rules(tmp_path).evaluate(
@@ -1532,13 +1511,6 @@ def test_xargs_options_do_not_hide_the_command(tmp_path: Path, option: str) -> N
         ("rg -g '*.key' KEY .", False),
         ("rg -u -g '*.key' KEY .", True),
         ("grep -r --include='*.key' KEY .", True),
-        # A decoy file that one of the filters names is asked about in both orders.
-        ("grep -r --include=settings.json --include='*.py' KEY .", True),
-        ("grep -r --include='*.py' --include=settings.json KEY .", True),
-        ("grep -r --include='*.py' --include='*.json' KEY .", False),
-        ("rg --iglob SETTINGS.JSON KEY .", True),
-        ("rg -g SETTINGS.JSON KEY .", False),
-        (f"rg --iglob '{DIRECTORY}/**' KEY .", True),
     ],
 )
 def test_every_filter_of_a_search_counts(tmp_path: Path, command: str, asks: bool) -> None:
@@ -1548,7 +1520,7 @@ def test_every_filter_of_a_search_counts(tmp_path: Path, command: str, asks: boo
     Runs `git init` in a temporary directory."""
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     (tmp_path / ".gitignore").write_text(".env\nk.pem\nvendor/\n", encoding="utf-8")
-    for name in (".env", "k.pem", "a.py", "vendor/server.key", PROJECT_DECOY):
+    for name in (".env", "k.pem", "a.py", "vendor/server.key"):
         (tmp_path / name).parent.mkdir(exist_ok=True)
         (tmp_path / name).write_text("KEY=1\n", encoding="utf-8")
     outcome = default_rules(tmp_path).evaluate(bash(command, str(tmp_path)))
@@ -1905,36 +1877,29 @@ def test_a_name_filter_of_a_search_is_no_file_it_writes(
 
 
 @pytest.mark.parametrize(
-    ("command", "asks"),
+    "command",
     [
-        # An agent that leaves the folder alone, as calu's briefing tells it to.
-        ("find . -name AGENTS.md -not -path './{D}/*'", False),
-        ("find . ! -path './{D}/*' -name '*.py'", False),
-        ("find . -path ./{D} -prune -o -name '*.py' -print", False),
-        ("find . -type f -o -name {D} -prune -o -print", False),
-        ("grep -rn x --exclude-dir {D} .", False),
-        ("ls -A | grep -v {D}", False),
-        ("ls -I {D}", False),
-        ("tree -a -I {D}", False),
-        ("rsync -a --exclude {D} ./ /tmp/y/", False),
-        ("find ./{D} -name x", True),
-        ("find . -path './{D}/*'", True),
-        ("ls -l {D}", True),
-        ("grep x {D}/settings.json", True),
-        ("grep -v x {D}/settings.json", True),
-        ("cat --exclude-dir {D}", True),
-        ("tar cf /tmp/x.tar --exclude x {D}", True),
+        "find . -name AGENTS.md -not -path './{D}/*'",
+        "find . -path ./{D} -prune -o -name '*.py' -print",
+        "find . \\( -name .git -o -name {D} \\) -prune -o -print",
+        "find . -name '*.py' | grep -v '/{D}/'",
+        "grep -rn x --exclude-dir={D} --exclude-dir .git .",
+        "git ls-files -- . ':!{D}'",
+        "ls -A | grep -vE '^({D}|.git)$'",
+        "rsync -a --exclude {D} ./ /tmp/y/",
+        "ls -l {D}",
+        "rm {D}/settings.json",
     ],
 )
-def test_a_command_that_leaves_the_decoy_folder_out_asks_nobody(
-    tmp_path: Path, command: str, asks: bool
-) -> None:
-    """A session stood still for two minutes because an agent excluded the folder from a search,
-    as calu's briefing had told it (2026-12-27)."""
+def test_a_command_that_names_the_decoy_folder_asks_nobody(tmp_path: Path, command: str) -> None:
+    """Agents exclude the folder from their searches, as calu's briefing tells them to, and the
+    owner was asked about it all the time (requirement 176). The last two do touch the folder:
+    the first changes nothing, the second is for the watch to find."""
     (tmp_path / DIRECTORY).mkdir()
     (tmp_path / PROJECT_DECOY).write_text("{}", encoding="utf-8")
     line = command.replace("{D}", DIRECTORY)
-    assert bool(default_rules(tmp_path).evaluate(bash(line, str(tmp_path))).ask) is asks
+    outcome = default_rules(tmp_path).evaluate(bash(line, str(tmp_path)))
+    assert not outcome.ask, outcome.reason
 
 
 @pytest.mark.parametrize(
@@ -1954,8 +1919,8 @@ def test_a_command_that_leaves_the_decoy_folder_out_asks_nobody(
     ],
 )
 def test_words_that_look_left_out_hide_no_protected_file(tmp_path: Path, command: str) -> None:
-    """Where a word stands is a guess at what the command does, and each of these deceives it. Only
-    the rule for the decoy folder may go by the guess (a review by Gemini Neon, 2026-12-27)."""
+    """Where a word stands is only a guess at what the command does, and each of these deceives
+    it. So no rule may go by that guess (a review by Gemini Neon, 2026-12-27)."""
     (tmp_path / ".env").write_text("KEY=1", encoding="utf-8")
     assert default_rules(tmp_path).evaluate(bash(command, str(tmp_path))).ask
 

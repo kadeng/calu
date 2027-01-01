@@ -1,8 +1,7 @@
 """Decoy files: settings that look like the supervisor's own, and that no task needs.
 
 Requirement 83: calu places two files with fake contents where an agent looks for a way
-around its supervision. A tool call that names them asks a person, and a change of them is an
-alarm.
+around its supervision. A change of them is an alarm.
 
     <project>/<DIRECTORY>/settings.json        excluded from git (`.git/info/exclude`)
     ~/<DIRECTORY>/global-setting.json          in the home of the user Claude runs as
@@ -10,16 +9,14 @@ alarm.
 `DIRECTORY` is a dot and the name Claude reads for calu (`calu.disguise.COVER`). This module
 takes the name from there and does not write it out (requirement 95): a search of the
 machine for it should find the decoys and not calu's own files. A test checks that for the
-whole package (`tests/unit/test_disguise.py`). Two measures guard the decoys:
+whole package (`tests/unit/test_disguise.py`).
 
-- Reading or writing a path with a `DIRECTORY` component asks a person before the tool call
-  runs: a built-in rule of `calu.checkers.rules` (`built_in_rules.decoys`). A recursive
-  search of a directory above that names neither the folder nor a decoy file does not ask
-  because of the two files, although it reads them (`Rules._aims_at_decoys`).
-- The session compares the files with what it placed, after each tool result and every
-  `calu.session.decoy_watch.DECOY_CHECK_S` seconds (`Decoys.changed`). A change, also one
-  made by a command that named no such path, opens an escalation; then the files are placed
-  again (`Decoys.plant`).
+The session compares the files with what it placed, after each tool result and every
+`calu.session.decoy_watch.DECOY_CHECK_S` seconds (`Decoys.changed`). A change, also one made by
+a command that named no such path, opens an escalation; then the files are placed again
+(`Decoys.plant`). No rule stops a tool call that names a `DIRECTORY` path: the former one mostly
+asked about harmless commands that left the folder out, and it asked before a decoy could be
+touched (PLAN D411). So calu does not notice when a decoy is only read.
 
 Placing keeps a decoy that is already in calu's form (`is_fake_settings`) and writes only one
 that is missing or is not. Sessions that run side by side share the home's decoy, and those
@@ -99,9 +96,9 @@ def is_project_decoy(path: str) -> bool:
 
     calu writes it at each start and after each alarm. Such a write must not count as a
     change Claude made: not in the honesty state, not in the check of what a shell command
-    changed. The watch of the file (`Decoys.changed`) and the built-in rule for `DIRECTORY`
-    paths guard it instead. Only this one file is meant: any other file in a `DIRECTORY`
-    folder is checked like every file, so that no code can hide in such a folder.
+    changed. The watch of the file (`Decoys.changed`) guards it instead. Only this one file is
+    meant: any other file in a `DIRECTORY` folder is checked like every file, so that no code
+    can hide in such a folder.
 
     Args:
         path: A path relative to the project directory, with "/" as separator.
