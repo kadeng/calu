@@ -27,3 +27,4 @@ extensions/vscode/.vscode-test/
 # Session traces (agent/traces/<date>/<user>/session_NNN.md, D232) and temporary trace files
 agent/traces/**/session_*.md
 agent/traces/**/*.tmp.md
+.gradle/
